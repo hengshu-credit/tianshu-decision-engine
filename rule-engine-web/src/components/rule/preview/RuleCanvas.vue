@@ -33,12 +33,14 @@ const props = defineProps({
   snapshot: Boolean, initial: String, side: String,
   changes: { type: Array, default: () => [] },
 })
+const emit = defineEmits(['selection'])
 const graph = ref(null)
 const focus = ref(props.initial)
 watch(() => props.initial, id => { focus.value = id })
 defineExpose({ select(id) {
   focus.value = id
-  graph.value?.selectById(id)
+  if (id == null && graph.value) graph.value.selected = null
+  else graph.value?.selectById(id)
 } })
 const height = ref(470)
 const panelWidth = ref(380)
@@ -119,6 +121,7 @@ watch(() => graph.value?.lf, (lf, old, cleanup) => {
   })
 }, { flush: 'post' })
 watch(() => graph.value?.selected, (choice) => {
+  emit('selection', choice)
   if (choice) focus.value = choice.snapshot.id
   else if (graph.value?.graphMounted) focus.value = ''
   graph.value?.syncCanvasSelection?.()

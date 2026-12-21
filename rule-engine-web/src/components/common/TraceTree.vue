@@ -186,29 +186,27 @@
       <div v-if="canSwitchCanvas" class="trace-view-actions">
         <el-tag v-if="tableDrawing?.conflict" type="danger">唯一命中冲突，未执行配置动作</el-tag>
         <el-button type="primary" link @click="canvasVisible = !canvasVisible">
-          {{ canvasVisible ? effectiveType === 'TABLE' ? '返回决策表' : '返回分支树' : '查看画布' }}
+          {{ canvasVisible ? '返回决策表' : '查看画布' }}
         </el-button>
       </div>
-      <rule-canvas v-if="canSwitchCanvas && canvasVisible" :model-type="effectiveType" :model-data="tableDrawing || modelData"
-        :evidence="tableDrawing?.evidence || decisionPath" />
-      <!-- ========== 决策流追踪（卡片式） ========== -->
-      <!-- 执行日志详情：统一不展示各模型顶部标题横幅（规则名/耗时/版本/结果） -->
-      <!-- SCRIPT：在能解析出 flowCards 时与 FLOW 共用同一时间线卡片；否则回退下方树形追踪 -->
-      <div v-else-if="showFlowCardTrace" class="fc-wrap">
-        <rule-canvas
-          v-if="effectiveType === 'FLOW' && hasGraph"
-          :model-data="modelData"
-          :cards="flowExecutionCards"
-        />
-        <div
-          v-if="effectiveType === 'FLOW' && hasGraph"
-          class="rule-trace-section-title flow-card-detail-title"
-        >
+      <rule-canvas v-if="canSwitchCanvas && canvasVisible" :model-type="effectiveType" :model-data="tableDrawing"
+        :evidence="tableDrawing?.evidence" />
+      <div v-else-if="effectiveType === 'TREE' || showFlowCardTrace" class="trace-execution">
+      <rule-canvas v-if="executionModel" ref="executionCanvas" :model-type="effectiveType" :model-data="executionModel"
+        :evidence="decisionPath" :cards="flowExecutionCards" @selection="graphSelection = $event" />
+      <div v-if="graphSelection" class="graph-focus">
+        <strong>{{ graphSelection.kind === 'node' ? '节点' : '连线' }} · {{ graphSelection.title }}</strong>
+        <span>{{ selectionSummary }}</span>
+        <el-button type="primary" link @click="$refs.executionCanvas.select(null)">查看全部执行过程</el-button>
+      </div>
+      <!-- 决策树与画布同时展示。选中时在分支树前列出该元素的执行记录。 -->
+      <div v-if="showFlowCardTrace || (graphSelection && visibleCards.length)" class="fc-wrap">
+        <div v-if="executionModel && visibleCards.length" class="rule-trace-section-title flow-card-detail-title">
           表达式执行明细
         </div>
         <!-- 步骤卡片列表 -->
         <div class="fc-steps">
-          <div v-for="(card, idx) in flowCards" :key="idx" class="fc-step">
+          <div v-for="(card, idx) in visibleCards" :key="card.stepNo" class="fc-step">
             <!-- 步骤间连线 -->
             <div class="fc-connector" v-if="idx > 0">
               <div class="fc-conn-line"></div>
@@ -244,6 +242,7 @@
                 <div class="fc-card-body">
                   <runtime-assignment v-if="card.write" :write="card.write" />
                   <template v-else-if="card.stepType === 'decision'">
+                    <pre v-if="!card.conditions.length" class="fc-expr">{{ card.expression }}</pre>
                     <div
                       v-for="(c, ci) in card.conditions"
                       :key="ci"
@@ -333,9 +332,10 @@
       </div>
 
       <!-- ========== 决策树追踪（层级树） ========== -->
-      <div v-else-if="effectiveType === 'TREE'" class="mv-tree">
+      <div v-if="effectiveType === 'TREE'" class="mv-tree">
+        <div v-if="executionModel && visibleTree" class="rule-trace-section-title">分支树</div>
         <!-- 命中路径摘要 -->
-        <div class="dt-path" v-if="treePath.length">
+        <div class="dt-path" v-if="!graphSelection && treePath.length">
           <span class="dt-path-label">命中路径：</span>
           <span v-for="(seg, si) in treePath" :key="si" class="dt-path-seg">
             <span class="dt-path-arrow" v-if="si > 0">&rarr;</span>
@@ -343,15 +343,15 @@
           </span>
         </div>
         <!-- 层级树主体 -->
-        <div class="dt-body" v-if="treeData">
+        <div class="dt-body" v-if="visibleTree">
           <decision-tree-trace-node
-            :node="treeData"
+            :node="visibleTree" :key="graphSelection?.snapshot.id"
             :is-root="true"
             :var-map="varMap"
           />
         </div>
         <!-- 图例 -->
-        <div class="dt-legend">
+        <div v-if="visibleTree" class="dt-legend">
           <span class="dt-legend-item"
             ><span class="dt-legend-dot dt-legend-dot--hit"></span>
             命中：条件满足，路径通过</span
@@ -367,6 +367,7 @@
         </div>
       </div>
 
+      </div>
       <score-preview v-else-if="hasScoreConfig" :model-type="effectiveType" :definition-model="definitionModel"
         running :records="effectiveScoreItems" :output="parsedOutput" :level-trace="levelTrace" />
       <!-- ========== 评分卡 / 复杂评分卡追踪 ========== -->
@@ -607,7 +608,8 @@ import ScorePreview from '@/components/rule/preview/ScorePreview.vue'
 import FieldValue from '@/components/rule/preview/FieldValue.vue'
 import RuntimeAssignment from '@/components/rule/preview/RuntimeAssignment.vue'
 import { readRuntimeWrite, displayValue } from '@/components/rule/preview/runtimeWrite'
-import { decisionTableGraph, treeEvidence } from '@/utils/previewGraph'
+import { decisionTableGraph, treeRoot } from '@/utils/previewGraph'
+import { graphExecution } from '@/utils/graphExecution'
 import { traceContentValue, traceResourceVersions } from '@/utils/contentReference'
 import { recordedValueType } from '@/utils/contentDisplay'
 import { declaredContentType } from '@/constants/varTypes'
@@ -717,10 +719,14 @@ export default {
     return { getTraceVersionContext: () => this.traceVersionContext }
   },
   data: function () {
-    return { fullscreen: false, canvasVisible: false }
+    return { fullscreen: false, canvasVisible: false, graphSelection: null }
   },
   watch: {
-    traceInfo() { this.canvasVisible = false },
+    traceInfo() {
+      this.canvasVisible = false
+      this.graphSelection = null
+    },
+    executionModel() { this.graphSelection = null },
     fullscreen: function (val) {
       if (val) document.addEventListener('keydown', this._onEsc)
       else document.removeEventListener('keydown', this._onEsc)
@@ -730,16 +736,70 @@ export default {
     document.removeEventListener('keydown', this._onEsc)
   },
   computed: {
-    hasGraph() { return Boolean(this.modelData?.nodes?.length || this.modelData?.logicflow?.nodes?.length) },
+    executionModel() {
+      if (!['TREE', 'FLOW'].includes(this.effectiveType)) return null
+      const model = readTraceModel(this.modelData || this.definitionModel, this.effectiveType)
+      if (!model?.nodes?.length) return null
+      return { ...model, edges: (model.edges || []).map((edge, index) =>
+        edge.id == null ? { ...edge, id: 'trace-edge-' + index } : edge) }
+    },
     canSwitchCanvas() {
-      return (this.effectiveType === 'TREE' && this.hasGraph) ||
-        (this.effectiveType === 'TABLE' && Boolean(this.definitionModel?.rules?.length))
+      return this.effectiveType === 'TABLE' && Boolean(this.definitionModel?.rules?.length)
     },
     tableDrawing() {
       return this.canvasVisible && this.effectiveType === 'TABLE'
         ? decisionTableGraph(this.definitionModel, this.decisionTableRows) : null
     },
-    decisionPath() { return this.modelData && treeEvidence(this.modelData, this.treeData) },
+    decisionPath() {
+      if (!this.executionModel) return null
+      const path = graphExecution(this.executionModel, this._getStatements())
+      for (const [id, predicate] of path.predicates) {
+        const condition = this._buildRuleSetConditionTree(this._tableConditionFromTrace(predicate), predicate)
+        if (condition) path.conditions.set(id, condition)
+      }
+      return path
+    },
+    visibleCards() {
+      const choice = this.graphSelection
+      if (!choice) return this.flowCards
+      const id = choice.snapshot.id
+      if (choice.kind === 'node') return this.flowCards.filter(card => card.nodeId === id)
+      if (this.decisionPath.predicates.has(id)) return this.flowCards.filter(card => card.edgeId === id)
+      // 默认路径没有自己的谓词，展示同一判断中使它成立的所有失败条件。
+      const source = choice.snapshot.source ?? choice.snapshot.sourceNodeId
+      return choice.status === 'hit' ? this.flowCards.filter(card => card.nodeId === source && card.edgeId != null) : []
+    },
+    selectionSummary() {
+      const choice = this.graphSelection
+      const label = { hit: '已命中', done: '已执行', miss: '条件不满足', skipped: '未执行', pending: '未到达或未记录执行' }
+      if (choice.kind === 'edge') return choice.sourceName + ' → ' + choice.targetName + ' · ' + label[choice.status]
+      const id = choice.snapshot.id
+      const path = this.decisionPath
+      const edges = this.executionModel.edges.filter(edge => path.edges.get(edge.id) === 'hit')
+      const from = edges.find(edge => edge.target === id)?.source
+      const to = edges.find(edge => edge.source === id)?.target
+      const route = [from, id, to].map(key => path.nodesById.get(key)?.name).filter(Boolean)
+      return [label[choice.status], route.length > 1 && route.join(' → ')].filter(Boolean).join(' · ')
+    },
+    visibleTree() {
+      const choice = this.graphSelection
+      if (!choice || !this.treeData) return this.treeData
+      const id = choice.snapshot.id
+      function find(node) {
+        if (choice.kind === 'node' && node.id === id) return node
+        for (const child of node.children || []) {
+          if (choice.kind === 'edge' ? child.edgeId === id : !child.children && child.id === id) {
+            return { ...node, children: [child] }
+          }
+          if (child.children) {
+            const sub = find(child)
+            if (sub) return sub
+          }
+        }
+        return null
+      }
+      return find(this.treeData)
+    },
     hasMatrix() { return this.effectiveType === 'CROSS' && !!this.traceCrossSimpleModel ||
       this.effectiveType === 'CROSS_ADV' && !!this.traceCrossAdvModel },
     matrixHit() {
@@ -1637,41 +1697,35 @@ export default {
 
     // ─── 决策树 ───
     treeData: function () {
+      if (this.executionModel) {
+        const root = treeRoot(this.executionModel)
+        if (root) {
+          const path = this.decisionPath
+          const populate = node => {
+            for (const child of node.children) {
+              const state = path.edges.get(child.edgeId)
+              child.hit = state === 'hit'
+              child.status = this._resolveStatus(child.hit, state === 'miss')
+              const predicate = path.predicates.get(child.edgeId)
+              child.conditionText = this.treeConditionText(predicate) || child.conditionText
+              if (child.children) populate(child)
+              else {
+                const items = child.hit && path.tasks.get(child.id)
+                const leaf = items && this._treeLeaf({ type: 'BLOCK', children: items })
+                child.label = leaf?.label ?? (child.hit ? child.taskName : '未执行')
+                if (leaf) Object.assign(child, { resultVar: leaf.resultVar, resultOperand: leaf.resultOperand,
+                  resultVarLabel: leaf.resultVarLabel, funcCalls: leaf.funcCalls })
+              }
+            }
+          }
+          populate(root)
+          return root
+        }
+      }
       var stmts = this._getStatements()
       var ifNode = this._findFirstIf(stmts)
       if (!ifNode) return null
-      var labelIdx = { i: 0 }
-      return this._buildTree(ifNode, this.treeGraphLabels, labelIdx)
-    },
-    /** 从 modelData 按图遍历顺序提取决策树标注：[{ name, edges: [{ name, targetName, isLeaf }] }] */
-    treeGraphLabels: function () {
-      if (!this.modelData || !this.modelData.nodes || !this.modelData.edges)
-        return []
-      var nodes = this.modelData.nodes
-      var edges = this.modelData.edges
-      var nodeMap = {}
-      var outEdgeMap = {}
-      for (var i = 0; i < nodes.length; i++) {
-        nodeMap[nodes[i].id] = nodes[i]
-        outEdgeMap[nodes[i].id] = []
-      }
-      for (var j = 0; j < edges.length; j++) {
-        if (!outEdgeMap[edges[j].source]) outEdgeMap[edges[j].source] = []
-        outEdgeMap[edges[j].source].push(edges[j])
-      }
-      var startId = null
-      for (var k in nodeMap) {
-        if (nodeMap[k].type === 'start') {
-          startId = k
-          break
-        }
-      }
-      if (!startId) return []
-      var result = []
-      var startOuts = outEdgeMap[startId] || []
-      var firstTarget = startOuts.length > 0 ? startOuts[0].target : null
-      this._walkTreeGraph(firstTarget, nodeMap, outEdgeMap, result)
-      return result
+      return this._buildTree(ifNode)
     },
     treePath: function () {
       if (!this.treeData) return []
@@ -1719,11 +1773,22 @@ export default {
     /** 决策流卡片式数据（增强版） */
     flowExecutionCards: function () {
       var cards = []
-      var stmts = this._getStatements()
-      var stepNo = { n: 1 }
-      var nameIdx = { i: 0 }
-      var nodeNames = this.orderedNodeNames
-      this._buildFlowCards(stmts, cards, stepNo, nodeNames, nameIdx)
+      const stepNo = { n: 1 }
+      if (this.decisionPath?.nodes.size) {
+        const names = new Map(this.executionModel.edges.map(edge => [edge.id, edge.name]))
+        for (const { nodeId, edgeId, predicate, statements } of this.decisionPath.steps) {
+          const node = this.decisionPath.nodesById.get(nodeId)
+          const first = cards.length
+          if (predicate) {
+            const title = [node?.name, names.get(edgeId)].filter(Boolean).join(' · ')
+            cards.push(this._decisionCard(predicate, [], title, stepNo.n++))
+          } else this._buildFlowCards(statements, cards, stepNo)
+          for (let i = first; i < cards.length; i++) {
+            Object.assign(cards[i], { nodeId, edgeId })
+            if (node?.name && node.type === 'task') cards[i].title = node.name
+          }
+        }
+      } else this._buildFlowCards(this._getStatements(), cards, stepNo)
       return cards.map(card => {
         const write = card.stepType === 'function' && readRuntimeWrite(card.engineTrace)
         return write ? { ...card, write, title: '写入' + (write.binding?.label || write.path), statusText: '赋值完成' } : card
@@ -1731,7 +1796,7 @@ export default {
     },
     flowCards: function () {
       var cards = this.flowExecutionCards.slice()
-      if (cards.length > 0 && !cards.at(-1).write) {
+      if (cards.length > 0 && !cards.at(-1).write && (!this.executionModel || cards.at(-1).targetVar === '_result')) {
         cards[cards.length - 1] = {
           ...cards[cards.length - 1], stepType: 'end', title: '最终结果汇总',
           status: 'end', statusText: '流程结束',
@@ -1750,12 +1815,8 @@ export default {
     },
     /** 决策流最终结果标签 */
     flowFinalLabel: function () {
-      var nn = this.orderedNodeNames
-      if (nn.length > 0) {
-        for (var i = nn.length - 1; i >= 0; i--) {
-          if (nn[i].type === 'task' && nn[i].name) return nn[i].name
-        }
-      }
+      const name = this.executedTasks.at(-1)?.name
+      if (name) return name
       var cards = this.flowCards
       if (cards.length > 0) {
         var last = cards[cards.length - 1]
@@ -1778,50 +1839,9 @@ export default {
       return String(v)
     },
 
-    /** 从 modelData 按图遍历顺序提取节点名称列表 [{type, name}] */
-    orderedNodeNames: function () {
-      if (!this.modelData || !this.modelData.nodes || !this.modelData.edges)
-        return []
-      var nodes = this.modelData.nodes
-      var edges = this.modelData.edges
-      var nodeMap = {}
-      var outEdgeMap = {}
-      for (var i = 0; i < nodes.length; i++) {
-        nodeMap[nodes[i].id] = nodes[i]
-        outEdgeMap[nodes[i].id] = []
-      }
-      for (var j = 0; j < edges.length; j++) {
-        if (!outEdgeMap[edges[j].source]) outEdgeMap[edges[j].source] = []
-        outEdgeMap[edges[j].source].push(edges[j])
-      }
-      var startId = null
-      for (var k in nodeMap) {
-        if (nodeMap[k].type === 'start') {
-          startId = k
-          break
-        }
-      }
-      if (!startId) return []
-      var result = []
-      var visited = {}
-      var current = startId
-      while (current && !visited[current]) {
-        visited[current] = true
-        var nd = nodeMap[current]
-        if (!nd) break
-        if (nd.type === 'task') {
-          result.push({ type: 'task', name: nd.name || '' })
-          var outs = outEdgeMap[current] || []
-          current = outs.length > 0 ? outs[0].target : null
-        } else if (nd.type === 'decision') {
-          result.push({ type: 'decision', name: nd.name || '' })
-          current = this._findGraphMerge(current, outEdgeMap, nodeMap)
-        } else {
-          outs = outEdgeMap[current] || []
-          current = outs.length > 0 ? outs[0].target : null
-        }
-      }
-      return result
+    executedTasks() {
+      const path = this.decisionPath
+      return path ? [...path.nodes.keys()].map(id => path.nodesById.get(id)).filter(node => node.type === 'task') : []
     },
 
     // ─── 默认表达式追踪树 ───
@@ -3011,137 +3031,43 @@ export default {
     },
 
     // ─── 决策树解析 ───
-    /** 递归遍历模型图，按编译器顺序提取标注信息 */
-    _walkTreeGraph: function (nodeId, nodeMap, outEdgeMap, result) {
-      if (!nodeId) return
-      var nd = nodeMap[nodeId]
-      if (!nd || nd.type !== 'decision') return
-      var outs = outEdgeMap[nodeId] || []
-      var condEdges = []
-      var defaultEdge = null
-      for (var i = 0; i < outs.length; i++) {
-        if (outs[i].conditionExpression) {
-          condEdges.push(outs[i])
-        } else {
-          defaultEdge = outs[i]
-        }
-      }
-      var edgeLabels = []
-      for (var k = 0; k < condEdges.length; k++) {
-        var e2 = condEdges[k]
-        var targetNd = nodeMap[e2.target]
-        edgeLabels.push({
-          name: e2.name || '',
-          targetName:
-            targetNd && targetNd.type === 'task' ? targetNd.name || '' : '',
-          isLeaf: targetNd && targetNd.type === 'task',
-        })
-      }
-      if (defaultEdge) {
-        var defTarget = nodeMap[defaultEdge.target]
-        edgeLabels.push({
-          name: defaultEdge.name || '其他',
-          targetName:
-            defTarget && defTarget.type === 'task' ? defTarget.name || '' : '',
-          isLeaf: defTarget && defTarget.type === 'task',
-        })
-      }
-      result.push({ name: nd.name || '', edges: edgeLabels })
-      for (var j = 0; j < condEdges.length; j++) {
-        var tgtNd2 = nodeMap[condEdges[j].target]
-        if (tgtNd2 && tgtNd2.type === 'decision') {
-          this._walkTreeGraph(condEdges[j].target, nodeMap, outEdgeMap, result)
-        }
-      }
-      if (defaultEdge) {
-        var defTarget2 = nodeMap[defaultEdge.target]
-        if (defTarget2 && defTarget2.type === 'decision') {
-          this._walkTreeGraph(defaultEdge.target, nodeMap, outEdgeMap, result)
-        }
-      }
-    },
     /** 三态判定：hit=命中, blocked=条件不满足, skipped=兄弟已命中未执行 */
     _resolveStatus: function (isHit, wasEvaluated) {
       if (isHit) return 'hit'
       if (wasEvaluated) return 'blocked'
       return 'skipped'
     },
-    _buildTree: function (ifNode, graphLabels, labelIdx) {
-      if (!ifNode || ifNode.type !== 'IF') return null
-      var ch = ifNode.children || []
-      var condNode = ch[0]
-      var thenNode = ch[1]
-      var elseNode = ch[2]
-      var condInfo = this._parseTreeCond(condNode)
-      var condHit = condNode && condNode.value === true
-      var condEvaluated = condNode && condNode.evaluated !== false
-      var gl =
-        graphLabels && labelIdx && labelIdx.i < graphLabels.length
-          ? graphLabels[labelIdx.i++]
-          : null
-      var edgeIdx = { e: 0 }
-      var decisionLabel = gl && gl.name ? gl.name : condInfo.varLabel
-      var children = []
-      var thenChild = this._buildTreeBranch(thenNode, graphLabels, labelIdx)
-      if (thenChild) {
-        var edgeInfo =
-          gl && gl.edges && edgeIdx.e < gl.edges.length
-            ? gl.edges[edgeIdx.e++]
-            : null
-        thenChild.branchLabel =
-          edgeInfo && edgeInfo.name ? edgeInfo.name : condInfo.valueText || '是'
-        thenChild.hit = condHit
-        thenChild.status = this._resolveStatus(condHit, condEvaluated)
-        thenChild.conditionText = this.treeConditionText(condNode) || condInfo.condText
-        thenChild.conditionTree = this._buildRuleSetConditionTree(this._tableConditionFromTrace(condNode), condNode)
-        if (edgeInfo && edgeInfo.targetName && thenChild.resultVar) {
-          thenChild.taskName = edgeInfo.targetName
+    // 无可用快照的旧记录只展示表达式本身，不推测对应的设计节点。
+    _buildTree(ifNode) {
+      const children = []
+      let active = true
+      let current = ifNode
+      while (current) {
+        const [condition, yes, no] = current.children || []
+        const info = this._parseTreeCond(condition)
+        const evaluated = active && condition?.evaluated !== false && typeof condition?.value === 'boolean'
+        const hit = evaluated && condition.value
+        const thenChild = this._buildTreeBranch(yes)
+        if (thenChild) {
+          children.push({ ...thenChild, branchLabel: info.valueText || (children.length ? info.condText : '是'),
+            hit, status: this._resolveStatus(hit, evaluated),
+            conditionText: this.treeConditionText(condition) || info.condText })
         }
-        children.push(thenChild)
-      }
-      if (elseNode) {
-        var elseIf = this._unwrapToIf(elseNode)
-        if (elseIf) {
-          this._flattenElseIfBranches(
-            elseIf,
-            children,
-            !condHit,
-            condEvaluated && !condHit,
-            gl,
-            edgeIdx,
-            graphLabels,
-            labelIdx
-          )
-        } else {
-          var elseChild = this._buildTreeBranch(elseNode, graphLabels, labelIdx)
-          if (elseChild) {
-            var elseEdgeInfo =
-              gl && gl.edges && edgeIdx.e < gl.edges.length
-                ? gl.edges[edgeIdx.e++]
-                : null
-            elseChild.branchLabel =
-              elseEdgeInfo && elseEdgeInfo.name ? elseEdgeInfo.name : '其他'
-            var elseHit = !condHit && condEvaluated
-            elseChild.hit = elseHit
-            elseChild.status = this._resolveStatus(elseHit, condEvaluated)
-            elseChild.conditionText = ''
-            if (
-              elseEdgeInfo &&
-              elseEdgeInfo.targetName &&
-              elseChild.resultVar
-            ) {
-              elseChild.taskName = elseEdgeInfo.targetName
-            }
-            children.push(elseChild)
-          }
+        active = evaluated && !hit
+        current = this._unwrapToIf(no)
+        if (no && !current) {
+          const other = this._buildTreeBranch(no)
+          if (other) children.push({ ...other, branchLabel: '其他', hit: active, status: active ? 'hit' : 'skipped' })
         }
       }
-      return { label: decisionLabel, children: children }
+      return { label: this._parseTreeCond(ifNode.children?.[0]).varLabel, children }
     },
-    _buildTreeBranch: function (node, graphLabels, labelIdx) {
+    _buildTreeBranch(node) {
       if (!node) return null
-      var inner = this._unwrapToIf(node)
-      if (inner) return this._buildTree(inner, graphLabels, labelIdx)
+      const inner = this._unwrapToIf(node)
+      return inner ? this._buildTree(inner) : this._treeLeaf(node)
+    },
+    _treeLeaf(node) {
       var stmts = this._unwrapList(node)
       var funcCalls = []
       var assigns = []
@@ -3196,83 +3122,6 @@ export default {
         }
       }
       return null
-    },
-    _flattenElseIfBranches: function (
-      ifNode,
-      children,
-      parentCondFalse,
-      parentWasEvaluated,
-      gl,
-      edgeIdx,
-      graphLabels,
-      labelIdx
-    ) {
-      if (!ifNode || ifNode.type !== 'IF') return
-      var ch = ifNode.children || []
-      var condNode = ch[0]
-      var condInfo = this._parseTreeCond(condNode)
-      var condHit = condNode && condNode.value === true
-      var condEvaluated = condNode && condNode.evaluated !== false
-      var isHit = parentCondFalse && parentWasEvaluated && condHit
-      var wasEval = parentCondFalse && parentWasEvaluated && condEvaluated
-      var edgeInfo =
-        gl && gl.edges && edgeIdx.e < gl.edges.length
-          ? gl.edges[edgeIdx.e++]
-          : null
-      var thenChild = this._buildTreeBranch(ch[1], graphLabels, labelIdx)
-      if (thenChild) {
-        thenChild.branchLabel =
-          edgeInfo && edgeInfo.name
-            ? edgeInfo.name
-            : condInfo.valueText || condInfo.condText
-        thenChild.hit = isHit
-        thenChild.status = this._resolveStatus(isHit, wasEval)
-        thenChild.conditionText = this.treeConditionText(condNode) || condInfo.condText
-        thenChild.conditionTree = this._buildRuleSetConditionTree(this._tableConditionFromTrace(condNode), condNode)
-        if (edgeInfo && edgeInfo.targetName && thenChild.resultVar) {
-          thenChild.taskName = edgeInfo.targetName
-        }
-        children.push(thenChild)
-      }
-      if (ch[2]) {
-        var nextIf = this._unwrapToIf(ch[2])
-        var nextParentFalse = parentCondFalse && !condHit
-        var nextParentEval = parentWasEvaluated && condEvaluated && !condHit
-        if (nextIf) {
-          this._flattenElseIfBranches(
-            nextIf,
-            children,
-            nextParentFalse,
-            nextParentEval,
-            gl,
-            edgeIdx,
-            graphLabels,
-            labelIdx
-          )
-        } else {
-          var elseChild = this._buildTreeBranch(ch[2], graphLabels, labelIdx)
-          if (elseChild) {
-            var elseEdgeInfo =
-              gl && gl.edges && edgeIdx.e < gl.edges.length
-                ? gl.edges[edgeIdx.e++]
-                : null
-            elseChild.branchLabel =
-              elseEdgeInfo && elseEdgeInfo.name ? elseEdgeInfo.name : '其他'
-            var elseIsHit = nextParentFalse && nextParentEval
-            elseChild.hit = elseIsHit
-            elseChild.status = this._resolveStatus(elseIsHit, nextParentEval)
-            elseChild.conditionText = ''
-            if (
-              elseEdgeInfo &&
-              elseEdgeInfo.targetName &&
-              elseChild.resultVar
-            ) {
-              elseChild.taskName = elseEdgeInfo.targetName
-            }
-            children.push(elseChild)
-          }
-        }
-      }
     },
     treeConditionText(node) {
       if (!node || node.evaluated === false) return ''
@@ -3354,17 +3203,26 @@ export default {
       return false
     },
     /** 递归构建决策流卡片数据 */
-    _buildFlowCards: function (stmts, cards, stepNo, nodeNames, nameIdx) {
+    _decisionCard(cond, actions, name, stepNo) {
+      const conditions = this._extractFlowConditions(cond)
+      const hit = cond?.value === true
+      return {
+        stepNo, stepType: 'decision', title: name || this._deriveStepTitle(conditions, actions),
+        status: hit ? 'hit' : 'miss', statusText: hit ? '命中规则' : '条件不满足',
+        conditions, expression: this._formatExprReadable(cond), engineTrace: cond, actions, isElseBranch: !hit,
+      }
+    },
+    _buildFlowCards(stmts, cards, stepNo) {
       for (var i = 0; i < stmts.length; i++) {
         var s = stmts[i]
         if (!s) continue
         if (s.type === 'DEFINE_FUNCTION' || s.type === 'DEFINE_MACRO') continue
         if (s.type === 'IF') {
           var cond = s.children && s.children[0]
+          if (cond?.evaluated === false) continue
           var thenBlock = s.children && s.children[1]
           var elseBlock = s.children && s.children[2]
           var condHit = cond && cond.value === true
-          var conditions = this._extractFlowConditions(cond)
           var executedBlock = condHit ? thenBlock : elseBlock
           var branchStmts = executedBlock ? this._unwrapList(executedBlock) : []
           var directActions = []
@@ -3391,36 +3249,15 @@ export default {
               remainingStmts.push(bs)
             }
           }
-          var nodeName = this._matchNodeName(nodeNames, nameIdx, 'decision')
-          cards.push({
-            stepNo: stepNo.n++,
-            stepType: 'decision',
-            title: nodeName || this._deriveStepTitle(conditions, directActions),
-            status: condHit ? 'hit' : 'miss',
-            statusText: condHit ? '命中规则' : '条件不满足',
-            conditions: conditions,
-            expression: this._formatExprReadable(cond),
-            engineTrace: cond,
-            actions: directActions,
-            isElseBranch: !condHit,
-          })
-          if (remainingStmts.length > 0) {
-            this._buildFlowCards(
-              remainingStmts,
-              cards,
-              stepNo,
-              nodeNames,
-              nameIdx
-            )
-          }
+          cards.push(this._decisionCard(cond, directActions, '', stepNo.n++))
+          if (remainingStmts.length) this._buildFlowCards(remainingStmts, cards, stepNo)
         } else if (s.type === 'FUNCTION' || s.type === 'METHOD') {
           var fnName = s.token || '?'
-          var nodeName3 = this._matchNodeName(nodeNames, nameIdx, 'task')
           var fnDisp = this.funcDisplayName(fnName)
           cards.push({
             stepNo: stepNo.n++,
             stepType: 'function',
-            title: nodeName3 || '调用 ' + fnDisp,
+            title: '调用 ' + fnDisp,
             status: 'done',
             statusText: '调用完成',
             ...this._traceFunctionCall(s),
@@ -3437,7 +3274,6 @@ export default {
             rhs && (rhs.type === 'FUNCTION' || rhs.type === 'METHOD')
           var call = rhsIsFunc ? rhs : this._findFuncCalls(rhs)[0]
           var simpleAssign = !call && this._isFlowSimpleAssignmentRhs(rhs)
-          var nodeName2 = this._matchNodeName(nodeNames, nameIdx, 'task')
           var resultDisplay = this._flowCardValueDisplay(target, s.value)
           var card = {
             stepNo: stepNo.n++,
@@ -3446,13 +3282,8 @@ export default {
               : simpleAssign
               ? 'assign'
               : 'calculation',
-            title:
-              nodeName2 ||
-              (call
-                ? '调用 ' + this.funcDisplayName(call.token)
-                : simpleAssign
-                ? '赋值：' + targetLabel
-                : '计算' + targetLabel),
+            title: call ? '调用 ' + this.funcDisplayName(call.token)
+              : simpleAssign ? '赋值：' + targetLabel : '计算' + targetLabel,
             status: 'done',
             statusText: call
               ? '调用完成'
@@ -3547,52 +3378,8 @@ export default {
         })
         .join('\n')
     },
-    /**
-     * 与 orderedNodeNames 相同主路径上，最后一个 task 节点 actionData「顶层」输出变量码（不递归条件分支内的赋值，便于「减免计算」类节点只展示最终一条赋值如 finalTaxAmount）。
-     */
-    _flowLastTaskOutputVarCodes: function () {
-      if (!this.modelData || !this.modelData.nodes || !this.modelData.edges)
-        return []
-      var nodes = this.modelData.nodes
-      var edges = this.modelData.edges
-      var nodeMap = {}
-      var outEdgeMap = {}
-      for (var i = 0; i < nodes.length; i++) {
-        nodeMap[nodes[i].id] = nodes[i]
-        outEdgeMap[nodes[i].id] = []
-      }
-      for (var j = 0; j < edges.length; j++) {
-        if (!outEdgeMap[edges[j].source]) outEdgeMap[edges[j].source] = []
-        outEdgeMap[edges[j].source].push(edges[j])
-      }
-      var startId = null
-      for (var k in nodeMap) {
-        if (nodeMap[k].type === 'start') {
-          startId = k
-          break
-        }
-      }
-      if (!startId) return []
-      var lastTask = null
-      var visited = {}
-      var current = startId
-      while (current && !visited[current]) {
-        visited[current] = true
-        var nd = nodeMap[current]
-        if (!nd) break
-        if (nd.type === 'task') {
-          lastTask = nd
-          var outs = outEdgeMap[current] || []
-          current = outs.length > 0 ? outs[0].target : null
-        } else if (nd.type === 'decision') {
-          current = this._findGraphMerge(current, outEdgeMap, nodeMap)
-        } else {
-          var outs2 = outEdgeMap[current] || []
-          current = outs2.length > 0 ? outs2[0].target : null
-        }
-      }
-      if (!lastTask || !lastTask.actionData) return []
-      return this._collectTopLevelActionDataTargets(lastTask.actionData)
+    _flowLastTaskOutputVarCodes() {
+      return this._collectTopLevelActionDataTargets(this.executedTasks.at(-1)?.actionData)
     },
     /**
      * 仅收集 actionData 数组顶层块中的赋值目标（不进入 if-block / switch-block / foreach 内部）。
@@ -3648,19 +3435,6 @@ export default {
         }
       }
       return result
-    },
-    /** 按类型顺序匹配节点名称 */
-    _matchNodeName: function (nodeNames, nameIdx, type) {
-      if (!nodeNames || !nameIdx) return ''
-      while (nameIdx.i < nodeNames.length) {
-        if (nodeNames[nameIdx.i].type === type) {
-          var name = nodeNames[nameIdx.i].name
-          nameIdx.i++
-          return name || ''
-        }
-        nameIdx.i++
-      }
-      return ''
     },
     /** 自动推导步骤标题 */
     _deriveStepTitle: function (conditions, actions) {
@@ -3726,49 +3500,6 @@ export default {
     _opPrec: function (token) {
       var map = { '+': 1, '-': 1, '*': 2, '/': 2, '%': 2 }
       return map[token] || 0
-    },
-
-    /** 图遍历：找到决策节点的汇合点（复刻后端 GraphScriptGenerator.findMergeNode 逻辑） */
-    _findGraphMerge: function (decisionId, outEdgeMap, nodeMap) {
-      var outs = outEdgeMap[decisionId] || []
-      if (outs.length < 2) return outs.length > 0 ? outs[0].target : null
-      var branchSets = []
-      for (var b = 0; b < outs.length; b++) {
-        var reachable = {}
-        var queue = [outs[b].target]
-        while (queue.length > 0) {
-          var nid = queue.shift()
-          if (reachable[nid]) continue
-          reachable[nid] = true
-          var e = outEdgeMap[nid] || []
-          for (var j = 0; j < e.length; j++) queue.push(e[j].target)
-        }
-        branchSets.push(reachable)
-      }
-      var firstKeys = Object.keys(branchSets[0])
-      for (var ii = 0; ii < firstKeys.length; ii++) {
-        var nid2 = firstKeys[ii]
-        var ok2 = true
-        for (var jj = 1; jj < branchSets.length; jj++) {
-          if (!branchSets[jj][nid2]) {
-            ok2 = false
-            break
-          }
-        }
-        if (ok2 && nodeMap[nid2] && nodeMap[nid2].type === 'join') return nid2
-      }
-      for (var kk = 0; kk < firstKeys.length; kk++) {
-        var nid3 = firstKeys[kk]
-        var ok3 = true
-        for (var mm = 1; mm < branchSets.length; mm++) {
-          if (!branchSets[mm][nid3]) {
-            ok3 = false
-            break
-          }
-        }
-        if (ok3) return nid3
-      }
-      return null
     },
 
     // ─── 决策流解析 ───
@@ -4484,6 +4215,13 @@ export default {
 }
 .fc-wrap {
 }
+.graph-focus {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+  padding: 10px 14px; border-radius: 6px; background: var(--tianshu-bg-soft);
+  font-size: 13px; color: var(--tianshu-text-secondary); overflow-wrap: anywhere;
+}
+.graph-focus strong { color: var(--tianshu-text-primary); }
+.graph-focus .el-button { margin-left: auto; }
 .flow-card-detail-title {
   margin-top: 18px;
   padding-top: 12px;

@@ -1,5 +1,5 @@
 <template>
-  <section class="flow-trace-graph" :aria-label="graphTitle">
+  <section class="flow-trace-graph" :class="{ 'is-execution': pathMode }" :style="canvasPalette" :aria-label="graphTitle">
     <div class="flow-trace-graph__head">
       <div>
         <div class="flow-trace-graph__title">{{ graphTitle }}</div>
@@ -145,7 +145,7 @@
               <div class="flow-trace-path">{{ selected.sourceName }} <span>→</span> {{ selected.targetName }}</div>
             </div>
           </template>
-          <graph-config v-if="snapshot || evidence || !selected.execution" :selected="selected" :model="modelData"
+          <graph-config v-if="snapshot || !selected.execution" :selected="selected" :model="modelData"
             :graph="graphSnapshot" :evidence="evidence" @select="selectById" />
           <details :key="selected.kind + selected.snapshot.id" class="flow-trace-detail__section">
             <summary class="flow-trace-detail__label">{{ selected.kind === 'node' ? '节点配置' : '连线配置' }}</summary>
@@ -199,6 +199,9 @@ const STATUS_LABELS = {
   pending: '未到达',
 }
 
+const PATH_COLOR = 'var(--tianshu-status-success-solid)'
+const OTHER_COLOR = 'var(--trace-edge-neutral)'
+
 const STATUS_STYLES = {
   hit: { stroke: 'var(--tianshu-success-text)', fill: 'var(--tianshu-success-bg)' },
   done: { stroke: 'var(--tianshu-info-text)', fill: 'var(--tianshu-info-bg)' },
@@ -247,6 +250,20 @@ export default {
     }
   },
   computed: {
+    pathMode() { return !this.snapshot && ['FLOW', 'TREE'].includes(this.modelType) },
+    canvasPalette() {
+      if (!this.pathMode || !this.backgroundEnabled || !this.backgroundColor) return null
+      // 颜色选择器支持透明色，按与当前画布底色叠加后的亮度选择中性色。
+      const context = document.createElement('canvas').getContext('2d')
+      if (!context) return null
+      context.fillStyle = this.getThemeCanvasColor()
+      context.fillRect(0, 0, 1, 1)
+      context.globalAlpha = this.backgroundOpacity
+      context.fillStyle = this.backgroundColor
+      context.fillRect(0, 0, 1, 1)
+      const [r, g, b] = context.getImageData(0, 0, 1, 1).data
+      return { '--trace-edge-neutral': r * 0.299 + g * 0.587 + b * 0.114 < 128 ? '#fff' : '#172033' }
+    },
     graphTitle() { return ({ TABLE: '决策表', TREE: '决策树', FLOW: '决策流' }[this.modelType] || '规则') + (this.snapshot ? '配置预览' : '执行图') },
     selectedChange() { return this.changes.find(c => c.kind === this.selected?.kind && c.id === this.selected?.snapshot.id) },
     activeElement() {
@@ -261,6 +278,10 @@ export default {
       ].filter(item => (item.label + ' ' + item.key).toLowerCase().includes(keyword))
     },
     statusLegend() {
+      if (this.pathMode) return [
+        { value: 'hit', label: '执行路径' }, { value: 'other', label: '其他连线' },
+        { value: 'done', label: '已执行' }, { value: 'miss', label: '条件未满足' },
+      ]
       return [
         { value: 'hit', label: '命中路径' },
         { value: 'done', label: '已执行' },
@@ -273,7 +294,8 @@ export default {
       const layout = layoutArchivedSample(drawing, this.modelData?.defaultEdgeLineType)
       const sourceNodes = snapshotElements(this.modelData, 'nodes')
       const sourceEdges = snapshotElements(this.modelData, 'edges')
-      const nodeDetails = this.buildNodeDetails(sourceNodes)
+      const evidence = this.evidence || this.cardEvidence(sourceNodes, sourceEdges)
+      const nodeDetails = this.buildNodeDetails(sourceNodes, evidence)
       const nodeById = new Map(nodeDetails.map(item => [item.node.id, item]))
       const nodes = nodeDetails.map(item => item.node)
       const edges = sourceEdges.map((edge, index) => {
@@ -281,7 +303,8 @@ export default {
         const targetId = edge.targetNodeId || edge.target
         const sourceNode = nodeById.get(sourceId)
         const targetNode = nodeById.get(targetId)
-        const status = this.evidence?.edges?.get(edge.id) || (this.snapshot || this.evidence ? 'pending' : this.edgeStatus(sourceId, targetId, nodeDetails))
+        const id = edge.id ?? 'trace-edge-' + index
+        const status = evidence.edges.get(id) || 'pending'
         const condition = edge.conditionExpression || edge.conditionExpr || edge.properties?.conditionExpr || ''
         const conditionConfig = edge.conditionConfig || edge.properties?.conditionConfig
         const label = edge.name || edge.properties?.conditionName || edge.text?.value || (typeof edge.text === 'string' ? edge.text : '') || condition
@@ -289,9 +312,10 @@ export default {
         const style = this.snapshot
           ? { stroke: diff ? 'var(--tianshu-' + changeTone[diff.status] + '-text)' : 'var(--el-color-primary)' }
           : STATUS_STYLES[status] || STATUS_STYLES.pending
+        const stroke = this.pathMode ? (status === 'hit' ? PATH_COLOR : OTHER_COLOR) : style.stroke
         return {
           ...edge,
-          id: edge.id || `trace-edge-${index}`,
+          id,
           type: edge.type || 'polyline',
           sourceNodeId: sourceId,
           targetNodeId: targetId,
@@ -304,11 +328,11 @@ export default {
             changed: !!diff,
             style: {
               ...(edge.properties && edge.properties.style ? edge.properties.style : {}),
-              stroke: style.stroke,
-              selectedStroke: 'var(--el-color-primary)',
-              hoverStroke: style.stroke,
-              strokeWidth: 2, vectorEffect: 'non-scaling-stroke',
-              strokeDasharray: !this.snapshot && (status === 'skipped' || status === 'pending') ? '6 4' : undefined,
+              stroke,
+              selectedStroke: this.pathMode ? stroke : 'var(--el-color-primary)',
+              hoverStroke: stroke,
+              strokeWidth: this.pathMode && status === 'hit' ? 3.5 : 2, vectorEffect: 'non-scaling-stroke',
+              strokeDasharray: !this.pathMode && !this.snapshot && (status === 'skipped' || status === 'pending') ? '6 4' : undefined,
             },
           },
           trace: {
@@ -318,7 +342,7 @@ export default {
             typeLabel: '分支连线',
             condition,
             conditionConfig,
-            snapshot: edge.id ? edge : { ...edge, id: 'trace-edge-' + index },
+            snapshot: edge.id != null ? edge : { ...edge, id },
             sourceName: sourceNode ? sourceNode.node.properties.nodeName : sourceId,
             targetName: targetNode ? targetNode.node.properties.nodeName : targetId,
           },
@@ -365,6 +389,15 @@ export default {
   },
   methods: {
     ...canvasInteraction,
+    syncSelectedEdgeAnimation() {
+      if (!this.pathMode) return canvasInteraction.syncSelectedEdgeAnimation.call(this)
+      if (!this.lf || this.animatedEdgeIds.length) return
+      for (const edge of this.lf.graphModel.edges) {
+        if (edge.properties.traceStatus !== 'hit') continue
+        this.lf.openEdgeAnimation(edge.id)
+        this.animatedEdgeIds.push(edge.id)
+      }
+    },
     selectById(id) {
       const element = [...this.graphSnapshot.nodes, ...this.graphSnapshot.edges].find(el => el.id === id)
       if (element) {
@@ -396,7 +429,7 @@ export default {
       const lf = this.lf
       const el = this.$refs.canvas
       if (!lf || !el?.clientWidth || !el.clientHeight || !lf.graphModel.nodes.length) return
-      // 只调整绘制层次，保留分支在原图中的顺序。共用线段由命中、变更的实线覆盖。
+      // 只调整绘制层次，保留分支在原图中的顺序，避免静态边盖住共用线段上的路径动画。
       for (const edge of lf.graphModel.edges) {
         const { traceStatus, style, changed } = edge.properties
         const layer = traceStatus === 'hit' || changed ? 0 : style?.strokeDasharray ? -2 : -1
@@ -478,7 +511,7 @@ export default {
         : this.modelData || {}
       return Array.isArray(source.nodes) ? source.nodes : []
     },
-    buildNodeDetails(sourceNodes) {
+    buildNodeDetails(sourceNodes, evidence) {
       const candidates = sourceNodes.map((raw, index) => {
         const type = raw.type && NODE_TYPES[raw.type] ? raw.type : Object.keys(NODE_TYPES).find(key => NODE_TYPES[key] === raw.type) || 'task'
         const properties = raw.properties || {}
@@ -499,40 +532,18 @@ export default {
           },
         }
       })
-      const used = new Set()
-      const executions = []
-      this.cards.filter(card => card && card.stepType !== 'end' && card.targetVar !== '_result').forEach(card => {
-        const type = card.stepType === 'decision' ? 'decision' : 'task'
-        const title = card.title || ''
-        let match = candidates.find(item => !used.has(item.node.id) && item.type === type && item.node.properties.nodeName === title)
-        if (!match && type === 'task' && card.targetVar) {
-          match = candidates.find(item => !used.has(item.node.id) && item.type === type && this.nodeTargets(item.raw, card.targetVar))
-        }
-        if (!match) match = candidates.find(item => !used.has(item.node.id) && item.type === type)
-        if (!match) return
-        used.add(match.node.id)
-        const status = type === 'decision' ? (card.status === 'hit' ? 'hit' : 'miss') : 'done'
+      const cardsByNode = new Map()
+      for (const card of this.cards) {
+        if (card.nodeId != null && !cardsByNode.has(card.nodeId)) cardsByNode.set(card.nodeId, card)
+      }
+      return candidates.map(item => {
         const trace = {
           kind: 'node',
-          status,
-          title: match.node.properties.nodeName,
-          typeLabel: NODE_TYPE_LABELS[match.type],
-          execution: card,
-        }
-        executions.push({ id: match.node.id, trace })
-      })
-      const executionMap = new Map(executions.map(item => [item.id, item.trace]))
-      const endNodes = candidates.filter(item => item.type === 'end')
-      const finalCard = this.cards.findLast(card => card?.targetVar === '_result')
-      return candidates.map(item => {
-        const trace = executionMap.get(item.node.id) || {
-          kind: 'node',
-          status: item.type === 'start' || (item.type === 'end' && this.cards.length) ? 'done' : 'pending',
           title: item.node.properties.nodeName,
           typeLabel: NODE_TYPE_LABELS[item.type],
-          execution: item.type === 'end' && endNodes.length === 1 ? finalCard : null,
+          status: evidence.nodes.get(item.node.id) || 'pending',
+          execution: cardsByNode.get(item.node.id) || evidence.cards?.get(item.node.id),
         }
-        if (this.evidence) trace.status = this.evidence.nodes.get(item.node.id) || 'pending'
         const style = STATUS_STYLES[trace.status] || STATUS_STYLES.pending
         item.node.trace = { ...trace, snapshot: item.raw }
         if (this.snapshot) return { ...item, trace }
@@ -550,18 +561,35 @@ export default {
         return { ...item, trace }
       })
     },
-    nodeTargets(raw, target) {
-      const actions = raw && (raw.actionData || (raw.properties && raw.properties.actionData))
-      return Array.isArray(actions) && actions.some(action => action && action.target === target)
-    },
-    edgeStatus(sourceId, targetId, nodeDetails) {
-      const source = nodeDetails.find(item => item.node.id === sourceId)
-      const target = nodeDetails.find(item => item.node.id === targetId)
-      if (!source || !target) return 'pending'
-      if (source.type === 'start' && target.trace.status !== 'pending') return 'hit'
-      if (source.trace.status !== 'pending' && target.trace.status !== 'pending') return source.type === 'decision' && target.trace.status === 'miss' ? 'skipped' : 'hit'
-      if (source.trace.status === 'miss') return 'skipped'
-      return 'pending'
+    // 只有旧卡片、没有表达式树时，沿唯一可确认的顺序读取。多条出边没有 ID 证据时停止。
+    cardEvidence(nodes, edges) {
+      const result = { nodes: new Map(), edges: new Map(), cards: new Map() }
+      if (this.snapshot || !this.cards.length) return result
+      const byId = new Map(nodes.map(node => [node.id, node]))
+      const is = (node, type) => node.type === type || node.type === NODE_TYPES[type]
+      const ends = nodes.filter(node => is(node, 'end'))
+      const output = this.cards.findLast(card => card?.targetVar === '_result' || card?.stepType === 'end')
+      if (output && ends.length === 1) result.cards.set(ends[0].id, output)
+      let node = nodes.find(node => is(node, 'start'))
+      let cursor = 0
+      while (node && !result.nodes.has(node.id)) {
+        const card = this.cards[cursor]
+        let status = 'done'
+        if (is(node, 'task') || is(node, 'decision')) {
+          if (!card || card === output || (card.nodeId != null && card.nodeId !== node.id)) break
+          if (is(node, 'decision') !== (card.stepType === 'decision')) break
+          result.cards.set(node.id, card)
+          if (is(node, 'decision')) status = card.status === 'hit' ? 'hit' : 'miss'
+          cursor++
+        }
+        result.nodes.set(node.id, status)
+        const out = edges.filter(edge => (edge.sourceNodeId ?? edge.source) === node.id)
+        if (out.length !== 1 || status === 'miss') break
+        const edge = out[0]
+        node = byId.get(edge.targetNodeId ?? edge.target)
+        if (node) result.edges.set(edge.id, 'hit')
+      }
+      return result
     },
     retryGraph() {
       // 下载失败的模块可能被浏览器缓存；刷新前明确提示保留测试输入。
@@ -586,6 +614,14 @@ export default {
         if (this.lf && typeof this.lf.destroy === 'function') this.lf.destroy()
         this.lf = createGraphCanvas({
           alignFlowAnchors: true,
+          inheritEdgeColor: this.pathMode,
+          style: this.pathMode ? {
+            edgeAnimation: {
+              stroke: PATH_COLOR, strokeDasharray: '10 5', strokeDashoffset: '30',
+              animationName: 'lf_animate_dash', animationDuration: '0.9s',
+              animationIterationCount: 'infinite', animationTimingFunction: 'linear',
+            },
+          } : {},
           snapGrid: false,
           container: canvas,
           plugins: [MiniMap, Snapshot],
@@ -625,12 +661,17 @@ export default {
         this.lf.on('graph:transform', ({ transform }) => {
           this.zoomPercent = Math.round(transform.SCALE_X * 100)
         })
+        if (this.pathMode) {
+          this.lf.on('node:dbclick,edge:dbclick', () => { this.selected = null })
+        }
         this.lf.on('node:click', payload => {
           const id = payload && payload.data && payload.data.id
           const node = this.graphSnapshot.nodes.find(item => item.id === id)
           if (!node) return
           const event = payload.e
-          const ids = new Set(event?.shiftKey || event?.ctrlKey || event?.metaKey ? this.selectedModelIds : [])
+          const multi = event?.shiftKey || event?.ctrlKey || event?.metaKey
+          const toggle = this.pathMode && this.selectedModelIds.length === 1 && this.selectedModelIds[0] === id
+          const ids = new Set(multi || toggle ? this.selectedModelIds : [])
           if (ids.has(id)) ids.delete(id)
           else ids.add(id)
           this.selectedModelIds = [...ids]
@@ -640,13 +681,13 @@ export default {
         this.lf.on('edge:click', payload => {
           const id = payload && payload.data && payload.data.id
           const edge = this.graphSnapshot.edges.find(item => item.id === id)
-          if (edge) this.selected = edge.trace
+          if (edge) this.selected = this.pathMode && this.selected?.kind === 'edge' && this.selected.snapshot.id === id ? null : edge.trace
         })
       }
       this.fitGraph()
     },
     selectNode(node) {
-      this.selected = node?.trace || null
+      this.selected = this.pathMode && this.selected?.kind === 'node' && this.selected.snapshot.id === node?.id ? null : node?.trace || null
     },
   },
 }
@@ -661,6 +702,13 @@ export default {
 .flow-trace-legend-item { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
 .flow-trace-legend-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tianshu-border-strong); }
 .flow-trace-legend-dot.is-hit { background: var(--tianshu-success-text); }
+.is-execution { --trace-edge-neutral: var(--tianshu-text-primary); }
+[data-theme='dark'] .is-execution { --trace-edge-neutral: #fff; }
+.is-execution .flow-trace-legend-dot:is(.is-hit, .is-other) { width: 22px; height: 3px; border-radius: 1px; background: var(--trace-edge-neutral); }
+.is-execution .flow-trace-legend-dot.is-hit { background: repeating-linear-gradient(to right, var(--tianshu-status-success-solid) 0 8px, transparent 8px 11px); }
+@media (prefers-reduced-motion: reduce) {
+  .is-execution :deep(.lf-edge [marker-end]) { animation: none !important; }
+}
 .flow-trace-legend-dot.is-done { background: var(--tianshu-info-text); }
 .flow-trace-legend-dot.is-miss { background: var(--tianshu-danger-text); }
 .flow-trace-legend-dot.is-skipped { background: var(--tianshu-text-tertiary); }

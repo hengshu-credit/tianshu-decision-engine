@@ -1,3 +1,4 @@
+import { orderedBranches } from './graphExecution'
 import { parseMetadataResponse } from './metadataResponse'
 import { formatConditionTreeDescription } from './expressionDisplay'
 
@@ -27,7 +28,7 @@ export function normalizeGraph(model) {
       name: n.properties?.nodeName || n.name, actionData: n.properties?.actionData || [] })),
     edges: combine('edges', e => ({ id: e.id, name: e.properties?.conditionName || e.name,
       source: e.sourceNodeId, target: e.targetNodeId, conditionExpression: e.properties?.conditionExpr || '',
-      conditionConfig: parseGroup(e.properties?.conditionConfig) })),
+      priority: e.properties?.priority, conditionConfig: parseGroup(e.properties?.conditionConfig) })),
   }
 }
 
@@ -94,7 +95,7 @@ export function treeRoot(model) {
     if (!n || visited.has(id) || depth > 80) return null
     visited.add(id)
     const children = []
-    for (const edge of out.get(id) || []) {
+    for (const { edge } of orderedBranches(out.get(id) || [])) {
       const target = nodes.get(edge.target)
       if (!target) return null
       const nested = target.type === 'decision' ? visit(target.id, depth + 1) : null
@@ -127,7 +128,7 @@ export function treeEvidence(model, tree) {
   function visit(id, branch, depth) {
     if (depth > 80) return
     const outgoing = bySource.get(id) || []
-    const ordered = [...outgoing.filter(e => e.conditionExpression), ...outgoing.filter(e => !e.conditionExpression)]
+    const ordered = orderedBranches(outgoing).map(item => item.edge)
     if (!branch.children?.length || ordered.length !== branch.children.length) return
     result.nodes.set(id, 'done')
     branch.children.forEach((child, i) => {

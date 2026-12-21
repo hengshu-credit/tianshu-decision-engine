@@ -81,7 +81,7 @@ export function createGraphCanvas(options) {
       anchorLine: { stroke: PRIMARY },
     },
   }
-  const { alignFlowAnchors, style: customStyle = {}, ...customOptions } = options || {}
+  const { alignFlowAnchors, inheritEdgeColor, style: customStyle = {}, ...customOptions } = options || {}
   if (customOptions.plugins?.some(plugin => plugin.pluginName === 'dynamicGroup')) {
     customOptions.plugins = customOptions.plugins.map(plugin =>
       plugin.pluginName === 'miniMap' ? createGroupMiniMap(plugin) : plugin
@@ -94,7 +94,7 @@ export function createGraphCanvas(options) {
     line: { ...defaults.style.line, ...(customStyle.line || {}) },
     bezier: { ...defaults.style.bezier, ...(customStyle.bezier || {}) },
     // The built-in solid marker rotates its tip to offset / 4 (2.5px at the default size).
-    arrow: { ...defaults.style.arrow, ...(alignFlowAnchors ? { refX: (customStyle.arrow?.offset ?? 10) / 4 } : {}), ...(customStyle.arrow || {}) },
+    arrow: { ...(inheritEdgeColor ? {} : defaults.style.arrow), ...(alignFlowAnchors ? { refX: (customStyle.arrow?.offset ?? 10) / 4 } : {}), ...(customStyle.arrow || {}) },
   }
   const lf = markRaw(new LogicFlowConstructor({ ...defaults, ...customOptions, style }))
   if (alignFlowAnchors) registerAnchoredEdges(lf)

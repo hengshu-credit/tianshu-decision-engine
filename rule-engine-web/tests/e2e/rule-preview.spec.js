@@ -3,10 +3,25 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
 const { createDocsApiData } = require('./support/docsFixtures.cjs')
 const { samples, snapshot, traceFrame, tieredScoreSample } = require('./support/rulePreviewFixtures.cjs')
+const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 
 function install(page, apiData) {
   return installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+}
+
+async function checkExecutionEdges(canvas, hits, others, neutral) {
+  const draw = canvas.locator('.lf-edge [marker-end]')
+  await expect(draw).toHaveCount(hits.length + others.length)
+  const lines = await draw.evaluateAll(edges => edges.map(el => {
+    const id = el.getAttribute('marker-end').slice(5, -1)
+    const arrow = el.closest('.lf-edge').querySelector('marker[id="' + id + '"] path')
+    return [id.slice('marker-end-'.length), getComputedStyle(el).stroke, getComputedStyle(arrow).fill,
+      el.getAnimations().some(animation => animation.playState === 'running')]
+  }))
+  const lime = 'rgb(186, 220, 88)'
+  expect(lines.sort()).toEqual([...hits.map(id => [id, lime, lime, true]),
+    ...others.map(id => [id, neutral, neutral, false])].sort())
 }
 
 async function checkScorePalette(formula, type) {
@@ -174,11 +189,39 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
         await expect(area.locator('tr.hit .reading b')).toHaveText(['5500', '0'])
       }
     }
-    if (['TREE','TABLE'].includes(type)) await area.getByText('查看画布').click()
+    if (type === 'TABLE') await area.getByText('查看画布').click()
+    if (type === 'TREE') {
+      await expect(area.locator('.mv-tree .dt-path')).toContainText('收入达标')
+      await expect(area.locator('.mv-tree .dt-body')).toContainText('未成年拒绝')
+    }
     if (['TREE','TABLE','FLOW'].includes(type)) {
       const canvas = area.locator('.flow-trace-canvas')
       await expect(canvas.locator('.lf-node').first()).toBeVisible()
       await expect(canvas.locator('.lf-node').filter({ hasText: '已执行' })).toHaveCount(0)
+      if (type !== 'TABLE') {
+        const flow = type === 'FLOW'
+        const expected = flow ? ['fe1','fe2','fe3','fe5'] : ['te0','te1','te3']
+        const other = flow ? ['fe4','fe6'] : ['te2','te4']
+        await checkExecutionEdges(canvas, expected, other, 'rgb(23, 32, 51)')
+        await canvas.locator('.lf-node').filter({ hasText: flow ? '准入判断' : '收入判断' }).click()
+        await expect(area.locator('.fc-step')).toHaveCount(1)
+        await expect(area.locator('.fc-step')).toContainText(flow ? '712' : '5500')
+        await expect(area.locator('.fc-step')).not.toContainText('最终结果汇总')
+        await canvas.locator('.lf-edge').getByText('其他情况', { exact: true }).click()
+        await expect(area.locator('.graph-focus')).toContainText('未执行')
+        await expect(area.locator('.fc-step')).toHaveCount(0)
+        await checkExecutionEdges(canvas, expected, other, 'rgb(23, 32, 51)')
+        await area.getByRole('button', { name: '查看全部执行过程' }).click()
+        await expect(area.locator('.graph-focus')).toHaveCount(0)
+        const hit = canvas.locator('.lf-edge').filter({ hasText: flow ? '自动准入' : '收入达标' })
+        await hit.locator('.lf-line-text').click()
+        await expect(area.locator('.graph-focus')).toContainText('已命中')
+        await expect(area.locator('.fc-step')).toContainText(flow ? '712' : '5500')
+        await hit.locator('.lf-line-text').click()
+        await expect(area.locator('.graph-focus')).toHaveCount(0)
+        if (flow) await expect(area.locator('.fc-step')).toHaveCount(4)
+        else await expect(area.locator('.dt-path')).toContainText('成年')
+      }
       if (type === 'FLOW') {
         await canvas.locator('.lf-node').filter({ hasText: '自动授信' }).click()
         await expect(area.locator('.runtime-write .write-value strong')).toHaveText(['30,000','30,000'])
@@ -203,6 +246,46 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
     harness.assertClean()
   })
 }
+
+test('深色执行图按实际条件走默认分支，选择其他连线、重排和取消都保持路径', async ({ page }) => {
+  await page.addInitScript(theme => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(theme)),
+    { ...DEFAULT_THEME_CONFIG, colorScheme: 'DARK' })
+  const data = createOperationsApiData()
+  const row = data.get('/api/rule/log/list').records[0]
+  const frame = structuredClone(traceFrame('FLOW'))
+  const [calc, gate, output] = frame.expressionTrace
+  calc.value = 650
+  gate.children[0].children[0].value = 650
+  gate.children[0].value = false
+  gate.children[1].evaluated = false
+  output.value = { decision: '复核' }
+  Object.assign(row, { modelType: 'FLOW', traceInfo: JSON.stringify(frame), outputResult: JSON.stringify(output.value) })
+  const harness = await install(page, data)
+  await page.setViewportSize({ width: 1720, height: 1030 })
+  await page.goto(origin + '/#/log')
+  await page.getByRole('row').filter({ hasText: row.traceId }).getByRole('button', { name: '详情' }).click()
+  await page.getByRole('tab', { name: '表达式追踪树' }).click()
+  const area = page.locator('.rule-trace-expression').first()
+  const canvas = area.locator('.flow-trace-canvas')
+  const check = () => checkExecutionEdges(canvas, ['fe1','fe2','fe4','fe6'], ['fe3','fe5'], 'rgb(255, 255, 255)')
+  await check()
+  await canvas.locator('.lf-edge').filter({ hasText: '自动准入' }).locator('.lf-line-text').click()
+  await expect(area.locator('.graph-focus')).toContainText('条件不满足')
+  await expect(area.locator('.fc-step')).toContainText('650')
+  await check()
+  await area.getByRole('button', { name: '一键美化' }).click()
+  await check()
+  await canvas.locator('.lf-edge').getByText('其他情况', { exact: true }).click()
+  await expect(area.locator('.graph-focus')).toContainText('已命中')
+  await expect(area.locator('.fc-step')).toContainText('条件不满足')
+  await canvas.locator('.lf-node').filter({ hasText: '人工审核' }).click()
+  await expect(area.locator('.fc-step')).toContainText('复核')
+  await canvas.click({ position: { x: 12, y: 12 } })
+  await expect(area.locator('.graph-focus')).toHaveCount(0)
+  await expect(area.locator('.fc-step')).toHaveCount(4)
+  await check()
+  harness.assertClean()
+})
 
 test('复杂评分卡 · 16 项明细只有一项命中时只将该项代入公式', async ({ page }, info) => {
   const data = createOperationsApiData()
