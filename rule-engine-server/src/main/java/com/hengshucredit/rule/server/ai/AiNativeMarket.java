@@ -207,14 +207,25 @@ public final class AiNativeMarket {
         Path packageJson = source == null ? null : source.resolve("package.json");
         if (source == null || !Files.isRegularFile(packageJson))
             throw new IOException("未部署 dsh-tianshu-context 插件包");
-        Path installed = home.resolve("profiles/" + NATIVE_PROFILE + "/node_modules/dsh-tianshu-context/package.json");
-        if (Files.isRegularFile(installed)
-                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"name\": \"dsh-tianshu-context\"")
-                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"version\": \"0.3.0\"")) return;
+        Path installed = home.resolve("profiles/" + NATIVE_PROFILE + "/node_modules/dsh-tianshu-context");
+        if (contextMatches(source, installed)) return;
         ProcessResult result = runCommand(home,
                 List.of("plugin", "--profile", NATIVE_PROFILE, "add", source.toAbsolutePath().normalize().toString()), INSTALL_TIMEOUT);
         if (result.exitCode() != 0)
             throw new IllegalStateException("dsh-tianshu-context 安装失败：" + tail(result.output()));
+        if (!contextMatches(source, installed))
+            throw new IOException("天枢上下文插件仍指向旧版，请检查 AI 运行时挂载");
+    }
+
+    /** 旧部署曾在同一版本号下发布过重复注册路由的代码，不能只检查 package.json。 */
+    static boolean contextMatches(Path source, Path installed) throws IOException {
+        for (String name : List.of("package.json", "index.js", "client.js", "cordis.patch.yml")) {
+            Path expected = source.resolve(name);
+            Path actual = installed.resolve(name);
+            if (!Files.isRegularFile(expected) || !Files.isRegularFile(actual) || Files.mismatch(expected, actual) != -1L)
+                return false;
+        }
+        return true;
     }
 
     private NativeProcess start(Path home, long user, String origin) throws IOException, InterruptedException {

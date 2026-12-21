@@ -50,6 +50,8 @@ test('天枢上下文插件是可默认启用的 DSH Web bundle', async () => {
   assert.match(client, /dsw-alias-brand-primary/)
   assert.match(client, /postMessage\(\{ channel, type, requestId, sessionId, \.\.\.payload \}, '\*'\)/)
   assert.doesNotMatch(client, /天枢主题|ThemeDialog|themeStorageKey|styleStorageKey/)
+  assert.doesNotMatch(host, /connection\.fetch\.register|\/api\/tianshu-sftp/)
+  assert.doesNotMatch(client, /SFTP_FILES_ID|SftpFilesBody/)
   assert.match(host, /tianshu_engine_catalog/)
   assert.match(host, /tianshu_engine/)
   assert.match(host, /bridge\('query'/)

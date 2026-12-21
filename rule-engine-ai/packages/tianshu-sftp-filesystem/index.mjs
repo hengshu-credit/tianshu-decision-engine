@@ -93,7 +93,14 @@ export default class TianshuSftpFileSystem extends FileSystem {
     return targetFor(localPath(path, opts.cwd || root))
   }
 
-  processPath(target) { return target.displayPath }
+  processPath(target) {
+    // Harness 用 fs.processPath(resolve(cwd)) 创建会话，再对照注册目录的 realpath 校验。
+    // 仅已登记的目录使用空占位路径。文件展示和工具引用仍使用虚拟 /ai。
+    const path = localPath(target.displayPath).target
+    if (path === root || this.ctx.get('workspaceRegistry')?.list().some(workspace => workspace.path === path))
+      return path
+    return target.displayPath
+  }
   processPathFromHostPath(hostPath) {
     try { return '/' + remotePath(localPath(hostPath).suffix) } catch { return undefined }
   }

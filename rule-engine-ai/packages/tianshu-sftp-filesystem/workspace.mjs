@@ -1,3 +1,4 @@
+import { Service } from '@deepseek-ai/cordis'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import { localPath, root } from './index.mjs'
 
@@ -8,6 +9,13 @@ function visible(workspace) {
 
 // 复用官方的持久化与会话关联。旧 profile 曾被注册为项目，不能再次投影到浏览器。
 export default class SftpWorkspaces extends WorkspaceRegistry {
+  async [Service.init]() {
+    await super[Service.init]()
+    // 官方首次引导只在会话和工作区同时为空时触发。升级账户有历史会话，
+    // 隐藏旧 profile 后也要有可选目录，否则新会话没有落点。
+    if (!this.list().some(workspace => workspace.path === root)) await this.create(root)
+  }
+
   async initializeDefault() {
     const first = await super.initializeDefault(async () => root)
     if (visible(first)) return first

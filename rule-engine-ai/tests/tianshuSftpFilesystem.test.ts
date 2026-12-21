@@ -57,10 +57,13 @@ test('原生文件系统把工作根映射到个人 SFTP /ai', async () => {
     const ctx = new Context()
     const fs = new SftpFileSystem(ctx)
     const workspace = await fs.resolve(root)
+    assert.equal(fs.processPath(workspace), root)
+    assert.equal(fs.processPath(await fs.resolve('/ai')), root)
     const entries = await fs.listDir(workspace)
     assert.deepEqual(entries.map(entry => entry.name), ['a.txt', 'project'])
     const target = entries[0].target
     assert.equal(target.displayPath, '/ai/a.txt')
+    assert.equal(fs.processPath(target), '/ai/a.txt')
     assert.equal(fs.processPathFromHostPath(join(root, 'a.txt')), '/ai/a.txt')
     assert.equal(fs.processPathFromHostPath(join(root, '..', 'profiles', 'credentials')), undefined)
     assert.equal(await fs.readText(target), 'abc')
@@ -130,4 +133,26 @@ test('原生文件系统把工作根映射到个人 SFTP /ai', async () => {
     if (previous.token === undefined) delete process.env.TIANSHU_AI_NATIVE_SFTP_TOKEN
     else process.env.TIANSHU_AI_NATIVE_SFTP_TOKEN = previous.token
   }
+})
+
+test('升级账户即使已有历史会话也会登记一次 ai，保留旧记录且不把 profile 当作工作区', async t => {
+  const { Service } = await import('@deepseek-ai/cordis')
+  const { default: WorkspaceRegistry } = await import('@deepseek-ai/dsh-workspace')
+  const { default: Workspaces } = await import('../packages/tianshu-sftp-filesystem/workspace.mjs')
+  const { root } = await import('../packages/tianshu-sftp-filesystem/index.mjs')
+  const records = [{ path: join(root, '..', 'profiles'), sessionIds: ['legacy'] }]
+  t.mock.method(WorkspaceRegistry.prototype, Service.init, async () => {})
+  t.mock.method(WorkspaceRegistry.prototype, 'list', () => [...records])
+  const create = t.mock.method(WorkspaceRegistry.prototype, 'create', async (path: string) => {
+    const workspace = { path, sessionIds: [] }
+    records.push(workspace)
+    return workspace
+  })
+  for (let i = 0; i < 2; i++) {
+    const registry = Object.create(Workspaces.prototype)
+    await registry[Service.init]()
+    assert.deepEqual(registry.list().map((item: {path: string}) => item.path), [root])
+  }
+  assert.equal(create.mock.callCount(), 1)
+  assert.deepEqual(records[0].sessionIds, ['legacy'])
 })

@@ -17,6 +17,7 @@
     "yaml": "2.9.0",
     "@deepseek-ai/dsh-attachment-local": "0.3.0-rc.3",
     "@deepseek-ai/dsh-attachment": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-session-reference": "0.3.0-rc.3"
+    "@deepseek-ai/dsh-session-reference": "0.3.0-rc.3",
+    "@deepseek-ai/cordis": "4.2.1"
   }
 }
