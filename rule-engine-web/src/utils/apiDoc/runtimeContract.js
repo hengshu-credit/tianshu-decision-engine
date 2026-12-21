@@ -1,6 +1,7 @@
 import { responseCodes } from './responseCodes'
 import { fieldsSchema } from './fieldSchema'
 import { EXAMPLE_CREDENTIALS } from './codeSamples'
+import { PLATFORM_CODES } from '../platformResponse'
 
 const runtimePath = '/api/rule/runtime'
 export const tokenEndpoint = { id: 'issueProjectToken', title: '认证鉴权', method: 'POST', path: '/api/rule/auth/token' }
@@ -33,7 +34,7 @@ export const runtimeOperations = [
   { id: 'getExecutionResult', title: '读取最终结果', method: 'get', path: runtimePath + '/executions/{traceId}/result', idName: 'traceId',
     description: 'HTTP 200 返回原规则结果或完整实验结果。开放接口订单按规则结果结构读取。HTTP 202 表示结果尚未就绪，请继续查状态。', schema: 'ExecutionResult', codes: ['000000','300001','300002','300003','300004','300005','501001','301002','400008','400002'] },
   { id: 'resumeExecution', title: '从断点继续执行', method: 'post', path: runtimePath + '/executions/{traceId}/resume', idName: 'traceId',
-    description: '修复异常后用原追踪号恢复。通常留空请求体，由服务端读取原参数。需要补交时，直接传原 params 对象，开放接口订单使用映射后的规则参数。已完成的订单返回已保存的结果。', schema: 'ExecutionResult' },
+    description: '修复异常后用原追踪号恢复。通常留空请求体，由服务端读取原参数。补交时将原业务参数放入 params，开放接口订单使用映射后的规则参数。已完成的订单返回已保存的结果。', schema: 'ExecutionResult' },
   { id: 'getExternalCall', title: '读取一次外数调用的报文', method: 'get', path: runtimePath + '/external-calls/{callId}', idName: 'callId',
     description: '从执行明细取得 callId，读取本项目已记录的报文。originalResponseBody 和 responseBody 的可用性取决于接口的报文保留配置，可检查 originalResponseAvailable、rawResponseAvailable。查询日志不会触发新的供应商调用。', schema: 'ExternalCall', codes: ['000000','300001','300002','300003','300004','300005','501001','301002','400002'] }
 ]
@@ -64,7 +65,7 @@ export const runtimeSchemas = {
   ExperimentGroup: object({ traceId: nullableText, groupCode: str, groupName: str, groupType: str, ruleId: nullableInteger, ruleCode: nullableText, ruleVersion: nullableInteger, revisionId: nullableInteger, matched: bool, skipped: bool, success: bool, result: {}, traces: list({}), routeReason: nullableText, errorMessage: nullableText, executeTimeMs: integer }),
   ExperimentResult: object({ experimentTraceId: str, experimentCode: str, experimentName: str, requestKey: str, versionId: nullableInteger, version: nullableInteger, success: bool, errorMessage: nullableText, productionGroup: { anyOf: [ref('ExperimentGroup'), { type: 'null' }] }, testGroups: list(ref('ExperimentGroup')), tags: list(str), executeTimeMs: integer }),
   ExecutionResult: { anyOf: [ref('RuleResult'), ref('ExperimentResult')] },
-  ExecutionStatus: object({ traceId: str, status: { type: 'string', description: Object.keys(executionStates).join(' / ') }, attemptNo: integer, revisionId: nullableInteger, artifactDigest: nullableText, intermediate: { type: ['object','null'] }, errorMessage: nullableText, expireTime: nullableText, result: { anyOf: [ref('RuleResult'), { type: 'null' }] } }),
+  ExecutionStatus: object({ traceId: str, status: { type: 'string', description: Object.keys(executionStates).join(' / ') }, pollingDisposition: str, attemptNo: integer, revisionId: nullableInteger, artifactDigest: nullableText, intermediate: { type: ['object','null'] }, errorMessage: nullableText, expireTime: nullableText, result: { anyOf: [ref('RuleResult'), { type: 'null' }] } }),
   ExternalCall: object({ callId: str, traceId: str, rootTraceId: str, requestBody: {}, responseBody: {}, originalRequestBody: {}, originalResponseBody: {}, rawRequestAvailable: bool, rawResponseAvailable: bool, originalRequestAvailable: bool, originalResponseAvailable: bool }),
   ProjectToken: object({ accessToken: str, tokenType: str, tokenCode: str, projectCode: str, authCode: str, authType: str, issuedAt: str, expiresAt: str, graceExpiresAt: str, expiresInSeconds: integer, graceExpiresInSeconds: integer })
 }
@@ -91,6 +92,25 @@ export function runtimeResponses(mapping, schema, codes, successData) {
 }
 
 export function experimentPath(code) { return runtimePath + '/experiment/execute/' + encodeURIComponent(code) }
+export function executionFailures(mapping) {
+  const rows = responseCodes(mapping)
+  const sample = (status, summary, detail, description) => {
+    const row = rows.find(item => item.systemCode === status.code)
+    return { summary, description, value: { success: false, code: row.code, message: row.message, detail, traceId: 'trace-example', data: null } }
+  }
+  return {
+    timeout: sample(PLATFORM_CODES.REQUEST_TIMEOUT, '接口超时', '请求超过服务端处理时限',
+      '收到超时响应后，先按根追踪号查询执行状态。客户端等待超时时，服务端可能仍在处理。'),
+    interrupted: sample(PLATFORM_CODES.EXECUTION_UNKNOWN, '接口中断', '订单已受理，执行中断后暂时无法确认结果',
+      '这是服务端能够返回结果未知时的响应。网络断开时可能没有 HTTP 响应，请查询原订单，避免重复提交。')
+  }
+}
+
+export function addExecutionFailures(responses, mapping) {
+  const media = responses[504].content['application/json']
+  delete media.example
+  media.examples = executionFailures(mapping)
+}
 export const experimentParameters = {
   externalRecoveryMode: recoveryMode,
   requestKey: { type: 'string', description: '每笔进件唯一。相同请求重试沿用原值及原请求内容。省略时再次提交会创建独立执行。' },
@@ -102,7 +122,7 @@ export const experimentParameters = {
 export function addRuntimePaths(paths, doc, security) {
   const traceId = 'trace-example'
   const runtimeExamples = {
-    ExecutionStatus: { traceId, status: 'SUCCEEDED', attemptNo: 1 },
+    ExecutionStatus: { traceId, status: 'SUCCEEDED', pollingDisposition: 'SUCCEEDED', attemptNo: 1 },
     ExecutionResult: { traceId, success: true, attemptNo: 1, result: {}, traces: [], executeTimeMs: 12 },
     ExternalCall: { traceId, rootTraceId: traceId, callId: 'call-example', requestBody: {}, responseBody: {}, rawRequestAvailable: true, rawResponseAvailable: true }
   }
@@ -121,15 +141,19 @@ export function addRuntimePaths(paths, doc, security) {
         productionGroup: { success: true, result: {} }
       })
     } }
+    addExecutionFailures(paths[experimentPath(experiment.experimentCode)].post.responses, doc.codeMapping)
   }
   for (const item of runtimeOperations) {
     const operation = { operationId: item.id, summary: item.title, description: item.description, tags: ['执行与恢复'], security: security.alternatives,
       parameters: [{ in: 'path', name: item.idName, required: true, schema: str, example: item.idName === 'callId' ? 'call-example' : traceId }],
       responses: runtimeResponses(doc.codeMapping, item.schema, item.codes, runtimeExamples[item.schema]) }
     if (item.id === 'resumeExecution') {
-      operation.parameters.push({ name: 'externalRecoveryMode', in: 'query', required: false,
-        schema: { type: 'string', enum: recoveryMode.enum }, description: '仅覆盖本次断点恢复的外数策略，省略时沿用生效配置。' })
-      operation.requestBody = { required: false, description: '可省略。提供时为原业务参数对象。', content: json({ type: 'object' }) }
+      operation.requestBody = { required: false, description: '默认留空，补交的 params 必须与原订单一致。', content: {
+        'application/json': {
+          schema: object({ externalRecoveryMode: recoveryMode, params: { type: 'object', description: '原订单业务参数' } }),
+          example: { externalRecoveryMode: recoveryMode.default }
+        }
+      } }
     }
     paths[item.path] = { [item.method]: operation }
   }

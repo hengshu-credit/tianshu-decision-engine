@@ -77,6 +77,12 @@ describe('完整 API 文档生成器', () => {
       inputVariables: [{ varCode: 'externalRecoveryMode', exampleValue: '业务值' }] }],
     experiments: [{ experimentCode: 'E' }] }
     const { paths } = generateOpenApiDocument(input)
+    for (const path of ['/api/rule/sync/execute/R', '/api/rule/runtime/experiment/execute/E', '/api/rule/openapi/R']) {
+      const media = paths[path].post.responses[504].content['application/json']
+      expect(media.example).toBeUndefined()
+      expect(media.examples.timeout).toMatchObject({ summary: '接口超时', value: { success: false, code: '400003' } })
+      expect(media.examples.interrupted).toMatchObject({ summary: '接口中断', value: { success: false, code: '400007' } })
+    }
     for (const path of ['/api/rule/sync/execute/R', '/api/rule/runtime/experiment/execute/E']) {
       const { parameters = [], requestBody } = paths[path].post
       expect(parameters.some(item => item.name === 'externalRecoveryMode')).toBe(false)
@@ -89,10 +95,14 @@ describe('完整 API 文档生成器', () => {
     }
     expect(paths['/api/rule/sync/execute/R'].post.requestBody.content['application/json'].example.params.externalRecoveryMode).toBe('业务值')
     expect(paths['/api/rule/openapi/R'].post.requestBody.content['application/json'].example).toEqual({})
-    expect(paths['/api/rule/runtime/executions/{traceId}/resume'].post.parameters).toContainEqual(
-      expect.objectContaining({ name: 'externalRecoveryMode', in: 'query', required: false }))
+    const resume = paths['/api/rule/runtime/executions/{traceId}/resume'].post
+    expect(resume.parameters.map(item => [item.in, item.name])).toEqual([['path', 'traceId']])
+    expect(resume.requestBody.required).toBe(false)
+    expect(resume.requestBody.content['application/json'].schema.properties.externalRecoveryMode.default).toBe('ORIGINAL_ONLY')
     const html = new DOMParser().parseFromString(generateApiDocHtml(input, { logoSvg: '<svg></svg>' }), 'text/html')
     for (const panel of ['endpoint-R', 'experiment-E']) {
+      expect(html.getElementById(panel).textContent).toContain('504 / 接口中断')
+      expect(html.getElementById(panel).textContent).toContain('504 / 接口超时')
       const field = html.getElementById(panel).querySelector('[data-field-row="externalRecoveryMode"]')
       expect(field.cells[2].textContent).toBe('否')
       expect(field.textContent).toContain('ORIGINAL_ONLY')

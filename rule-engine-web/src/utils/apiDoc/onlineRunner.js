@@ -17,11 +17,9 @@ export function renderOnlineRunner() {
     <div class="runner-actions"><button id="runner-copy-curl" class="button secondary" type="button">复制 cURL</button><button id="runner-send" class="button primary" type="button">发送请求</button><button id="runner-cancel" class="button secondary" type="button" disabled>取消请求</button></div>
     <details class="runner-auth-details"><summary>鉴权凭据 <span id="runner-auth-summary" class="muted"></span></summary><div id="runner-credentials"></div></details>
     <div class="runner-tabs tabs" data-tabs="runner-params">
-      <button class="tab" type="button" data-tab-target="runner-query-panel" data-runner-tab="query">Query</button>
       <button class="tab" type="button" data-tab-target="runner-header-panel" data-runner-tab="header">Header</button>
       <button class="tab active" type="button" data-tab-target="runner-body-panel" data-runner-tab="body">Body</button>
     </div>
-    <div id="runner-query-panel" class="tab-panel">${renderCodeEditor({ id: 'runner-query', mode: 'kv', rows: 6 })}</div>
     <div id="runner-header-panel" class="tab-panel">${renderCodeEditor({ id: 'runner-headers', mode: 'kv', rows: 6 })}</div>
     <div id="runner-body-panel" class="tab-panel active">
       <div class="body-type-tabs">
@@ -46,7 +44,7 @@ export function renderOnlineRunner() {
       </details>
       <div class="runner-response-title"><h3>返回结果</h3><div class="runner-response-actions"><div id="runner-response-meta" class="response-meta"></div><button id="runner-copy-response" class="button secondary" type="button">复制响应</button></div></div>
       <div id="runner-status" class="runner-empty">填写鉴权与 Body 后，点击“发送请求”查看响应</div>
-      <details open><summary>响应 Body</summary><pre><code id="runner-response-body">—</code></pre></details>
+      <details open><summary>响应 Body</summary><p id="runner-preview-note" class="muted" hidden></p><pre><code id="runner-response-body">—</code></pre></details>
       <details><summary>响应 Header</summary><pre><code id="runner-response-headers">—</code></pre></details>
     </section>
   </aside>`
@@ -129,12 +127,13 @@ export function renderOnlineRunnerScript() {
   }
   var services = ${JSON.stringify(projectEndpoints)};
   var business = doc.rules.concat(doc.experiments || []);
-  var endpoints = services.concat(business);
   var runnerAuths = doc.authentications.slice();
   if (runnerAuths.length && !runnerAuths.some(function (auth) { return auth.authType === 'BEARER_TOKEN'; })) {
     runnerAuths.push({ authName: '临时 Bearer Token', authType: 'BEARER_TOKEN', managedHeaderNames: ['authorization','content-type','accept'] });
   }
-  var operations = services.concat(${JSON.stringify(runtimeOperations.map(({ id, method, path, idName }) => ({ id, method: method.toUpperCase(), path, idName })))});
+  var runtime = ${JSON.stringify(runtimeOperations.map(({ id, title, method, path, idName }) => ({ id, title, method: method.toUpperCase(), path, idName })))};
+  var operations = services.concat(runtime);
+  var endpoints = services.concat(business, runtime);
   var traceValue = '', callValue = '';
   function currentEndpoint() { return endpoints.find(function (item) { return text(item.id || item.ruleCode) === state.endpointId; }) || endpoints[0]; }
   function currentOperation() { return operations.find(function (item) { return item.id === elements.entry.value; }); }
@@ -198,7 +197,7 @@ export function renderOnlineRunnerScript() {
     }
     elements.responseMeta.textContent = '';
     elements.responseHeaders.textContent = '—';
-    elements.responseBody.textContent = '—';
+    clearResponseBody();
     var experiment = Boolean(rule && rule.experimentCode);
     var sync = elements.entry.querySelector('[value="sync"]'), open = elements.entry.querySelector('[value="open"]');
     var exp = elements.entry.querySelector('[value="experiment"]');
@@ -223,7 +222,7 @@ export function renderOnlineRunnerScript() {
     byId('runner-method').classList.toggle('get', op?.method === 'GET');
     elements.path.textContent = endpointPath(rule);
     renderMockExamples(op?.path || elements.path.textContent, byId('runner-method').textContent);
-    elements.entry.parentElement.hidden = service;
+    elements.entry.parentElement.hidden = !!rule.path;
     elements.auth.parentElement.hidden = health;
     elements.credentials.closest('details').hidden = health;
     Array.from(elements.auth.options).forEach(function (option) {
@@ -244,11 +243,15 @@ export function renderOnlineRunnerScript() {
       location.protocol === 'file:' ? '本地联调可使用开发服务器地址。其他部署需允许当前文档来源。' :
       '浏览器会直接请求目标地址，目标服务需要允许当前文档来源的 CORS。');
     document.querySelectorAll('.runner-tabs, .runner > .tab-panel').forEach(function (element) { element.hidden = service; });
-    window.ApiDocEditors.set('runner-query', '', true);
+    var bodyTab = document.querySelector('[data-runner-tab="body"]');
+    bodyTab.hidden = op?.method === 'GET';
+    if (!service) (bodyTab.hidden ? document.querySelector('[data-runner-tab="header"]') : bodyTab).click();
     var managed = currentAuth()?.managedHeaderNames || [];
     var headers = isOpenEntry(rule) ? rule.openApiHeaderFields.filter(function (header) { return !managed.includes(header.name.toLowerCase()); }) : [];
     window.ApiDocEditors.set('runner-headers', headers.map(function (h) { return h.name + '=' + h.example; }).join('\\n'), true);
-    var example = op ? undefined : buildBody(rule);
+    var example = op?.id === 'resumeExecution'
+      ? window.__OPEN_API__.paths[op.path].post.requestBody.content['application/json'].example
+      : op ? undefined : buildBody(rule);
     window.ApiDocEditors.set('runner-body', example === undefined ? '' : JSON.stringify(example, null, 2), true);
     var canSendForm = !op && !experiment && !isOpenEntry(rule);
     document.querySelector('[data-body-type="form-data"]').disabled = !canSendForm;
@@ -405,11 +408,8 @@ export function renderOnlineRunnerScript() {
       }
       return { method: op.method, operation: op, rule: rule, url: url, headers: serviceHeaders, auth: auth, prepared: empty };
     }
-    var queryError = window.ApiDocEditors.validate('runner-query');
-    if (queryError) throw new Error(queryError);
     var headerError = window.ApiDocEditors.validate('runner-headers');
     if (headerError) throw new Error(headerError);
-    parseRows(window.ApiDocEditors.get('runner-query')).forEach(function (row) { url.searchParams.set(row.name, row.value); });
     var headers = new Headers();
     parseRows(window.ApiDocEditors.get('runner-headers')).forEach(function (row) { headers.set(row.name, row.value); });
     var prepared = await prepareBody(headers, auth, url);
@@ -427,8 +427,29 @@ export function renderOnlineRunnerScript() {
       showState('cURL 已复制', 'success');
     } catch (error) { showState(error.message || '复制 cURL 失败', 'danger'); }
   }
+  function clearResponseBody() {
+    state.responseText = '';
+    elements.responseBody.textContent = '—';
+    byId('runner-preview-note').hidden = true;
+  }
+  function displayResponse(raw, envelope) {
+    // 大型追踪报文只挂载有限的纯文本。全量高亮会创建数十万个 span，清空时也会阻塞下一次发送。
+    var limit = 32768;
+    var formatted = raw;
+    if (raw.length <= limit && envelope !== undefined) formatted = JSON.stringify(envelope, null, 2);
+    var large = formatted.length > limit;
+    state.responseText = large ? raw : formatted;
+    var note = byId('runner-preview-note');
+    note.hidden = !large;
+    if (large) {
+      note.textContent = '大报文仅预览前 ' + Math.min(raw.length, limit) + ' 个字符。点击「复制响应」获取完整原文。';
+      elements.responseBody.textContent = raw.slice(0, limit);
+    } else if (envelope !== undefined) {
+      elements.responseBody.innerHTML = window.ApiDocEditors.highlightJson(formatted);
+    } else elements.responseBody.textContent = raw || '（空响应）';
+  }
   async function copyResponse() {
-    var body = elements.responseBody.textContent;
+    var body = state.responseText;
     if (!body || body === '—') { showState('暂无可复制的响应', 'warning'); return; }
     try {
       await copyText(body);
@@ -448,7 +469,7 @@ export function renderOnlineRunnerScript() {
     elements.cancel.disabled = false;
     elements.responseMeta.textContent = '';
     elements.responseHeaders.textContent = '—';
-    elements.responseBody.textContent = '—';
+    clearResponseBody();
     showState('正在准备请求…', 'warning');
     try {
       var request = await prepareRequest();
@@ -462,16 +483,15 @@ export function renderOnlineRunnerScript() {
       var response = await fetch(request.url.toString(), requestOptions);
       var responseText = await response.text();
       if (controller.signal.aborted) throw new DOMException('Request aborted', 'AbortError');
-      var responseValue, envelope;
-      try { envelope = JSON.parse(responseText); responseValue = JSON.stringify(envelope, null, 2); } catch (error) { responseValue = responseText; }
+      var envelope;
+      try { envelope = JSON.parse(responseText); } catch { /* 非 JSON 响应按纯文本预览。 */ }
       var data = envelope && envelope.data;
       var trace = (data && (data.experimentTraceId || data.traceId)) || (envelope && envelope.traceId) || response.headers.get('X-Trace-Id');
       if (trace && !request.operation && currentEndpoint() === request.rule) traceValue = text(trace);
       var headerLines = [];
       response.headers.forEach(function (value, name) { headerLines.push(name + ': ' + value); });
       elements.responseHeaders.textContent = headerLines.join('\\n') || '—';
-      if (envelope !== undefined) elements.responseBody.innerHTML = window.ApiDocEditors.highlightJson(responseValue);
-      else elements.responseBody.textContent = responseValue || '（空响应）';
+      displayResponse(responseText, envelope);
       var duration = Math.round(performance.now() - started);
       elements.responseMeta.innerHTML = '<span class="badge">HTTP ' + response.status + '</span><span class="badge">' + duration + ' ms</span>';
       if (request.operation?.id === 'checkReadiness') {
@@ -559,17 +579,42 @@ export function renderOnlineRunnerScript() {
     elements.endpoint.addEventListener('change', function () {
       state.endpointId = elements.endpoint.value;
       elements.entry.value = defaultEntry(currentEndpoint());
-      traceValue = ''; callValue = ''; renderEndpoint();
+      if (!currentOperation()?.idName) { traceValue = ''; callValue = ''; }
+      renderEndpoint();
     });
     byId('runner-identifier').addEventListener('input', function () {
       if (currentOperation()?.idName === 'callId') callValue = this.value; else traceValue = this.value;
       elements.path.textContent = endpointPath(currentEndpoint());
     });
     elements.auth.addEventListener('change', renderCredentials);
-    elements.entry.addEventListener('change', renderEndpoint);
+    elements.entry.addEventListener('change', function () {
+      if (currentOperation()?.idName && elements.endpoint.value !== elements.entry.value) {
+        elements.endpoint.value = elements.entry.value;
+        elements.endpoint.dispatchEvent(new Event('change', { bubbles: true }));
+      } else renderEndpoint();
+    });
     elements.send.addEventListener('click', sendRequest);
     elements.copyCurl.addEventListener('click', copyCurl);
     elements.copyResponse.addEventListener('click', copyResponse);
+    document.querySelectorAll('.content pre > code').forEach(function (code) {
+      var pre = code.parentElement;
+      var container = document.createElement('div');
+      container.className = 'sample-code';
+      var copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'sample-copy';
+      copy.textContent = '复制代码';
+      copy.setAttribute('aria-live', 'polite');
+      pre.replaceWith(container);
+      container.append(copy, pre);
+      var timer;
+      copy.addEventListener('click', async function () {
+        try { await copyText(code.textContent); copy.textContent = '已复制'; }
+        catch { copy.textContent = '请手动复制'; }
+        clearTimeout(timer);
+        timer = setTimeout(function () { copy.textContent = '复制代码'; }, 1800);
+      });
+    });
     elements.usePageOrigin.addEventListener('click', function () {
       elements.baseUrl.value = canUsePageOrigin ? location.origin : 'http://localhost:9090';
       connectionHelp(canUsePageOrigin ? '已填入当前页面域名，如有网关前缀请补充路径。' : '已填入本地开发地址。请确认前端已启动并核对端口。');

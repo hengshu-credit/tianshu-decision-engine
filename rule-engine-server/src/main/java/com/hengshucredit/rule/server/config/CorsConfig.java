@@ -1,7 +1,11 @@
 package com.hengshucredit.rule.server.config;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.filter.CorsFilter;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -23,6 +27,18 @@ public class CorsConfig implements WebMvcConfigurer {
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
                 .toArray(String[]::new);
+    }
+
+    /** Actuator 使用独立的处理器。只允许部署白名单内的无凭据 GET 读取就绪状态。 */
+    @Bean
+    FilterRegistrationBean<CorsFilter> readinessCors() {
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOriginPatterns(Arrays.asList(allowedOriginPatterns));
+        config.addAllowedMethod("GET");
+        config.setAllowCredentials(false);
+        var registration = new FilterRegistrationBean<>(new CorsFilter(request -> config));
+        registration.addUrlPatterns("/actuator/health/readiness");
+        return registration;
     }
 
     /**

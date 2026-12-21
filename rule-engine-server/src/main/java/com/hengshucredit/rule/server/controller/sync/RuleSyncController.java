@@ -242,7 +242,10 @@ public class RuleSyncController {
     @PostMapping(value = "/execute/{ruleCode}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<RuleResult> executeMultipart(@PathVariable String ruleCode,
                                           MultipartHttpServletRequest request) {
-        return executeBody(ruleCode, buildMultipartBody(request.getParameterMap(), request.getFileMap()), request, false);
+        var body = buildMultipartBody(request.getParameterMap(), request.getFileMap());
+        // Servlet 参数集合还包含 Query，只接受真实的 multipart 表单项。
+        if (request.getMultipartHeaders(ExecutionRecoveryMode.FIELD) == null) body.remove(ExecutionRecoveryMode.FIELD);
+        return executeBody(ruleCode, body, request, false);
     }
 
     /**
@@ -266,7 +269,7 @@ public class RuleSyncController {
         Prepared submission;
         try {
             input = com.hengshucredit.rule.model.RuleExecutionRequest.fromBody(body);
-            mode = ExecutionRecoveryMode.resolve(body.get(ExecutionRecoveryMode.FIELD), request);
+            mode = ExecutionRecoveryMode.resolve(body.get(ExecutionRecoveryMode.FIELD));
             String key = HttpExecutionReceipts.key(request.getHeader(HttpExecutionReceipts.HEADER), auth, "SYNC", ruleCode);
             if (key == null) submission = prepare(ruleCode, auth, scope, input, mode);
             else {

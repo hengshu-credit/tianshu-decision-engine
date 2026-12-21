@@ -5,6 +5,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockServletContext;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,11 +15,28 @@ import org.springframework.web.context.support.AnnotationConfigWebApplicationCon
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 public class CorsConfigTest {
+
+    @Test
+    public void readinessHonorsConfiguredOriginsAndDoesNotGrantCredentialedAccess() throws Exception {
+        var filter = new CorsConfig(new String[]{"null"}).readinessCors();
+        assertEquals(java.util.List.of("/actuator/health/readiness"), java.util.List.copyOf(filter.getUrlPatterns()));
+        for (String origin : new String[]{"null", "https://other.example"}) {
+            var request = new MockHttpServletRequest("GET", "/actuator/health/readiness");
+            request.addHeader(HttpHeaders.ORIGIN, origin);
+            var response = new MockHttpServletResponse();
+            filter.getFilter().doFilter(request, response, new org.springframework.mock.web.MockFilterChain());
+            assertEquals(origin.equals("null") ? 200 : 403, response.getStatus());
+            assertEquals(origin.equals("null") ? origin : null, response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+            assertNull(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        }
+    }
 
     @Test
     public void allowsCredentialedRequestFromDevelopmentOrigin() throws Exception {

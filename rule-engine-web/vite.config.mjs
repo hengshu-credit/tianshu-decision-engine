@@ -147,15 +147,6 @@ export default defineConfig(({ mode, command }) => {
         '^/actuator/health/readiness$': {
           target: env.VITE_DEV_PROXY || `http://localhost:${env.SERVER_PORT || 8080}`,
           changeOrigin: true,
-          configure(proxy) {
-            // 仅开发环境的无凭据就绪探针，避免返回 SPA 首页或暴露其他 actuator 路径。
-            proxy.on('proxyRes', (response, request) => {
-              if (request.method === 'GET' && request.headers.origin === 'null') {
-                response.headers['access-control-allow-origin'] = 'null'
-                response.headers.vary = 'Origin'
-              }
-            })
-          },
         },
         ...Object.fromEntries(nativePrefixes.map((prefix, index) => {
           const port = nativePortBase + index

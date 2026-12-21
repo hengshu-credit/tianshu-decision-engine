@@ -3,7 +3,7 @@ import { escapeAttribute, escapeHtml } from './escape'
 import { buildExampleBody } from './model'
 import { EXAMPLE_CREDENTIALS, generateCodeSamples } from './codeSamples'
 import { renderFieldTable, renderRequiredCell } from './fieldTree'
-import { executionStates, experimentParameters, experimentPath, healthEndpoint, recoveryMode, runtimeOperations, tokenEndpoint, tokenExample } from './runtimeContract'
+import { executionFailures, executionStates, experimentParameters, experimentPath, healthEndpoint, recoveryMode, runtimeOperations, tokenEndpoint, tokenExample } from './runtimeContract'
 import { responseCodes } from './responseCodes'
 
 function prettyJson(value) {
@@ -146,7 +146,13 @@ export function buildEndpointScenarios(rule) {
     if (override) { body.code = override.code || body.code; body.message = override.message || body.message }
     return { ...item, responseJson: prettyJson(body) }
   })
-  return [...generated, ...business]
+  return [...generated, ...failureScenarios(executionFailures(currentRule.codeMapping), generated[0].requestJson), ...business]
+}
+
+function failureScenarios(examples, requestJson) {
+  return Object.values(examples).map(({ summary, description, value }) => ({
+    kind: 'RECOVERY', title: '504 / ' + summary, description, requestJson, responseJson: prettyJson(value)
+  }))
 }
 
 export const guideIcon = '<svg class="guide-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>'
@@ -175,6 +181,7 @@ export function renderProjectEndpoints(doc) {
     <h3>成功响应示例</h3><pre><code>${escapeHtml(prettyJson(example))}</code></pre>
     <p>读取 <code>data.accessToken</code>，后续请求发送 <code>Authorization: Bearer &lt;accessToken&gt;</code>。开放接口还需同一配置的 <code>X-Auth-Code</code>。</p>
     <p>有效期与宽限期以实际响应的 <code>expiresAt</code> 和 <code>graceExpiresAt</code> 为准。令牌仅供业务服务使用，请勿分享含令牌的响应。</p>
+    ${base.length ? '<h3>代码示例</h3>' + renderCodeTabs({ ruleCode: tokenEndpoint.id }, base, tokenEndpoint) : ''}
   </section>
   <section id="${healthEndpoint.id}" class="panel endpoint-panel" data-endpoint-value="${healthEndpoint.id}">
     ${renderEndpointHeading('服务状态 / 就绪探针', healthEndpoint.title)}
@@ -191,8 +198,7 @@ export function renderProjectEndpoints(doc) {
   </section>`
 }
 
-function renderScenarioTabs(rule) {
-  const scenarios = buildEndpointScenarios(rule)
+function renderScenarioTabs(rule, scenarios = buildEndpointScenarios(rule)) {
   const tabs = scenarios.map((item, index) => `<button class="tab${index === 0 ? ' active' : ''}" type="button" data-tab-target="scenario-${escapeAttribute(rule.ruleCode)}-${index}">${escapeHtml(item.title)}</button>`).join('')
   const panels = scenarios.map((item, index) => `<div id="scenario-${escapeAttribute(rule.ruleCode)}-${index}" class="tab-panel${index === 0 ? ' active' : ''}">${item.description ? `<p>${escapeHtml(item.description)}</p>` : ''}${item.businessCodePath ? `<p class="muted">业务 code 路径：<code>${escapeHtml(item.businessCodePath)}</code></p>` : ''}<h3>输入样例</h3><pre><code>${escapeHtml(prettyJson(item.requestJson))}</code></pre><h3>输出样例</h3><pre><code>${escapeHtml(prettyJson(item.responseJson))}</code></pre></div>`).join('')
   return `<h3>请求与响应样例</h3><p class="muted">平台样例用于说明响应结构，不代表实际调用结果；业务样例以项目保存的配置为准。</p><div class="tabs" data-tabs="scenarios-${escapeAttribute(rule.ruleCode)}">${tabs}</div>${panels}`
@@ -300,7 +306,7 @@ export function idempotencyDescription(rule) {
   return reuse + (config?.enabled ? keyText : '') + '标准执行默认使用 ORIGINAL_ONLY。'
 }
 
-export function renderExperimentEndpoint(experiment, auths, active) {
+export function renderExperimentEndpoint(experiment, auths, active, responses) {
   const path = experimentPath(experiment.experimentCode)
   const endpoint = { method: 'POST', path, body: JSON.stringify(experiment.exampleBody, null, 2) }
   const fields = Object.entries(experimentParameters).map(([key, schema]) => ({
@@ -317,8 +323,63 @@ export function renderExperimentEndpoint(experiment, auths, active) {
     ${experiment.inputFieldsAvailable ? '' : '<div class="notice">实验输入字段快照不可用。请核对实验组绑定的已发布规则版本后重新导出。</div>'}
     <p>每笔新进件请替换示例订单号。同一进件重试保留完整请求，包括 requestTime 与版本。分流取值仅决定分组。</p>
     <h3>读取实验结果</h3><p>用 <code>data.experimentTraceId</code> 跟踪整笔实验。正式决策取 <code>data.productionGroup.result</code>，组内追踪号在 <code>data.productionGroup.traceId</code>。<code>data.testGroups</code> 记录测试组的命中、跳过和执行结果。</p>
+    ${renderScenarioTabs({ ruleCode: experiment.id }, [
+      { title: '200 / 执行成功', requestJson: endpoint.body, responseJson: prettyJson(responses[200].content['application/json'].example) },
+      ...failureScenarios(responses[504].content['application/json'].examples, endpoint.body)
+    ])}
     <p><a href="#execution-recovery">执行状态与断点恢复</a></p>
     ${renderCodeTabs({ ruleCode: experiment.id }, auths, endpoint)}</section>`
+}
+
+const runtimeResults = {
+  getExecutionStatus: [
+    ['data.status', 'STRING', '当前执行状态，详见执行与恢复说明'],
+    ['data.attemptNo', 'INTEGER', '执行尝试次数'],
+    ['data.pollingDisposition', 'STRING', '轮询建议，可为 PENDING、SUCCEEDED、FAILED 或 REVIEW'],
+    ['data.intermediate', 'OBJECT', '未完成时可用的步骤和外数调用信息']
+  ],
+  getExternalCall: [
+    ['data.callId', 'STRING', '外数调用号'],
+    ['data.requestBody', 'JSON', '留存的请求报文'],
+    ['data.responseBody', 'JSON', '留存的响应报文'],
+    ['data.originalResponseBody', 'JSON', '原始响应报文，未留存时不可用']
+  ],
+  execution: [
+    ['data.result', 'JSON', '规则最终输出，开放订单按发布契约返回'],
+    ['data.experimentTraceId', 'STRING', '分流实验的根追踪号'],
+    ['data.productionGroup.result', 'JSON', '分流实验正式决策']
+  ]
+}
+
+export function renderRuntimeEndpoint(item, auths, operation) {
+  const method = item.method.toUpperCase()
+  const identifier = operation.parameters.find(param => param.in === 'path')
+  const example = operation.responses[200].content['application/json'].example
+  const path = item.path.replace('{' + item.idName + '}', identifier.example)
+  const results = runtimeResults[item.id] || runtimeResults.execution
+  const resume = item.id === 'resumeExecution'
+  return `<section id="${item.id}" class="panel endpoint-panel" data-endpoint-value="${item.id}">
+    ${renderEndpointHeading('执行与恢复', item.title)}
+    ${renderEndpointBar(method, item.path, item.id)}
+    <p class="lead">${escapeHtml(item.description)}</p>
+    <p>使用原项目的<a href="#authentication">鉴权凭据</a>。将路径中的 <code>{${item.idName}}</code> 替换为实际标识。</p>
+    ${renderFieldTable('路径参数', [{ path: item.idName, type: 'STRING', required: true, exampleValue: identifier.example,
+      label: item.idName === 'callId' ? '外数调用号' : '原订单根追踪号' }])}
+    ${resume ? renderFieldTable('请求体 Body', [
+      { path: 'externalRecoveryMode', type: 'STRING', required: false, label: recoveryMode.description, exampleValue: recoveryMode.default },
+      { path: 'params', type: 'OBJECT', required: false, label: '原订单的业务参数，已留存时无需补交' }
+    ]) + '<pre><code>' + escapeHtml(prettyJson(operation.requestBody.content['application/json'].example)) + '</code></pre>' : '<p>GET 请求不发送 Body。</p>'}
+    ${renderFieldTable('响应体 Body', [
+      { path: 'success', type: 'BOOLEAN', required: true, label: '本次接口调用是否成功', exampleValue: true },
+      { path: 'code', type: 'STRING', required: true, label: '对外结果码', exampleValue: example.code },
+      { path: 'message', type: 'STRING', required: true, label: '结果描述', exampleValue: example.message },
+      { path: 'traceId', type: 'STRING', label: '请求追踪号', exampleValue: example.traceId },
+      ...results.map(([path, type, label]) => ({ path, type, label }))
+    ])}
+    <h3>成功响应示例</h3><pre><code>${escapeHtml(prettyJson(example))}</code></pre>
+    <p><a href="#execution-recovery">查看执行状态与处理建议</a> · <a href="#response-contract">响应码表</a></p>
+    <h3>代码示例</h3>${renderCodeTabs({ ruleCode: item.id }, auths, { method, path })}
+  </section>`
 }
 
 export function renderRecovery(mapping) {
@@ -333,9 +394,8 @@ export function renderRecovery(mapping) {
       <tr><td>HTTP 409 · ${code('400005')} / ${code('400004')}</td><td>执行中时查询原订单。幂等冲突时核对原键、参数及版本。对外码合并时结合 detail 和可用的 X-Rule-Standard-Code 区分。</td></tr>
       <tr><td>HTTP 429 / 504 或客户端断线</td><td>有追踪号先查状态。限流按 Retry-After（若返回）退避。若没有追踪号，仅在已配置幂等的保留期内用相同键和原请求重试。</td></tr>
     </tbody></table></div>
-    ${runtimeOperations.map(item => '<h3>' + escapeHtml(item.title) + '</h3>' + renderEndpointBar(item.method.toUpperCase(), item.path, item.id) + '<p>' + escapeHtml(item.description) + '</p>').join('')}
-    <p>标准规则执行和分流实验在请求体顶层填写 <code>externalRecoveryMode</code>，与 <code>params</code> 同级。${escapeHtml(recoveryMode.description)}</p>
-    <p>断点恢复接口的 Body 直接接收原业务参数。仅需覆盖本次恢复策略时，在该接口的 Query 中传入 <code>externalRecoveryMode</code>。</p>
+    ${runtimeOperations.map(item => '<h3><a href="#' + item.id + '">' + escapeHtml(item.title) + '</a></h3><p>' + escapeHtml(item.description) + '</p>').join('')}
+    <p>标准规则执行、分流实验和断点恢复在请求体顶层填写 <code>externalRecoveryMode</code>，与 <code>params</code> 同级。${escapeHtml(recoveryMode.description)}</p>
     <div class="table-wrap"><table><thead><tr><th>data.status</th><th>含义与下一步</th></tr></thead><tbody>${statusRows}</tbody></table></div>
   </section>`
 }

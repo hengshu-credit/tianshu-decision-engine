@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 
 public class ExecutionRecoveryModeTest {
@@ -35,7 +36,7 @@ public class ExecutionRecoveryModeTest {
     }
 
     @Test
-    public void ruleDispatchReadsOnlyEnvelopeAndAcceptsLegacyQuery() {
+    public void ruleDispatchReadsOnlyEnvelopeAndIgnoresQuery() {
         var controller = new RuleSyncController();
         ReflectionTestUtils.setField(controller, "publishedMapper", Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[]{RulePublishedMapper.class},
@@ -55,10 +56,28 @@ public class ExecutionRecoveryModeTest {
         controller.execute("R", Map.of("params", params), http);
         http.setParameter("externalRecoveryMode", "CACHE_THEN_CALL");
         controller.execute("R", Map.of("params", params), http);
-        for (Object bad : List.of("ORIGINAL_ONLY", "OTHER", 1)) {
+        controller.execute("R", Map.of("params", params, "externalRecoveryMode", "ORIGINAL_ONLY"), http);
+        for (Object bad : List.of("OTHER", 1)) {
             assertEquals("100001", controller.execute("R", Map.of("params", params, "externalRecoveryMode", bad), http).getCode());
         }
-        assertEquals(List.of("ORIGINAL_ONLY", "CACHE_THEN_CALL", "ORIGINAL_ONLY", "CACHE_THEN_CALL"), modes);
+        assertEquals(List.of("ORIGINAL_ONLY", "CACHE_THEN_CALL", "ORIGINAL_ONLY", "ORIGINAL_ONLY", "ORIGINAL_ONLY"), modes);
+    }
+
+    @Test
+    public void resumeSeparatesNewOptionsFromLegacyBusinessFields() {
+        var original = Map.<String, Object>of("externalRecoveryMode", "business");
+        var legacy = ExecutionRecoveryMode.resume(original, original::equals);
+        assertEquals(original, legacy.params());
+        assertEquals("ORIGINAL_ONLY", legacy.mode());
+        var wrapped = ExecutionRecoveryMode.resume(Map.of("params", original, "externalRecoveryMode", "CACHE_THEN_CALL"), original::equals);
+        assertEquals(original, wrapped.params());
+        assertEquals("CACHE_THEN_CALL", wrapped.mode());
+        var options = ExecutionRecoveryMode.resume(Map.of("externalRecoveryMode", "CACHE_THEN_CALL"), original::equals);
+        assertNull(options.params());
+        assertEquals("CACHE_THEN_CALL", options.mode());
+        assertEquals("ORIGINAL_ONLY", ExecutionRecoveryMode.resume(null, original::equals).mode());
+        assertThrows(IllegalArgumentException.class, () -> ExecutionRecoveryMode.resume(
+                Map.of("externalRecoveryMode", "unknown"), original::equals));
     }
 
     @Test
@@ -93,7 +112,7 @@ public class ExecutionRecoveryModeTest {
         assertEquals("100001", controller.executeExperiment("E", input, http).getCode());
         http.setParameter("externalRecoveryMode", "CACHE_THEN_CALL");
         controller.executeExperiment("E", null, http);
-        assertEquals(List.of("ORIGINAL_ONLY", "CACHE_THEN_CALL", "CACHE_THEN_CALL"), modes);
-        assertThrows(IllegalArgumentException.class, () -> ExecutionRecoveryMode.resolve("ORIGINAL_ONLY", http));
+        assertEquals(List.of("ORIGINAL_ONLY", "CACHE_THEN_CALL", "ORIGINAL_ONLY"), modes);
+        assertThrows(IllegalArgumentException.class, () -> ExecutionRecoveryMode.resolve("invalid"));
     }
 }

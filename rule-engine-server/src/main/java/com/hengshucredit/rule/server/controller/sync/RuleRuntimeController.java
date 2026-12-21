@@ -6,6 +6,7 @@ import com.hengshucredit.rule.server.service.ExecutionOrderResult;
 import com.hengshucredit.rule.model.PlatformException;
 import com.hengshucredit.rule.server.service.ExecutionQueue;
 import com.hengshucredit.rule.server.auth.ProjectExecutionGuard;
+import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.openapi.OpenApiContractService;
 import com.hengshucredit.rule.server.openapi.OpenOrderResponse;
 import com.hengshucredit.rule.server.openapi.OpenResponseRenderer;
@@ -40,6 +41,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.function.Predicate;
 
 /** 面向业务 SDK 和 HTTP 调用方的实验运行及订单查询入口。使用业务凭据确认执行归属，不依赖控制台会话。 */
 @RestController
@@ -111,10 +113,7 @@ public class RuleRuntimeController {
         String acceptedTrace = null;
         ProjectAuthContext admissionCaller = auth;
         try {
-            String recoveryMode = resumeTrace == null
-                    ? ExecutionRecoveryMode.resolve(request.getExternalRecoveryMode(), httpRequest)
-                    : com.hengshucredit.rule.server.openapi.OpenApiContract.IdempotencyConfig.requireRecoveryMode(
-                            httpRequest.getParameter(ExecutionRecoveryMode.FIELD));
+            String recoveryMode = ExecutionRecoveryMode.resolve(request.getExternalRecoveryMode());
             boolean submit = executionQueue != null && resumeTrace == null;
             String key = resumeTrace == null ? HttpExecutionReceipts.key(httpRequest.getHeader(HttpExecutionReceipts.HEADER),
                     auth, "EXPERIMENT", experimentCode) : null;
@@ -482,13 +481,13 @@ public class RuleRuntimeController {
      * 使用原订单参数按追踪号恢复可重试执行，复核调用主体与输入摘要，避免跨订单恢复。
      *
      * @param traceId 逻辑执行的根追踪号
-     * @param params 与初次提交一致的业务参数，按已有订单状态决定是否必需
+     * @param body 可选的恢复策略和原单业务参数
      * @param httpRequest 携带业务鉴权与回执信息的 HTTP 请求
      * @return 恢复执行或重放的业务结果及订单状态
      */
     @PostMapping("/executions/{traceId}/resume")
     public ApiResponse<?> resumeExecution(@PathVariable String traceId,
-                                @RequestBody(required = false) Map<String, Object> params,
+                                @RequestBody(required = false) Map<String, Object> body,
                                 HttpServletRequest httpRequest) {
         ProjectAuthContext auth = ProjectAuthContext.from(httpRequest);
         if (auth == null || (!auth.isGlobalAccess() && auth.getProjectId() == null)) {
@@ -498,14 +497,19 @@ public class RuleRuntimeController {
         if (state == null) {
             var experiment = experimentByTrace(traceId, auth);
             if (experiment != null) {
-                if ("SUCCEEDED".equals(experiment.status()) && params != null && (experiment.request() == null ||
-                        !com.hengshucredit.rule.server.artifact.CanonicalJson.write(params).equals(
-                                com.hengshucredit.rule.server.artifact.CanonicalJson.write(experiment.request().getParams()))))
+                Predicate<Map<String, Object>> matchesOriginal = candidate -> experiment.request() != null
+                        && CanonicalJson.write(candidate).equals(CanonicalJson.write(experiment.request().getParams()));
+                ExecutionRecoveryMode.Resume resume;
+                try { resume = ExecutionRecoveryMode.resume(body, matchesOriginal); }
+                catch (IllegalArgumentException | PlatformException invalid) { return ApiResponse.fail(invalid); }
+                var params = resume.params();
+                if ("SUCCEEDED".equals(experiment.status()) && params != null && !matchesOriginal.test(params))
                     return ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, "恢复入参与原实验订单不一致");
                 if ("FAILED_FINAL".equals(experiment.status()) || "OUTCOME_UNKNOWN".equals(experiment.status()) || "SUCCEEDED".equals(experiment.status()))
                     return getExecutionResult(traceId, httpRequest);
                 if (experiment.request() == null) return ApiResponse.fail(PlatformCode.RESOURCE_CONFLICT, "历史实验未保存原请求，请按原订单号重试");
                 if (params != null) experiment.request().setParams(params);
+                experiment.request().setExternalRecoveryMode(resume.mode());
                 var original = executionQueue == null ? auth : executionQueue.resumeIdentity(auth, experiment.projectId(), experiment.dispatchJson());
                 if (original == null) return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null);
                 return executeExperiment(experiment.experimentCode(), experiment.request(), httpRequest, traceId, original);
@@ -529,6 +533,10 @@ public class RuleRuntimeController {
                 return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null);
             }
         }
+        ExecutionRecoveryMode.Resume resume;
+        try { resume = ExecutionRecoveryMode.resume(body, candidate -> idempotencyService.sameRequest(state, candidate)); }
+        catch (IllegalArgumentException | PlatformException invalid) { return ApiResponse.fail(invalid); }
+        var params = resume.params();
         if (isTerminalSuccess(state) || "FAILED_FINAL".equals(state.status()) || "OUTCOME_UNKNOWN".equals(state.status())) {
             if (params != null && !idempotencyService.sameRequest(state, params)) return ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null);
             return getExecutionResult(traceId, httpRequest);
@@ -551,10 +559,8 @@ public class RuleRuntimeController {
         if (resumeParams == null) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_CONFLICT, "订单检查点未保存原始入参，请提供原订单入参恢复");
         RuleIdempotencyService.Decision decision;
         try {
-            String recoveryMode = com.hengshucredit.rule.server.openapi.OpenApiContract.IdempotencyConfig.requireRecoveryMode(
-                    httpRequest.getParameter("externalRecoveryMode"));
             decision = idempotencyService.resumeByTrace(state, published, resumeParams);
-            decision.setExternalRecoveryMode(recoveryMode);
+            decision.setExternalRecoveryMode(resume.mode());
         } catch (IllegalArgumentException error) {
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_CONFLICT, error.getMessage());
         }

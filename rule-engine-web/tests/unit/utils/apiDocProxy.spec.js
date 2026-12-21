@@ -25,14 +25,7 @@ describe('离线 API 文档的本地联调', () => {
     const key = Object.keys(server.proxy).find(key => key.includes('actuator'))
     expect(new RegExp(key).test('/actuator/health/readiness')).toBe(true)
     expect(new RegExp(key).test('/actuator/env')).toBe(false)
-    const proxy = { on: vi.fn() }
-    server.proxy[key].configure(proxy)
-    const handle = proxy.on.mock.calls[0][1]
-    for (const origin of ['null', 'https://other.example']) {
-      const response = { headers: {} }
-      handle(response, { method: 'GET', headers: { origin } })
-      expect(response.headers['access-control-allow-origin']).toBe(origin === 'null' ? 'null' : undefined)
-      expect(response.headers['access-control-allow-credentials']).toBeUndefined()
-    }
+    expect(server.proxy[key]).toEqual({ target: server.proxy['/api'].target, changeOrigin: true })
+    expect(originPolicy('/actuator/health/readiness', 'null').test('null')).toBe(false)
   })
 })

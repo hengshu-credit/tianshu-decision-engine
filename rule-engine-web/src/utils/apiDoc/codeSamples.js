@@ -12,9 +12,8 @@ function endpointValues(endpoint, auth) {
   const method = String((endpoint && endpoint.method) || 'POST').toUpperCase()
   const baseUrl = String((endpoint && endpoint.baseUrl) || 'https://api.example.com').replace(/\/$/, '')
   const path = String((endpoint && endpoint.path) || '/')
-  const body = typeof (endpoint && endpoint.body) === 'string'
-    ? endpoint.body
-    : JSON.stringify((endpoint && endpoint.body) || {})
+  const body = method === 'GET' || endpoint?.body == null ? ''
+    : typeof endpoint.body === 'string' ? endpoint.body : JSON.stringify(endpoint.body)
   const queryName = auth && auth.authType === 'API_KEY' && auth.placement === 'QUERY'
     ? String(auth.parameterName || 'api_key')
     : ''
@@ -68,8 +67,7 @@ curl -X ${value.method} ${shellQuote(value.url)} \\
 ${extra}  -H 'X-Rule-Access-Key: ${EXAMPLE_CREDENTIALS.ACCESS_KEY}' \\
   -H "X-Rule-Timestamp: $TIMESTAMP" \\
   -H "X-Rule-Nonce: $NONCE" \\
-  -H "X-Rule-Signature: $SIGNATURE" \\
-  --data-binary "$BODY"`
+  -H "X-Rule-Signature: $SIGNATURE"${value.body ? ' --data-binary "$BODY"' : ''}`
   }
   const headers = headerValues(auth).map(item => `  -H ${shellQuote(`${item.name}: ${item.value}`)} \\\n`).join('')
   const basic = type === 'BASIC'
@@ -77,7 +75,7 @@ ${extra}  -H 'X-Rule-Access-Key: ${EXAMPLE_CREDENTIALS.ACCESS_KEY}' \\
     : ''
   return `curl -X ${value.method} ${shellQuote(value.url)} \\
   -H 'Content-Type: application/json' \\
-${headers}${extra}${basic}  --data-binary ${shellQuote(value.body)}`
+${headers}${extra}${basic}  ${value.body ? '--data-binary ' + shellQuote(value.body) : '--include'}`
 }
 
 function javaHeaderLines(auth) {
@@ -135,12 +133,12 @@ ${`String body = ${JSON.stringify(value.body)};
 HttpURLConnection connection = (HttpURLConnection) new URL(${JSON.stringify(value.url)}).openConnection();
 connection.setRequestMethod("${value.method}");
 connection.setRequestProperty("Content-Type", "application/json");
-connection.setDoOutput(true);
+${value.body ? 'connection.setDoOutput(true);' : ''}
 ${value.headers.map(item => `connection.setRequestProperty(${JSON.stringify(item.name)}, ${JSON.stringify(item.example)});`).join('\n')}
 ${hmacSetup}
-try (OutputStream output = connection.getOutputStream()) {
+${value.body ? `try (OutputStream output = connection.getOutputStream()) {
     output.write(body.getBytes(StandardCharsets.UTF_8));
-}
+}` : ''}
 int status = connection.getResponseCode();
 System.out.println(status);
 InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
@@ -189,7 +187,7 @@ from urllib.request import Request, urlopen
 body = ${JSON.stringify(value.body)}.encode('utf-8')
 ${setup}
 ${value.headers.map(item => `headers[${JSON.stringify(item.name)}] = ${JSON.stringify(item.example)}`).join('\n')}
-request = Request(${JSON.stringify(value.url)}, data=body, headers=headers, method='${value.method}')
+request = Request(${JSON.stringify(value.url)}, ${value.body ? 'data=body, ' : ''}headers=headers, method='${value.method}')
 try:
     response = urlopen(request, timeout=30)
 except HTTPError as error:
@@ -229,7 +227,7 @@ ${querySetup}
 const headers = { 'Content-Type': 'application/json' };
 ${authSetup}
 ${value.headers.map(item => `headers[${JSON.stringify(item.name)}] = ${JSON.stringify(item.example)};`).join('\n')}
-const response = await fetch(url, { method: '${value.method}', headers, body });
+const response = await fetch(url, { method: '${value.method}', headers${value.body ? ', body' : ''} });
 console.log(response.status, await response.text());`
 }
 
@@ -256,7 +254,7 @@ request.Header.Set("X-Rule-Signature", hex.EncodeToString(mac.Sum(nil)))`
   return `package main
 
 import (
-    "bytes"
+    ${value.body ? '"bytes"' : ''}
     ${type === 'HMAC_SHA256' ? '"crypto/hmac"\n    "crypto/sha256"\n    "encoding/hex"\n    "strconv"' : ''}
     "fmt"
     "io"
@@ -265,8 +263,8 @@ import (
 )
 
 func main() {
-    body := ${JSON.stringify(value.body)}
-    request, _ := http.NewRequest("${value.method}", ${JSON.stringify(value.url)}, bytes.NewBufferString(body))
+    ${value.body || type === 'HMAC_SHA256' ? 'body := ' + JSON.stringify(value.body) : ''}
+    request, _ := http.NewRequest("${value.method}", ${JSON.stringify(value.url)}, ${value.body ? 'bytes.NewBufferString(body)' : 'nil'})
     request.Header.Set("Content-Type", "application/json")
     ${authSetup}
     ${value.headers.map(item => `request.Header.Set(${JSON.stringify(item.name)}, ${JSON.stringify(item.example)})`).join('\n    ')}

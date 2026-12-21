@@ -94,6 +94,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .panel h3{margin-top:var(--s5);font-size:15px}
 .panel p{margin:var(--s3) 0;line-height:1.75}
 .panel pre{font-size:12px;line-height:1.75}
+.sample-code{position:relative;min-width:0;margin:var(--s3) 0}
+.sample-code pre{margin:0;padding-top:40px}
+.sample-copy{position:absolute;top:var(--s2);right:var(--s2);padding:3px 10px;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--brand-text);font-size:12px}
+.sample-copy:hover,.sample-copy:focus-visible{border-color:var(--brand-text);background:var(--brand-soft)}
+.runner textarea.code-editor-input.is-plain{color:var(--text)!important;-webkit-text-fill-color:var(--text)}
+#runner-preview-note{font-size:12px}
 pre code{word-break:normal}
 .notice{font-size:13px;line-height:1.8}
 .tab{font-size:13px}
@@ -138,10 +144,10 @@ pre code{word-break:normal}
 .field-tree tr:has([data-field-toggle]){cursor:pointer}
 .field-tree td:nth-child(2),.field-tree td:nth-child(3){white-space:nowrap}
 .field-tree td:nth-child(4){min-width:128px}
-.field-tree td:last-child{min-width:104px;max-width:240px}
+.field-tree td:last-child{min-width:128px;max-width:240px}
 .field-tree th:nth-child(3),.field-tree td:nth-child(3){text-align:center}
 [data-field-all]{margin-left:var(--s3);font-size:12px;font-weight:500}
-.field-name{display:flex;align-items:center;min-width:156px;padding-left:calc(var(--field-depth) * 24px)}
+.field-name{display:flex;align-items:center;min-width:192px;padding-left:calc(var(--field-depth) * 24px)}
 .field-name code{min-width:72px;color:var(--text)}
 .field-toggle,.field-toggle-placeholder{flex:0 0 24px;width:24px;height:24px}
 .field-toggle{display:grid;place-items:center;padding:0;border:0;background:transparent;color:var(--text);cursor:pointer}

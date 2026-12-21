@@ -145,11 +145,15 @@ test('项目 API 导出目录的说明、规则和实验等高，类型标识等
   await page.goto(pathToFileURL(file).href)
   await page.evaluate(() => document.fonts.ready)
   const rows = page.locator('.nav-items .nav-link')
-  await expect(rows).toHaveCount(5)
+  await expect(rows).toHaveCount(9)
   await expect(rows.first()).toHaveText('接入说明')
   await expect(rows.nth(1)).toContainText('健康检查')
   await expect(rows.nth(2)).toContainText('认证鉴权')
   await expect(rows.nth(3)).toHaveAttribute('title', new RegExp(longName))
+  await expect(rows.nth(4)).toContainText('策略分流')
+  for (const [index, title] of ['查询执行状态', '读取最终结果', '从断点继续执行', '读取一次外数调用的报文'].entries()) {
+    await expect(rows.nth(5 + index)).toContainText(title)
+  }
   const runner = page.locator('#online-runner')
   const close = runner.getByRole('button', { name: '关闭', exact: true })
   const state = page.locator('#runner-connection-state')
@@ -190,7 +194,7 @@ test('项目 API 导出目录的说明、规则和实验等高，类型标识等
   await rows.nth(3).click()
   for (const width of [1440, 1024, 320]) {
     await page.setViewportSize({ width, height: 800 })
-    await rows.last().hover()
+    await rows.nth(4).hover()
     const layout = await rows.evaluateAll(items => items.map(row => {
       const type = row.firstElementChild.getBoundingClientRect()
       const style = getComputedStyle(row)

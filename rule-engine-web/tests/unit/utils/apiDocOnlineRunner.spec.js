@@ -36,7 +36,7 @@ describe('API 文档在线调用台', () => {
     expect(html).toContain('在线调用')
     expect(html).toContain('Base URL')
     expect(html).toContain('鉴权方式')
-    expect(html).toContain('data-runner-tab="query"')
+    expect(html).not.toContain('data-runner-tab="query"')
     expect(html).toContain('data-runner-tab="header"')
     expect(html).toContain('data-runner-tab="body"')
     expect(html).toContain('data-body-type="none"')
@@ -51,10 +51,11 @@ describe('API 文档在线调用台', () => {
     expect(html).toContain('runner-connection-help')
   })
 
-  test('Query、Header 和 JSON Body 使用离线代码编辑器', () => {
+  test('Header 和 JSON Body 使用离线代码编辑器，鉴权查询参数由配置自动填写', () => {
     const html = renderOnlineRunner()
 
-    expect(html).toContain('data-code-editor="runner-query"')
+    expect(html).not.toContain('data-code-editor="runner-query"')
+    expect(renderOnlineRunnerScript()).toContain("url.searchParams.set(keyName, inputValue('apiKey'))")
     expect(html).toContain('data-code-editor="runner-headers"')
     expect(html).toContain('data-code-editor="runner-body"')
     expect(html).toContain('data-editor-mode="kv"')

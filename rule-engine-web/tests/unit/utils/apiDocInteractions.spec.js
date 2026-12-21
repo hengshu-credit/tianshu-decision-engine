@@ -1,6 +1,8 @@
 import { JSDOM, VirtualConsole } from 'jsdom'
 import { generateApiDocHtml } from '@/utils/apiDoc'
 
+const recoveryIds = ['getExecutionStatus', 'getExecutionResult', 'resumeExecution', 'getExternalCall']
+
 const doc = {
   project: { id: 7, projectCode: 'credit', projectName: '接口交互验收' },
   authentications: [
@@ -50,7 +52,7 @@ describe('导出 API 文档真实脚本交互', () => {
     expect(page.querySelector('#overview').hidden).toBe(false)
     expect(page.querySelector('#overview [data-export-openapi]')).not.toBeNull()
     expect(page.querySelector('[data-guide-back]').hidden).toBe(true)
-    expect([...page.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav)).toEqual(['checkReadiness', 'issueProjectToken'])
+    expect([...page.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav)).toEqual(['checkReadiness', 'issueProjectToken', ...recoveryIds])
     expect(page.getElementById('runner-endpoint').value).toBe('checkReadiness')
     page.querySelector('.guide-tabs a[href="#authentication"]').click()
     expect(page.querySelector('#authentication').hidden).toBe(false)
@@ -75,7 +77,7 @@ describe('导出 API 文档真实脚本交互', () => {
     const page = dom.window.document
     const nav = page.querySelector('.nav-link')
     expect(nav.textContent.trim()).toBe('接入说明')
-    const order = ['checkReadiness', 'issueProjectToken', '8', '9', 'experiment:EXP']
+    const order = ['checkReadiness', 'issueProjectToken', '8', '9', 'experiment:EXP', ...recoveryIds]
     expect([...nav.parentElement.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav)).toEqual(order)
     expect([...page.getElementById('runner-endpoint').options].map(item => item.value)).toEqual(order)
     const guide = page.getElementById('guide')
@@ -180,17 +182,70 @@ describe('导出 API 文档真实脚本交互', () => {
     await send({ success: false, code: '400008', traceId: 'root-70' }, 202, 1)
     expect(page.getElementById('runner-status').textContent).toContain('结果尚未就绪')
     selectEntry('getExecutionStatus')
+    expect(page.querySelector('.endpoint-panel.active').id).toBe('getExecutionStatus')
     expect(page.getElementById('runner-identifier').value).toBe('root-70')
     const [statusUrl, options] = await send({ success: true, data: { status: 'RUNNING' } }, 200, 2)
     expect(statusUrl).toMatch(/\/executions\/root-70$/)
     expect(options.method).toBe('GET')
     expect(options.body).toBeUndefined()
     selectEntry('resumeExecution')
+    expect(page.querySelector('.nav-link.active').dataset.endpointNav).toBe('resumeExecution')
     const [url, resume] = await send({ success: true, data: { experimentTraceId: 'root-70' } }, 200, 3)
     expect(url).toMatch(/\/executions\/root-70\/resume$/)
     expect(resume.method).toBe('POST')
     expect(resume.body).toBeUndefined()
+    page.querySelector('[data-body-type="json"]').click()
+    const [withMode, override] = await send({ success: true, data: { experimentTraceId: 'root-70' } }, 200, 4)
+    expect(withMode).toBe(url)
+    expect(JSON.parse(override.body)).toEqual({ externalRecoveryMode: 'ORIGINAL_ONLY' })
     expect(errors).toEqual([])
+  })
+
+  test('恢复目录每一项都有独立文档，路径参数和代码示例可用，复制不混入按钮文字', async () => {
+    const page = dom.window.document
+    for (const id of recoveryIds) {
+      page.querySelector('[data-endpoint-nav="' + id + '"]').click()
+      const panel = page.querySelector('.endpoint-panel.active')
+      expect(panel.id).toBe(id)
+      expect(page.getElementById('runner-endpoint').value).toBe(id)
+      expect(panel.querySelector('.path').textContent).toBe(page.getElementById('runner-path').textContent)
+      expect(panel.querySelector('[data-field-row="' + (id === 'getExternalCall' ? 'callId' : 'traceId') + '"]')).not.toBeNull()
+      const code = panel.querySelector('.tab-panel.active .sample-code')
+      code.querySelector('.sample-copy').click()
+      await vi.waitFor(() => expect(code.querySelector('.sample-copy').textContent).toBe('已复制'))
+      const copied = dom.window.navigator.clipboard.writeText.mock.calls.at(-1)[0]
+      expect(copied).toBe(code.querySelector('pre code').textContent)
+      expect(copied).toContain(id === 'resumeExecution' ? 'curl -X POST' : 'curl -X GET')
+      expect(copied).not.toContain('--data-binary')
+      expect(copied).not.toContain('复制代码')
+    }
+    expect(page.querySelectorAll('.content pre > code').length).toBe(page.querySelectorAll('.sample-copy').length)
+    expect(dom.window.fetch).not.toHaveBeenCalled()
+    expect(errors).toEqual([])
+  })
+
+  test('大报文按原文复制且不会创建海量高亮节点，后续小响应仍格式化', async () => {
+    const page = dom.window.document
+    const editor = page.getElementById('runner-body')
+    const body = JSON.stringify({ params: { list: Array(30000).fill(123) } })
+    dom.window.ApiDocEditors.set('runner-body', body)
+    expect(editor.classList.contains('is-plain')).toBe(true)
+    const raw = JSON.stringify({ success: true, data: { traceId: 'root-1', traces: Array(12000).fill({ elapsed: 1 }) } })
+    dom.window.fetch.mockResolvedValueOnce(new Response(raw))
+    page.getElementById('runner-send').click()
+    await vi.waitFor(() => expect(page.getElementById('runner-send').disabled).toBe(false))
+    expect(dom.window.fetch.mock.calls[0][1].body).toBe(body)
+    const output = page.getElementById('runner-response-body')
+    expect(output.textContent).toBe(raw.slice(0, 32768))
+    expect(output.childElementCount).toBe(0)
+    expect(page.getElementById('runner-preview-note').hidden).toBe(false)
+    page.getElementById('runner-copy-response').click()
+    await vi.waitFor(() => expect(dom.window.navigator.clipboard.writeText).toHaveBeenCalledWith(raw))
+    page.querySelector('[data-endpoint-nav="getExecutionStatus"]').click()
+    expect(page.getElementById('runner-identifier').value).toBe('root-1')
+    expect(page.getElementById('runner-preview-note').hidden).toBe(true)
+    page.getElementById('runner-send').click()
+    await vi.waitFor(() => expect(output.querySelector('.code-token-key')).not.toBeNull())
   })
 
   test('目录支持名称和编码搜索，清空恢复所有接口且无结果时给出提示', () => {
@@ -362,7 +417,8 @@ describe('导出 API 文档真实脚本交互', () => {
     const page = dom.window.document
     page.querySelector('[data-runner-tab="body"]').click()
     expect(page.getElementById('runner-body-panel').classList.contains('active')).toBe(true)
-    expect(page.getElementById('runner-query-panel').classList.contains('active')).toBe(false)
+    expect(page.getElementById('runner-query-panel')).toBeNull()
+    expect(page.getElementById('runner-header-panel').classList.contains('active')).toBe(false)
     const body = page.getElementById('runner-body')
     body.value = '{"test":true}'
     body.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
@@ -387,11 +443,12 @@ describe('导出 API 文档真实脚本交互', () => {
     const page = dom.window.document
     page.getElementById('runner-use-page-origin').click()
     expect(page.getElementById('runner-base-url').value).toBe('https://docs.example.com')
-    dom.window.ApiDocEditors.set('runner-query', 'customer=sample')
+    dom.window.ApiDocEditors.set('runner-headers', 'X-Customer=sample')
     page.getElementById('runner-copy-curl').click()
     await vi.waitFor(() => expect(dom.window.navigator.clipboard.writeText).toHaveBeenCalled())
     const command = dom.window.navigator.clipboard.writeText.mock.calls[0][0]
-    expect(command).toContain('https://docs.example.com/api/rule/sync/execute/RISK?customer=sample')
+    expect(command).toContain("https://docs.example.com/api/rule/sync/execute/RISK'")
+    expect(command).toContain('x-customer: sample')
     expect(command).toContain('--data-binary')
     expect(command).toContain('"age": 17')
     expect(dom.window.fetch).not.toHaveBeenCalled()
@@ -401,7 +458,20 @@ describe('导出 API 文档真实脚本交互', () => {
     page.getElementById('runner-copy-curl').click()
     await vi.waitFor(() => expect(page.getElementById('runner-status').textContent).toContain('请手动复制'))
     expect(page.execCommand).toHaveBeenCalledWith('copy')
-    expect(page.querySelectorAll('textarea')).toHaveLength(3)
+    expect(page.querySelectorAll('textarea')).toHaveLength(2)
+  })
+
+  test('只在调用方选择 Query API Key 鉴权时自动携带指定键，恢复策略始终只放 Body', async () => {
+    dom.window.close()
+    await openDoc({ ...doc, authentications: [{ authType: 'API_KEY', placement: 'QUERY', parameterName: 'partner' }] })
+    const page = dom.window.document
+    page.getElementById('credential-apiKey').value = 'sample'
+    page.getElementById('runner-send').click()
+    await vi.waitFor(() => expect(dom.window.fetch).toHaveBeenCalledOnce())
+    const [url, options] = dom.window.fetch.mock.calls[0]
+    expect(new URL(url).search).toBe('?partner=sample')
+    expect(JSON.parse(options.body).externalRecoveryMode).toBe('ORIGINAL_ONLY')
+    expect(page.querySelector('[data-runner-tab="query"]')).toBeNull()
   })
 
   test('错误参数不会发请求且发送按钮恢复，网络失败不会残留旧响应', async () => {

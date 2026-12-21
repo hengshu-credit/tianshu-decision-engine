@@ -1,5 +1,5 @@
 import { fieldsSchema, templateSchema } from './fieldSchema'
-import { addRuntimePaths, projectEndpoints, recoveryMode, runtimeResponses, runtimeSchemas } from './runtimeContract'
+import { addExecutionFailures, addRuntimePaths, experimentPath, projectEndpoints, recoveryMode, runtimeOperations, runtimeResponses, runtimeSchemas } from './runtimeContract'
 import { addBusinessExamples, contractExample, responseCodeTable } from './openApiExamples'
 import { responseCodes } from './responseCodes'
 import { escapeHtml, serializeForScript } from './escape'
@@ -8,7 +8,7 @@ import { renderOnlineRunner, renderOnlineRunnerScript } from './onlineRunner'
 import { renderLayoutScript, renderResizeHandles } from './layout'
 import { renderFieldTreeScript } from './fieldTree'
 import { renderCodeEditorScript } from './editor'
-import { buildEndpointScenarios, guideIcon, renderAuthentication, renderProjectEndpoints, renderResponseContract, renderRuleEndpoint, renderExperimentEndpoint, renderRecovery, idempotencyDescription } from './sections'
+import { buildEndpointScenarios, guideIcon, renderAuthentication, renderProjectEndpoints, renderResponseContract, renderRuleEndpoint, renderExperimentEndpoint, renderRecovery, renderRuntimeEndpoint, idempotencyDescription } from './sections'
 import { apiDocStyles } from './styles'
 import { renderApiDocFont } from './font'
 import { renderJavaIntegration } from './javaIntegration'
@@ -92,7 +92,8 @@ function renderNavigation(doc, logoSvg, brand) {
   const endpoints = [
     ...projectEndpoints.map(item => ({ value: item.id, name: item.title, code: item.path, method: item.method })),
     ...doc.rules.map(rule => ({ value: rule.id || rule.ruleCode, name: rule.ruleName, code: rule.ruleCode })),
-    ...doc.experiments.map(item => ({ value: item.id, name: item.experimentName, code: item.experimentCode }))
+    ...doc.experiments.map(item => ({ value: item.id, name: item.experimentName, code: item.experimentCode })),
+    ...runtimeOperations.map(item => ({ value: item.id, name: item.title, code: item.path, method: item.method.toUpperCase() }))
   ]
   const endpointLinks = endpoints.map(item => `<button class="nav-link endpoint-link" type="button" data-endpoint-nav="${escapeHtml(item.value)}" title="${escapeHtml(item.name || item.code)} · ${escapeHtml(item.code)}">
     <span class="nav-type nav-method${item.method === 'GET' ? ' get' : ''}">${item.method || 'POST'}</span>
@@ -181,7 +182,9 @@ export function generateApiDocHtml(doc, options = {}) {
   const endpointPanels = [
     renderProjectEndpoints(normalized),
     ...normalized.rules.map((rule, index) => renderRuleEndpoint(rule, normalized.authentications, index === 0)),
-    ...normalized.experiments.map((item, index) => renderExperimentEndpoint(item, normalized.authentications, !normalized.rules.length && index === 0))
+    ...normalized.experiments.map((item, index) => renderExperimentEndpoint(item, normalized.authentications,
+      !normalized.rules.length && index === 0, openApiDocument.paths[experimentPath(item.experimentCode)].post.responses)),
+    ...runtimeOperations.map(item => renderRuntimeEndpoint(item, normalized.authentications, openApiDocument.paths[item.path][item.method]))
   ].join('')
   const resizeHandles = renderResizeHandles()
   const title = `${normalized.project.projectName || normalized.project.projectCode || '项目'} API 文档`
@@ -287,6 +290,7 @@ export function generateOpenApiDocument(doc) {
       const response = paths[path].post.responses[item.title.split(' / ')[0]]
       if (response) response.content['application/json'].example = JSON.parse(item.responseJson)
     })
+    addExecutionFailures(paths[path].post.responses, normalized.codeMapping)
     if (rule.openApiEnabled) {
       const openPath = `/api/rule/openapi/${encodeURIComponent(rule.ruleCode)}`
       const openOperation = JSON.parse(JSON.stringify(paths[path].post))
@@ -305,9 +309,11 @@ export function generateOpenApiDocument(doc) {
         const template = status === '200' ? rule.openApiContract.successDataTemplate : rule.openApiContract.errorDataTemplate
         response.content['application/json'].schema.properties.data = template == null ? {} : templateSchema(template, rule.mappedResponseFields)
         const media = response.content['application/json']
-        const value = contractExample(rule, template, status, media.example)
+        const examples = media.examples || { contract: { summary: '开放契约示例', value: media.example } }
         delete media.example
-        media.examples = { contract: { summary: '开放契约示例', value } }
+        media.examples = Object.fromEntries(Object.entries(examples).map(([key, sample]) => [
+          key, { ...sample, value: contractExample(rule, template, status, sample.value) }
+        ]))
         response.headers = { ...response.headers, ...Object.fromEntries(['X-Trace-Id', ...(rule.openApiContract.responseHeaderNames || [])].map(name => [name, { schema: { type: 'string' } }])) }
       }
       paths[openPath] = { post: openOperation }

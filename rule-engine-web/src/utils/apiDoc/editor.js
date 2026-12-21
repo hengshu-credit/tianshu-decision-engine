@@ -28,11 +28,14 @@ export function renderCodeEditorScript() {
     return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
   function highlightJson(value) {
+    if (value.length > 32768) return escapeMarkup(value);
     var pattern = /("(?:\\\\u[a-fA-F0-9]{4}|\\\\[^u]|[^\\\\"])*"(?=\\s*:))|("(?:\\\\u[a-fA-F0-9]{4}|\\\\[^u]|[^\\\\"])*")|\\b(true|false)\\b|\\b(null)\\b|(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)/g;
     var output = '';
     var lastIndex = 0;
     var match;
+    var count = 0;
     while ((match = pattern.exec(value)) !== null) {
+      if (++count > 1500) return escapeMarkup(value);
       output += escapeMarkup(value.slice(lastIndex, match.index));
       var className = match[1] ? 'code-token-key' : match[2] ? 'code-token-string' : match[3] ? 'code-token-boolean' : match[4] ? 'code-token-null' : 'code-token-number';
       output += '<span class="' + className + '">' + escapeMarkup(match[0]) + '</span>';
@@ -47,6 +50,7 @@ export function renderCodeEditorScript() {
   }
   function validationError(editor) {
     var value = editor.input.value;
+    if (editor.validated === value) return editor.error.textContent;
     if (editor.mode === 'json') {
       if (!value.trim()) return 'JSON 内容不能为空';
       try { JSON.parse(value); return ''; } catch (error) {
@@ -65,10 +69,18 @@ export function renderCodeEditorScript() {
   }
   function update(editor) {
     var value = editor.input.value;
-    var lineCount = Math.max(1, value.split(/\\r?\\n/).length);
-    editor.lines.textContent = Array.from({ length: lineCount }, function (_, index) { return index + 1; }).join('\\n');
-    editor.highlight.innerHTML = editor.mode === 'json' ? highlightJson(value) : escapeMarkup(value);
+    var plain = value.length > 32768;
+    editor.input.classList.toggle('is-plain', plain);
+    if (plain) {
+      editor.lines.textContent = '';
+      editor.highlight.textContent = '';
+    } else {
+      var lineCount = Math.max(1, value.split(/\\r?\\n/).length);
+      editor.lines.textContent = Array.from({ length: lineCount }, function (_, index) { return index + 1; }).join('\\n');
+      editor.highlight.innerHTML = editor.mode === 'json' ? highlightJson(value) : escapeMarkup(value);
+    }
     editor.error.textContent = validationError(editor);
+    editor.validated = value;
     editor.root.classList.toggle('has-error', Boolean(editor.error.textContent));
   }
   function replaceSelection(input, replacement, offset) {
@@ -107,7 +119,7 @@ export function renderCodeEditorScript() {
   function initialize() {
     document.querySelectorAll('.panel pre > code').forEach(function (block) {
       var value = block.textContent;
-      if (!['{', '['].includes(value.trimStart()[0])) return;
+      if (value.length > 32768 || !['{', '['].includes(value.trimStart()[0])) return;
       try { JSON.parse(value); } catch { return; }
       block.innerHTML = highlightJson(value);
     });

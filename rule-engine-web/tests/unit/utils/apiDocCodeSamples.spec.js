@@ -52,6 +52,17 @@ describe('API 文档五语言代码示例', () => {
     })
   })
 
+  test.each(['GET', 'POST'])('无请求体的 %s 代码示例不写入空对象，HMAC 对空字节签名', method => {
+    const samples = generateCodeSamples({ method, path: '/api/rule/runtime/executions/example' }, { authType: 'HMAC_SHA256' })
+    expect(samples.shell).toContain("BODY=''")
+    expect(samples.shell).not.toContain('--data-binary')
+    expect(samples.java).not.toContain('getOutputStream')
+    expect(samples.javascript).toContain("method: '" + method + "', headers }")
+    expect(samples.python).not.toContain('data=body')
+    expect(samples.go).toContain('", nil)')
+    expect(samples.go).not.toContain('bytes.NewBufferString')
+  })
+
   test('Basic 示例使用各语言标准的 Basic Auth 写法', () => {
     const samples = generateCodeSamples(endpoint, { authType: 'BASIC' })
 
