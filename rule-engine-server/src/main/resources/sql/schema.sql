@@ -1331,6 +1331,7 @@ CREATE TABLE IF NOT EXISTS `rule_test_result` (
   `started_at` DATETIME(6) NOT NULL COMMENT '引擎接收本笔测试的实际时间',
   `success` TINYINT NOT NULL COMMENT '引擎是否成功执行，与业务通过或拒绝无关',
   `result_cipher` LONGTEXT NOT NULL COMMENT '加密的逐单业务结果及必要错误说明，不含过程追踪和调用报文',
+  `trace_cipher` LONGTEXT DEFAULT NULL COMMENT '批量测试单笔执行时采集的加密表达式追踪树，供按行查看和重算路径分布',
   `recovery_status` VARCHAR(24) NOT NULL DEFAULT 'FINAL' COMMENT '生产测试订单的派发和恢复状态，离线与旧记录为不可恢复终态',
   `attempt_no` INT NOT NULL DEFAULT 0 COMMENT '本笔生产测试已领取的执行次数，未开始或离线时为零',
   `checkpoint_cipher` LONGTEXT DEFAULT NULL COMMENT '生产调用的加密恢复断点，含本单已执行步骤、原分流选择和引擎结果',

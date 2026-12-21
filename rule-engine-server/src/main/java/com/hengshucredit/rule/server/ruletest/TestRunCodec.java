@@ -7,7 +7,14 @@ import com.hengshucredit.rule.model.dto.RuleTestSchema;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 /** 审批摘要和加密快照共用完整精度的输入，保留字段大小写、空值和样本顺序。 */
 final class TestRunCodec {
@@ -16,6 +23,30 @@ final class TestRunCodec {
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
     private TestRunCodec() {}
+
+    /** 同批帧常包含重复的设计快照，逐笔压缩后再加密。 */
+    static String packTrace(List<Object> frames) {
+        try (var buffer = new ByteArrayOutputStream()) {
+            try (var gzip = new GZIPOutputStream(buffer)) {
+                READER.writeValue(gzip,frames);
+            }
+            return Base64.getEncoder().encodeToString(buffer.toByteArray());
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("无法保存本笔追踪",invalid);
+        }
+    }
+
+    static String unpackTrace(String value) {
+        try (var input = new GZIPInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(value)))) {
+            return new String(input.readAllBytes(),StandardCharsets.UTF_8);
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("无法读取本笔追踪",invalid);
+        }
+    }
+
+    static List<Object> frames(String json) {
+        return json == null ? List.of() : java.util.Arrays.asList(read(json,Object[].class));
+    }
 
     /** 由服务端计算摘要，客户端的文件摘要不能代替逐行内容核验。 */
     static String digest(Object value) {

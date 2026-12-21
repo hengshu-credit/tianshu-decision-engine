@@ -28,7 +28,7 @@
           controls-position="right"
           @update:model-value="updateProperty('priority', $event)"
         />
-        <span class="priority-hint">数值越小越先判断</span>
+        <span class="priority-hint">数值越小越先判断，同值按连线保存顺序。只执行首个命中的分支。</span>
       </el-form-item>
     </el-form>
     <div class="section-title">
@@ -39,8 +39,8 @@
       </el-radio-group>
     </div>
     <div v-if="mode === 'visual'" class="cond-builder">
-      <div v-if="!modelValue.conditionExpr && !conditionRoot?.children?.length" class="hint-box">
-        当前为默认分支；添加条件后按条件判断。
+      <div v-if="!modelValue.conditionExpr && conditionRoot?.type !== 'leaf' && !conditionRoot?.children?.length" class="hint-box">
+        当前为默认分支。优先级对它无效，所有条件都不满足时才执行。
       </div>
       <condition-group-editor
         v-if="conditionRoot"

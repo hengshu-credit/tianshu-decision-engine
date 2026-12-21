@@ -37,8 +37,8 @@ export function pathLayout(root) {
       properties: { conditionName: text }, text })
     if (via) links.set(id,via.row)
   }
-  function walk(list, ends, depth) {
-    for (const row of list) {
+  function walk(list, ends, depth, continuation) {
+    for (const [index, row] of list.entries()) {
       if (nodes.length > 100) return []
       const id = box(row,depth++)
       for (const end of ends) connect(end.id,id,end.via)
@@ -48,9 +48,17 @@ export function pathLayout(root) {
       const total = branches.reduce((sum, b) => sum + b.calls,0)
       if (!branches.length) continue
       ends = []
+      const next = list[index + 1] || continuation
       for (const branch of branches) {
         const body = (branch.children || []).filter(step)
-        const tails = walk(body.length ? body : [branch], [{ id, via: { row: branch, total } }], depth)
+        const link = { id, via: { row: branch, total } }
+        // 分支直接到达公共后续节点时，追踪在父序列中只记录一次该节点。
+        // 保留分支连线及其命中数，按设计节点 ID 连接，不能用同名占位框替代。
+        if (!body.length && branch.targetId != null && branch.targetId === next?.site) {
+          ends.push(link)
+          continue
+        }
+        const tails = walk(body.length ? body : [branch], [link], depth, next)
         if (branch.calls && body.length) ends.push(...tails)
         if (nodes.length > 100) return []
       }

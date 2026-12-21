@@ -244,7 +244,7 @@ class TestRunService {
             result.setTraceId(row.traceId());
             result.setErrorMessage(invalid.getMessage());
             result.setExecutionStatus("FAILED_FINAL");
-            store.saveProduction(work.id(),work.lease(),row,result,"FAILED_FINAL");
+            store.saveProduction(work.id(),work.lease(),row,result,"FAILED_FINAL",work.snapshot().request().batch());
             if (!work.snapshot().request().batch()) {
                 store.finish(work.id(),work.lease(),"FAILED",invalid.getMessage(),null);
                 throw invalid;
@@ -256,7 +256,7 @@ class TestRunService {
         String state = result.isSuccess() ? "SUCCEEDED" : retryable(result)
                 ? ("WAITING_EXTERNAL".equals(result.getExecutionStatus()) ? "WAITING_EXTERNAL" : "FAILED_RETRYABLE")
                 : "UNKNOWN".equals(result.getExecutionStatus()) ? "UNKNOWN" : "FAILED_FINAL";
-        store.saveProduction(work.id(),work.lease(),row,result,state);
+        store.saveProduction(work.id(),work.lease(),row,result,state,work.snapshot().request().batch());
         return response;
     }
 
@@ -319,6 +319,12 @@ class TestRunService {
         var request = work.snapshot().request();
         var schema = work.snapshot().schema();
         var started = LocalDateTime.now();
+        RuleResult result = evaluateOfflineRow(request,schema,row);
+        store.saveOffline(work.id(),index+1,started,result);
+        return result;
+    }
+
+    private RuleResult evaluateOfflineRow(TestRunRequest request, RuleTestSchema schema, Map<String,Object> row) {
         RuleResult result;
         try {
             if (!request.experiment()) {
@@ -334,8 +340,62 @@ class TestRunService {
             result.setErrorMessage(invalid.getMessage());
             result.setTraceId((String) row.get("trace_id"));
         }
-        store.saveOffline(work.id(),index+1,started,result);
         return result;
+    }
+
+    Map<String,Object> trace(String id,int number) {
+        var task = store.load(id);
+        access.owner(task);
+        var request = access.resolve(task.snapshot().request());
+        if (!request.batch() || number < 1 || number > request.rows().size()) {
+            throw new IllegalArgumentException("批量测试行号无效");
+        }
+        String json = store.trace(id,number);
+        return Map.of("rowNo",number,"traceInfo",json==null ? "" : json);
+    }
+
+    /** 客户端只提供变更行。其余输入、版本、执行结果和追踪均以原任务为准。 */
+    Map<String,Object> changeRow(String id,int number,TestRunController.RowChange change) {
+        var task = store.load(id);
+        access.owner(task);
+        var original = access.resolve(task.snapshot().request());
+        if (!original.batch() || !original.offline() || !"COMPLETED".equals(task.status())) {
+            throw new IllegalArgumentException("只可修改已完成的离线批次，生产调用需重新审批");
+        }
+        var rows = new ArrayList<>(original.rows());
+        boolean append = "ADD".equals(change.action());
+        boolean remove = "REMOVE".equals(change.action());
+        if (number < 1 || (append ? number != rows.size()+1 : number > rows.size())
+                || (!append && !remove && !"EDIT".equals(change.action()))
+                || remove != (change.input()==null)) {
+            throw new IllegalArgumentException("请核对批量测试行号和操作");
+        }
+        if (remove) rows.remove(number-1);
+        else if (append) rows.add(change.input());
+        else rows.set(number-1,change.input());
+        var request = new TestRunRequest(original.targetType(),original.targetId(),original.projectId(),
+                original.executionSource(),original.versionId(),"OFFLINE",true,rows,null);
+        try (var ticket = queues.reserve(request)) {
+            String next = ticket.call(() -> {
+                var current = access.resolve(request);
+                var schema = validate(current);
+                if (!task.targetDigest().equals(TestRunCodec.identity(schema))) {
+                    throw new IllegalArgumentException("规则版本、字段或依赖已变化，请重新执行整批测试");
+                }
+                var started = LocalDateTime.now();
+                var changed = remove ? null : evaluateOfflineRow(current,schema,rows.get(number-1));
+                var summary = new BatchTraceSummary();
+                String type = current.experiment() ? "EXPERIMENT" : schema.getExecutionIdentity().getModelType();
+                store.visitOfflineRows(id,original.rows().size(),(rowNo,saved) -> {
+                    if (rowNo == number) {
+                        if (!remove) summary.accept(changed,type,schema.getModelJson(),change.input());
+                    } else summary.accept(saved,type,schema.getModelJson(),original.rows().get(rowNo-1));
+                });
+                if (append) summary.accept(changed,type,schema.getModelJson(),change.input());
+                return store.revised(task,current,number,changed,started,summary.snapshot());
+            });
+            return detail(next);
+        }
     }
 
     record RecoveryInfo(int rowNo,String traceId,String status,boolean canResume,String reason,int attemptNo) {}

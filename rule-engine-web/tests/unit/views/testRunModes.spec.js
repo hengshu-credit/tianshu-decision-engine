@@ -13,7 +13,7 @@ import { stringifyExactJson } from '@/utils/exactJson'
 vi.mock('@/api/testRuns', () => ({
   getTestRunSchema: vi.fn(), submitTestRun: vi.fn(), executeTestRun: vi.fn(), getTestRun: vi.fn(),
   listTestRuns: vi.fn(), reviewTestRun: vi.fn(), parseTestRunFile: vi.fn(), testRunHistory: vi.fn(),
-  testRunTemplate: vi.fn(), cancelTestRun: vi.fn(), downloadTestRun: vi.fn(),
+  testRunTemplate: vi.fn(), cancelTestRun: vi.fn(), downloadTestRun: vi.fn(), changeTestRunRow: vi.fn(),
 }))
 
 const source = { sourceType: 'REVISION', sourceId: '31', lockVersion: 2 }
@@ -264,6 +264,36 @@ test('已批准的申请支持通过测试记录恢复，载入精确原输入�
   await pending
   expect(vm.activeTestTab).toBe('cases')
   expect(vm.canExecuteRun).toBe(false)
+})
+
+test('离线明细只提交修改行，确认后同时替换输入、结果和汇总，切换目标不回填', async () => {
+  vm.activeTestTab = 'batch'
+  await flushPromises()
+  const first = { trace_id: 'a', create_time: '2026-12-21 11:10:00' }
+  const second = { ...first, trace_id: 'b' }
+  vm.setRunRows({ rows: [first, second], fileDigest: 'original' })
+  vm.runRecord = view('COMPLETED', vm.buildRunRequest()).data
+  const input = { ...second, customer: { age: 22 } }
+  const changed = { ...view('COMPLETED', { ...vm.runTarget, rows: [first, input] }).data,
+    id: 'next', results: [{ success: true, result: false }, { success: true, result: true }],
+    traceSummary: { root: { executions: 2 } } }
+  api.changeTestRunRow.mockResolvedValueOnce({ data: changed })
+  await vm.changeBatchRow(2, { action: 'EDIT', input })
+  expect(api.changeTestRunRow).toHaveBeenCalledWith('R001', 2, { action: 'EDIT', input }, vm.requestTimeoutMs)
+  expect(vm.runRecord).toEqual(changed)
+  expect(vm.runRows).toEqual([first, input])
+  expect(vm.runFileDigest).toBe('')
+  api.changeTestRunRow.mockRejectedValueOnce(new Error('版本已变化'))
+  await expect(vm.changeBatchRow(2, { action: 'REMOVE' })).rejects.toThrow('版本已变化')
+  expect(vm.runRecord).toEqual(changed)
+  let finish
+  api.changeTestRunRow.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const pending = vm.changeBatchRow(1, { action: 'REMOVE' })
+  vm.activeTestTab = 'test'
+  finish({ data: changed })
+  await pending
+  expect(vm.runRecord).toBeNull()
+  expect(api.executeTestRun).not.toHaveBeenCalled()
 })
 
 test('批量模式上传成功替换整批，上传解析未完成时离开页签不得回填', async () => {

@@ -162,6 +162,7 @@ public class TestRunApprovalTest {
         assertEquals("COMPLETED",service.detail(id).get("status"));
         var results = (List<?>)service.detail(id).get("results");
         assertNull(((RuleResult)results.get(0)).getTraces());
+        assertNull(store.trace(id,1));
     }
 
     @Test public void fileChangesRejectionAndVersionChangesPreventDispatch() {
@@ -269,7 +270,7 @@ public class TestRunApprovalTest {
         assertTrue((Boolean)service.detail(id).get("canResume"));
         assertEquals("COMPLETED",service.resume(id,confirm(started)).get("status"));
         assertThrows(IllegalArgumentException.class,()->store.reclaim(stale,5,"another"));
-        assertThrows(IllegalArgumentException.class,()->store.saveProduction(id,"old",order,new RuleResult(),"FAILED_FINAL"));
+        assertThrows(IllegalArgumentException.class,()->store.saveProduction(id,"old",order,new RuleResult(),"FAILED_FINAL",false));
         assertTrue(store.results(id).get(0).result().isSuccess());
     }
 
@@ -301,7 +302,7 @@ public class TestRunApprovalTest {
         var result = new RuleResult();
         result.setTraceId(original.traceId());
         result.setSuccess(true);
-        store.saveProduction(id,"worker",original,result,"SUCCEEDED");
+        store.saveProduction(id,"worker",original,result,"SUCCEEDED",false);
         jdbc.update("UPDATE rule_test_run SET lease_until=TIMESTAMPADD(SECOND,-1,NOW(6)) WHERE id=?",id);
         store.finish(id,"worker","CANCELLED",null,null);
         assertEquals("COMPLETED",store.load(id).status());
@@ -433,6 +434,73 @@ public class TestRunApprovalTest {
         }
         assertTrue(attempts.isEmpty());
         assertEquals(2,dispatched.get());
+    }
+
+    @Test public void offlineChangesReuseOtherRowsAndRebuildEvidenceWithoutMutatingHistory() throws Exception {
+        schema.getInputs().add(TestRunDataService.field("trace_id","追踪号","STRING","SYSTEM"));
+        schema.getInputs().add(TestRunDataService.field("create_time","时间","STRING","SYSTEM"));
+        schema.getExecutionIdentity().setModelType("SCRIPT");
+        String time = "2026-12-01T12:00:00";
+        Map<String,Object> a = Map.of("trace_id","A","amount",1,"create_time",time);
+        Map<String,Object> b = Map.of("trace_id","B","amount",2,"create_time",time);
+        var original = new TestRunRequest("RULE",1L,3L,source,null,"OFFLINE",true,List.of(a,b),"a".repeat(64));
+        String id = store.create(original,schema,"原规则",5,"owner","lease");
+        for (int i=0;i<2;i++) {
+            var result = new RuleResult();
+            result.setTraceId(i==0 ? "A" : "B");
+            result.setSuccess(i==0);
+            result.setResult(Map.of("old",i));
+            result.setTraces(List.of(Map.of("traceKind","RULE","modelType","SCRIPT","status",i==0 ? "SUCCESS" : "FAILED",
+                    "traceId",result.getTraceId(),"ruleName","原规则")));
+            store.saveOffline(id,i+1,java.time.LocalDateTime.now(),result);
+        }
+        store.finish(id,"lease","COMPLETED",null,null);
+        var saved = store.results(id);
+        var trace = service.trace(id,1);
+        assertTrue(trace.get("traceInfo").toString().contains("原规则"));
+        assertFalse(jdbc.queryForObject("select trace_cipher from rule_test_result where run_id=? and row_no=1",
+                String.class,id).contains("原规则"));
+        assertThrows(IllegalArgumentException.class,()->service.changeRow(id,2,new TestRunController.RowChange("EDIT",a)));
+        var edit = new TestRunController.RowChange("EDIT",Map.of("trace_id","C","amount",0,"create_time",time));
+        var updated = service.changeRow(id,2,edit);
+        String next = updated.get("id").toString();
+        assertNotEquals(id,next);
+        assertEquals(1,dispatched.get());
+        assertEquals("B",store.results(id).get(1).traceId());
+        assertEquals(saved.get(0).time(),store.results(next).get(0).time());
+        assertEquals(trace,service.trace(next,1));
+        assertEquals("C",store.results(next).get(1).traceId());
+        assertNull(store.load(next).snapshot().request().fileDigest());
+        assertEquals(2,((Map<?,?>)updated.get("summary")).get("success"));
+        var counts = (Map<?,?>)updated.get("traceSummary");
+        assertEquals(2,((Map<?,?>)counts.get("root")).get("executions"));
+        assertEquals(1,((Map<?,?>)counts.get("coverage")).get("ready"));
+        var removed = service.changeRow(next,1,new TestRunController.RowChange("REMOVE",null));
+        String reduced = removed.get("id").toString();
+        assertEquals(1,dispatched.get());
+        assertEquals("C",store.results(reduced).get(0).traceId());
+        assertEquals(1,store.results(reduced).get(0).number());
+        assertEquals(1,removed.get("rowCount"));
+        var added = service.changeRow(reduced,2,new TestRunController.RowChange("ADD",a));
+        assertEquals(2,added.get("rowCount"));
+        assertEquals(2,dispatched.get());
+        schema.getExecutionIdentity().setModelDigest("changed");
+        assertThrows(IllegalArgumentException.class,()->service.changeRow(id,2,edit));
+        user = new ConsoleProjectAccess.Scope(9L,Set.of(3L),rights);
+        // 本人以外的离线任务在查询层即不可见，不暴露记录是否存在。
+        assertEquals("测试任务不存在或无权查看",assertThrows(IllegalArgumentException.class,()->service.trace(id,1)).getMessage());
+        assertEquals("测试任务不存在或无权查看",assertThrows(IllegalArgumentException.class,()->service.changeRow(id,2,edit)).getMessage());
+        assertEquals(2,dispatched.get());
+    }
+
+    @Test public void editingCannotReuseProductionApproval() {
+        var request = new TestRunRequest("RULE",1L,3L,source,null,"PRODUCTION",true,List.of(Map.of("amount",1)),null);
+        String id = service.submit(request,true).get("id").toString();
+        approve(id);
+        var edit = new TestRunController.RowChange("EDIT",Map.of("amount",2));
+        assertThrows(IllegalArgumentException.class,()->service.changeRow(id,1,edit));
+        assertEquals("APPROVED",store.load(id).status());
+        assertEquals(0,dispatched.get());
     }
 
     @Test public void nestedBindingsMatchIdVersionAndOriginalExecutionScope() {

@@ -222,18 +222,73 @@ class TestRunStore {
 
     void saveOffline(String id, int row, LocalDateTime time, RuleResult result) {
         jdbc.update("""
-                INSERT INTO rule_test_result(run_id,row_no,trace_id,started_at,success,result_cipher)
-                VALUES(?,?,?,?,?,?)
-                """,id,row,result.getTraceId(),time,result.isSuccess(),compact(result));
+                INSERT INTO rule_test_result(run_id,row_no,trace_id,started_at,success,result_cipher,trace_cipher)
+                VALUES(?,?,?,?,?,?,?)
+                """,id,row,result.getTraceId(),time,result.isSuccess(),compact(result),traceCipher(result));
     }
 
-    void saveProduction(String id, String lease, Row row, RuleResult result, String status) {
+    private String traceCipher(RuleResult result) {
+        var frames = result.getTraces();
+        return frames == null || frames.isEmpty() ? null : cipher.encrypt(TestRunCodec.packTrace(frames));
+    }
+
+    /** 详情按任务和行号读取，离线自填的追踪号不能用于查询生产日志。 */
+    String trace(String id, int number) {
+        var rows = jdbc.query(filter.filterSql("""
+                SELECT r.trace_cipher FROM rule_test_result r WHERE r.run_id=? AND r.row_no=?
+                  AND r.recovery_status IN ('FINAL','SUCCEEDED','FAILED_FINAL')
+                """),(rs,i) -> rs.getString(1),id,number);
+        return rows.isEmpty() || rows.get(0)==null ? null : TestRunCodec.unpackTrace(cipher.decrypt(rows.get(0)));
+    }
+
+    /** 分段读取，避免一次加载数百笔包含设计快照的追踪正文。 */
+    void visitOfflineRows(String id, int total, java.util.function.BiConsumer<Integer,RuleResult> visitor) {
+        String sql = filter.filterSql("""
+                SELECT r.row_no,r.result_cipher,r.trace_cipher FROM rule_test_result r
+                WHERE r.run_id=? AND r.row_no BETWEEN ? AND ? ORDER BY r.row_no
+                """);
+        for (int first=1; first<=total; first+=16) {
+            jdbc.query(sql, rs -> {
+                var result = TestRunCodec.read(cipher.decrypt(rs.getString(2)),RuleResult.class);
+                String trace = rs.getString(3);
+                if (trace!=null) result.setTraces(TestRunCodec.frames(TestRunCodec.unpackTrace(cipher.decrypt(trace))));
+                visitor.accept(rs.getInt(1),result);
+            },id,first,first+15);
+        }
+    }
+
+    void saveProduction(String id, String lease, Row row, RuleResult result, String status, boolean batch) {
+        String trace = batch && ("SUCCEEDED".equals(status) || "FAILED_FINAL".equals(status)) ? traceCipher(result) : null;
         requireChange(jdbc.update("""
-                UPDATE rule_test_result SET success=?,result_cipher=?,recovery_status=?
+                UPDATE rule_test_result SET success=?,result_cipher=?,recovery_status=?,trace_cipher=?
                 WHERE run_id=? AND row_no=? AND attempt_no=? AND recovery_status='RUNNING'
                   AND EXISTS (SELECT 1 FROM rule_test_run t WHERE t.id=? AND t.lease_owner=?
                           AND (t.lease_until>NOW(6) OR t.status='CANCELLED'))
-                """,result.isSuccess(),compact(result),status,id,row.number(),row.attempt()+1,id,lease));
+                """,result.isSuccess(),compact(result),status,trace,id,row.number(),row.attempt()+1,id,lease));
+    }
+
+    /** 从已完成的离线批次派生新记录。原记录、未修改行的执行时间及追踪均保持原样。 */
+    @Transactional
+    public String revised(Task previous, TestRunRequest request, int number, RuleResult replacement,
+                          LocalDateTime started, Map<String,Object> summary) {
+        String lease = UUID.randomUUID().toString();
+        String id = create(request,previous.snapshot().schema(),(String)previous.header().get("targetName"),
+                previous.owner(),(String)previous.header().get("applicant"),lease);
+        int offset = replacement == null ? 1 : 0;
+        int copied = jdbc.update("""
+                INSERT INTO rule_test_result(run_id,row_no,trace_id,started_at,success,result_cipher,trace_cipher)
+                SELECT ?,r.row_no - CASE WHEN r.row_no > ? THEN ? ELSE 0 END,
+                       r.trace_id,r.started_at,r.success,r.result_cipher,r.trace_cipher
+                FROM rule_test_result r JOIN rule_test_run t ON t.id=r.run_id
+                WHERE r.run_id=? AND r.row_no<>? AND t.actor_user_id=? AND t.mode='OFFLINE'
+                  AND t.batch=1 AND t.status='COMPLETED'
+                """,id,number,offset,previous.id(),number,previous.owner());
+        if (copied != request.rows().size() - (replacement == null ? 0 : 1)) {
+            throw new IllegalArgumentException("原批次结果不完整，请重新执行");
+        }
+        if (replacement != null) saveOffline(id,number,started,replacement);
+        finish(id,lease,"COMPLETED",null,summary);
+        return id;
     }
 
     record Row(int number, LocalDateTime time, RuleResult result, String traceId, String state, int attempt) {

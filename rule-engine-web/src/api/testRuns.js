@@ -60,6 +60,11 @@ export const executeTestRun = (data, timeout = 180000) => post('/execute', data,
 // 恢复沿用服务端原审批快照，不能带入当前工作区的参数、版本或行号。
 export const resumeTestRun = (id, traceId, attemptNo) => post('/' + id + '/resume', { traceId, confirmed: true, attemptNo }, { inlineError: true })
 export const getTestRun = id => request({ ...runResponse, method: 'get', url: base + '/' + id })
+export const changeTestRunRow = (id, rowNo, change, timeout = 180000) =>
+  post(baseRow(id, rowNo), change, { timeout, inlineError: true })
+export const getTestRunTrace = (id, rowNo) =>
+  request({ method: 'get', url: base + baseRow(id, rowNo) + '/trace', inlineError: true })
+function baseRow(id, rowNo) { return '/' + id + '/rows/' + rowNo }
 export const listTestRuns = params => request({ ...metadataResponse, method: 'get', url: base + '/list', params })
 export const reviewTestRun = (id, action, comment) => request({
   ...runResponse, method: 'post', url: base + '/' + id + '/review', data: { action, comment },

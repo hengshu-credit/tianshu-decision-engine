@@ -32,6 +32,7 @@ public class TestRunController {
     public record Resume(@com.fasterxml.jackson.annotation.JsonAlias("trace_id") String traceId,
                          Integer attemptNo, boolean confirmed) {}
     public record History(TestRunRequest request, int limit, String startTime, String endTime) {}
+    public record RowChange(String action, Map<String,Object> input) {}
 
     @PostMapping("/schema")
     public ApiResponse<RuleTestSchema> schema(@RequestBody TestRunRequest request) {
@@ -96,6 +97,17 @@ public class TestRunController {
     @GetMapping("/{id}")
     public ApiResponse<Map<String,Object>> detail(@PathVariable String id) {
         return ApiResponse.ok(runs.detail(id));
+    }
+
+    @GetMapping("/{id}/rows/{rowNo}/trace")
+    public ApiResponse<Map<String,Object>> trace(@PathVariable String id, @PathVariable int rowNo) {
+        return ApiResponse.ok(runs.trace(id,rowNo));
+    }
+
+    @PostMapping("/{id}/rows/{rowNo}")
+    public ApiResponse<Map<String,Object>> changeRow(@PathVariable String id, @PathVariable int rowNo,
+                                                     @RequestBody RowChange change) {
+        return ApiResponse.ok(runs.changeRow(id,rowNo,change));
     }
 
     @PostMapping("/{id}/review")

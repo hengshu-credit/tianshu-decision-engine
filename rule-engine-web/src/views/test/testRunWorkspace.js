@@ -1,6 +1,6 @@
 import { getDefinition } from '@/api/definition'
 import { getExperiment } from '@/api/experiment'
-import { getTestRun, submitTestRun, executeTestRun, cancelTestRun } from '@/api/testRuns'
+import { getTestRun, submitTestRun, executeTestRun, cancelTestRun, changeTestRunRow } from '@/api/testRuns'
 import { normalizeProjectId } from '@/utils/projectContext'
 import { readParamPath } from '@/utils/testSchema'
 import { stringifyExactJson } from '@/utils/exactJson'
@@ -160,7 +160,6 @@ export default {
     },
     onRunUpload(busy) {
       this.uploadingRows = busy
-      if (busy) this.invalidateRun()
     },
     blankRunRow() {
       const values = this.params.map(param => ({ ...param, value: param.sourceType === 'MODEL' ? undefined : null }))
@@ -171,6 +170,29 @@ export default {
       this.invalidateRun()
       this.runRows = rows
       this.runFileDigest = fileDigest
+    },
+    async changeBatchRow(rowNo, change) {
+      const current = this.runRecord
+      if (!this.isBatchRun || this.isProduction || current?.status !== 'COMPLETED' || !this.runReady) {
+        throw new Error('当前批次不可修改，请核对任务状态和权限')
+      }
+      const epoch = ++this.runEpoch
+      this.runError = ''
+      this.runBusy = 'row'
+      try {
+        const { data } = await changeTestRunRow(current.id, rowNo, change, this.requestTimeoutMs)
+        if (epoch !== this.runEpoch) return
+        if (data?.status !== 'COMPLETED' || !data.id || !data.request?.rows?.length || data.mode !== 'OFFLINE' ||
+          String(data.targetId) !== String(current.targetId) || data.targetType !== current.targetType) {
+          throw new Error('未收到有效的批次结果，请在测试记录中核对')
+        }
+        this.runRecord = data
+        this.runRows = data.request.rows
+        this.runFileDigest = ''
+        this.notifySuccess(change.action === 'REMOVE' ? '已移除样本并更新统计' : '已执行第 ' + rowNo + ' 笔并更新批量结果')
+      } finally {
+        if (epoch === this.runEpoch) this.runBusy = ''
+      }
     },
     fillSample(values, exact = false) {
       let input = values

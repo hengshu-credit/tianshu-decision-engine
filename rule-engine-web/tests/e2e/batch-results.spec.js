@@ -6,6 +6,69 @@ const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 const base = '/api/rule/test-runs'
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 
+test('批量明细合并输入输出，筛选后编辑只执行原行并刷新时段与详情', async ({ page }) => {
+  const apiData = createOperationsApiData()
+  const inputs = [{ trace_id: 'A-1', create_time: '2026-10-01 12:00:00', age: 21 },
+    { trace_id: 'B-2', create_time: '2026-10-01 14:00:00', age: 15 }]
+  const changes = []
+  let runs = 0
+  const batch = (id, rows) => ({
+    id, targetType: 'RULE', targetId: 101, mode: 'OFFLINE', batch: true, status: 'COMPLETED',
+    request: { rows }, rowCount: rows.length,
+    schema: { inputs: ['trace_id', 'create_time', 'age'].map(scriptName => ({ scriptName })),
+      outputs: [{ scriptName: 'adult', label: '成年' }] },
+    results: rows.map(row => ({ success: true, executeTimeMs: 3, result: { adult: row.age >= 18 } })),
+  })
+  apiData.set('POST ' + base + '/parse', { rows: inputs, fileDigest: 'd'.repeat(64) })
+  apiData.set('POST ' + base + '/execute', () => { runs++; return batch('original', inputs) })
+  apiData.set('POST ' + base + '/original/rows/2', ({ request }) => {
+    const change = request.postDataJSON()
+    changes.push(change)
+    return batch('updated', [inputs[0], change.input])
+  })
+  apiData.set(base + '/updated/rows/2/trace', { rowNo: 2, traceInfo: '' })
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.goto(origin + '/#/test')
+  const tab = name => page.getByRole('tab', { name, exact: true }).click()
+  await tab('批量测试')
+  await page.getByRole('combobox', { name: '规则', exact: true }).click()
+  await page.getByRole('option', { name: /age_rule/ }).click()
+  await page.locator('.batch-input input[type=file]').setInputFiles({ name: 'rows.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('rows') })
+  await page.getByRole('button', { name: '执行测试', exact: true }).click()
+  const panel = page.locator('.batch-input')
+  await expect(panel).toContainText('已完成 2 / 2 笔')
+  await expect(panel).not.toContainText('输入预览')
+  await tab('时段趋势')
+  await expect(panel).not.toContainText('输入预览')
+  await expect(panel).toContainText('2026-10-01 14:00')
+  await tab('结果明细')
+  await expect(panel.locator('.el-table')).toHaveCount(1)
+  await expect(panel.locator('th')).toHaveText(['追踪号', '进件时间', /输出.*成年/, '状态', '耗时 (ms)', '结果说明', /输入.*age/, '操作'])
+  await panel.getByRole('textbox', { name: '本批追踪号' }).fill('B-2')
+  await panel.getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑第 2 笔' })
+  const input = { ...inputs[1], age: 18, create_time: inputs[0].create_time }
+  await dialog.locator('textarea').fill(JSON.stringify(input))
+  await dialog.getByRole('button', { name: '确认并执行本笔' }).click()
+  const updated = panel.getByRole('row').filter({ hasText: 'B-2' })
+  await expect(updated).toContainText('true')
+  await expect(updated).toContainText('18')
+  await updated.getByRole('button', { name: '详情' }).click()
+  const drawer = page.getByRole('dialog', { name: '第 2 笔 · 结果详情' })
+  await drawer.getByRole('tab', { name: '表达式追踪树' }).click()
+  await expect(drawer).toContainText('本笔未保存表达式追踪')
+  await drawer.getByRole('tab', { name: '调用与费用' }).click()
+  await expect(drawer).toContainText('未产生费用')
+  await page.keyboard.press('Escape')
+  await tab('时段趋势')
+  await expect(panel.locator('tbody tr')).toHaveCount(1)
+  await expect(panel).not.toContainText('2026-10-01 14:00')
+  expect(runs).toBe(1)
+  expect(changes).toEqual([{ action: 'EDIT', input }])
+  harness.assertClean()
+})
+
 function tasks() {
   const common = { batch:true, targetType:'EXPERIMENT', projectId:8, applicant:'测试员', createdAt:'2026-12-18 11:30:00',
     rowCount:3, status:'COMPLETED', schema:{executionIdentity:{versionNo:3,revisionNo:2}} }

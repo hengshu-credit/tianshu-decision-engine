@@ -2,9 +2,9 @@
   <div class="gateway-branch" :data-edge-id="edge.id">
     <div class="branch-header">
       <button type="button" class="branch-toggle" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
-        <span class="edge-idx">{{ index + 1 }}</span>
+        <span class="edge-idx">{{ fallback ? '兜底' : index + 1 }}</span>
         <span class="branch-title">{{ form.conditionName || '未命名分支' }} → {{ targetName }}</span>
-        <span class="edge-priority">P{{ priority }}</span>
+        <span class="edge-priority">{{ fallback ? '最后执行' : 'P' + priority }}</span>
         <span class="branch-toggle-label">{{ collapsed ? '展开' : '收起' }}</span>
       </button>
       <el-button link size="small" class="edge-priority-up" :disabled="index === 0" @click="$emit('move', -1)">上移</el-button>
@@ -67,7 +67,8 @@ export default {
   computed: {
     emptyCondition() { return !this.conditionRoot || (this.conditionRoot.type === 'group' && !this.conditionRoot.children?.length) },
     customScript() { return (this.mode === 'script' || this.emptyCondition) && this.form.conditionExpr },
-    conditionSummary() { return this.emptyCondition ? '默认分支（else）' : formatConditionTreeDescription(this.conditionRoot) },
+    fallback() { return this.emptyCondition && !this.form.conditionExpr?.trim() },
+    conditionSummary() { return this.emptyCondition ? '默认分支（else），所有条件均未命中时执行' : formatConditionTreeDescription(this.conditionRoot) },
   },
   watch: {
     'edge.properties': {

@@ -74,7 +74,9 @@
         </div>
       </template>
       <batch-run-details v-if="section === 'details'" v-model:bucket="bucket" v-model:period="period" :periods="periods"
-        :record="record" :rows="rows" :production="production" :key="detailKey" />
+        :record="record" :rows="rows" :production="production" :editor="editor" :key="detailKey">
+        <template #actions><slot name="actions" /></template>
+      </batch-run-details>
     </template>
     <el-table v-else-if="record.results?.length" :data="record.results" size="small" border max-height="320" show-overflow-tooltip>
       <el-table-column type="index" label="序号" width="64" />
@@ -99,7 +101,7 @@ import { ms, rate } from './trace/format'
 import { batchMode, batchRows, batchCounts, batchPeriods, batchTiming } from './batchResults'
 import { runStatusLabel, runStatusType, showCell, downloadRunResult } from './testRunTools'
 
-const props = defineProps({ record: { type: Object, required: true } })
+const props = defineProps({ record: { type: Object, required: true }, editor: Object })
 const section = ref('summary'), bucket = ref('all'), period = ref(''), detailKey = ref(0)
 const buckets = [{ key: 'success', label: '成功' }, { key: 'failed', label: '失败' }, { key: 'remaining', label: '未完成' }]
 const mode = computed(() => batchMode(props.record))
@@ -123,7 +125,11 @@ const fallback = computed(() => {
   if (mismatch.value) return '请以已保存的逐笔结果为准。'
   return '本批未记录可分析的追踪，仍可查看结果明细。'
 })
-watch(() => props.record.id, () => { section.value = 'summary'; bucket.value = 'all'; period.value = '' })
+watch(() => props.record.id, () => {
+  if (!props.editor || section.value !== 'details') section.value = 'summary'
+  bucket.value = 'all'
+  period.value = ''
+})
 function openDetails(filter, time = '') {
   bucket.value = filter
   period.value = time

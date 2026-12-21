@@ -339,7 +339,7 @@
           >
             <el-icon><el-icon-video-play /></el-icon> 执行测试
           </el-button>
-          <el-button link :disabled="testCaseLoading || executing" @click="isBatchRun ? setRunRows({ rows: [] }) : handleClear()">清空输入</el-button>
+          <el-button link :disabled="testCaseLoading || executing || runBusy === 'row'" @click="isBatchRun ? setRunRows({ rows: [] }) : handleClear()">清空输入</el-button>
         </div>
       </div>
 
@@ -347,7 +347,8 @@
       <div class="test-right">
         <batch-test-input v-if="isBatchRun" ref="batchInput" :key="runContext" :target="runTarget"
           :blank-row="blankRunRow" :file-digest="runFileDigest" @uploading="onRunUpload"
-          :fields="runFields" :rows="runRows" :record="runRecord" :ready="testContextReady"
+          :fields="runFields" :rows="runRows" :record="runRecord" :ready="testContextReady && !runBusy && !executing"
+          :change-row="changeBatchRow" :var-map="varMap" :function-name-map="functionNameMap"
           @replace="setRunRows" />
         <div v-else class="uiue-card test-result-card">
           <div class="uiue-card-title">执行结果</div>
@@ -2316,6 +2317,7 @@ export default {
 }
 .trace-filter-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   flex: 0 0 auto;
   gap: 8px;
@@ -2327,51 +2329,22 @@ export default {
   min-width: 0;
   min-height: 0;
 }
-.test-result-card,
-.test-result-content,
-.trace-section,
-.trace-tabs {
-  min-height: 0;
-}
-.test-result-card,
-.test-result-content,
-.trace-section,
-.trace-tabs {
-  display: flex;
-  flex-direction: column;
-}
 .test-result-card {
   height: 100%;
   margin-bottom: 0;
-  overflow: hidden;
-}
-.test-result-content,
-.trace-section,
-.trace-tabs {
-  flex: 1;
-}
-.test-result-content,
-.trace-section {
-  overflow: hidden;
+  overflow: auto;
+  display: block;
 }
 .trace-tabs {
+  display: block;
+  height: auto;
   margin-top: 8px;
 }
-.trace-tabs :deep(.el-tabs__header) {
-  flex: 0 0 auto;
-}
-.trace-tabs :deep(.el-tabs__content) {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
+.trace-tabs :deep(.el-tabs__content),
 .trace-tabs :deep(.el-tab-pane) {
-  height: 100%;
+  height: auto;
   min-height: 0;
-}
-.trace-tabs :deep(#pane-json),
-.trace-tabs :deep(#pane-tree) {
-  overflow: auto;
+  overflow: visible;
 }
 .rule-info {
   margin-top: 12px;
@@ -2500,7 +2473,6 @@ export default {
   color: var(--tianshu-warning-text);
 }
 .trace-tree-wrap {
-  min-height: 100%;
   padding: 8px 0;
 }
 @media screen and (max-width: 1000px) {
