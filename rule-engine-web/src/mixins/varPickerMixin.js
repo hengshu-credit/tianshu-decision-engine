@@ -636,6 +636,10 @@ export default {
       const opts = this.varOptionsByCode[refCode] || []
       return opts.map(o => ({ value: o.optionValue, label: o.optionLabel || o.optionValue }))
     },
+    enumOptionsForOperand(operand) {
+      if (String(operand?.valueType || '').toUpperCase() !== 'ENUM') return []
+      return this.getVarOptions(operand.code || operand.value || '')
+    },
 
     /** 与变量管理表格中类型标签配色一致 */
     varTypeColor(varType) {

@@ -282,6 +282,7 @@
                       :allowed-kinds="conditionRightAllowedKinds(cond)"
                       :context="conditionRightContext(cond)"
                       :expected-type="conditionRightExpectedType(cond)"
+                      :enum-options="enumOptionsForOperand(cond.leftOperand)"
                       placeholder="选择值或字段"
                       width="100%"
                       class="cond-val"
@@ -550,6 +551,7 @@ import {
   syncOperandReference,
 } from '@/utils/operand'
 import { getExpressionContext } from '@/constants/expressionContexts'
+import { resolveEnumOption } from '@/utils/enumOption'
 import {
   conditionOperatorAllowsVarValue,
   conditionLiteralOperandKinds,
@@ -639,11 +641,27 @@ export default {
       return '#b45309'
     },
   },
+  watch: {
+    varOptionsByCode: {
+      deep: true,
+      handler() { this.normalizeEnumConditions() },
+    },
+  },
   created() {
     this.definitionId = this.$route.params.id
     this.loadContent()
   },
   methods: {
+    normalizeEnumConditions() {
+      ;(this.model.dimensionGroups || []).forEach(group => (group.dimensions || []).forEach(dim =>
+        (dim.rules || []).forEach(rule => (rule.conditions || []).forEach(condition => {
+          if (String(condition.leftOperand?.valueType || '').toUpperCase() !== 'ENUM' || condition.rightOperand?.kind !== 'LITERAL') return
+          const match = resolveEnumOption(condition.rightOperand.value, this.enumOptionsForOperand(condition.leftOperand))
+          if (!match) return
+          condition.rightOperand = { ...condition.rightOperand, value: match.optionValue, valueType: 'ENUM', optionValue: match.optionValue, optionLabel: match.optionLabel }
+          condition.value = match.optionValue
+        }))))
+    },
     collectSelectedVarItems() {
       const items = []
       const add = (operand) =>

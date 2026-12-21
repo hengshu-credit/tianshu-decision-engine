@@ -198,6 +198,7 @@
                 :allowed-kinds="segmentRightAllowedKinds(seg, dim)"
                 :context="segmentRightContext(seg, dim)"
                 :expected-type="segmentRightExpectedType(seg, dim)"
+                :enum-options="enumOptionsForOperand(dim.operand)"
                 placeholder="选择值或字段"
                 width="100%"
                 class="seg-val"
@@ -360,6 +361,7 @@
                 :allowed-kinds="segmentRightAllowedKinds(seg, dim)"
                 :context="segmentRightContext(seg, dim)"
                 :expected-type="segmentRightExpectedType(seg, dim)"
+                :enum-options="enumOptionsForOperand(dim.operand)"
                 placeholder="选择值或字段"
                 width="100%"
                 class="seg-val"
@@ -920,7 +922,7 @@ export default {
             operator: '==',
             rangeBoundary: '[)',
             value: o.value,
-            valueOperand: createLiteralOperand(o.value, 'STRING'),
+            valueOperand: { ...createLiteralOperand(o.value, 'ENUM'), optionValue: o.value, optionLabel: o.label || o.value },
           }))
         }
       }

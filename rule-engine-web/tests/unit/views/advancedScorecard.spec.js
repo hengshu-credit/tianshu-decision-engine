@@ -1,6 +1,23 @@
 import AdvancedScorecard from '@/views/designer/AdvancedScorecard.vue'
 
 describe('AdvancedScorecard', () => {
+  test('复杂评分卡枚举条件阈值反解析为枚举值并保留内容', () => {
+    const condition = {
+      leftOperand: { kind: 'REFERENCE', code: 'nature', valueType: 'ENUM', refId: 7, refType: 'VARIABLE' },
+      rightOperand: { kind: 'LITERAL', value: '国有企业', valueType: 'STRING' },
+      value: '国有企业',
+    }
+    const context = {
+      model: { dimensionGroups: [{ dimensions: [{ rules: [{ conditions: [condition] }] }] }] },
+      enumOptionsForOperand: () => [{ value: 'A', label: '国有企业' }],
+    }
+
+    AdvancedScorecard.methods.normalizeEnumConditions.call(context)
+
+    expect(condition.rightOperand).toMatchObject({ value: 'A', valueType: 'ENUM', optionValue: 'A', optionLabel: '国有企业' })
+    expect(condition.value).toBe('A')
+  })
+
   test('将结果、维度、条件和等级结果统一转换为操作数', () => {
     const context = {
       model: {

@@ -30,6 +30,16 @@ test('交叉表行列标题区分同阈值的不同条件，并保留客户分�
   } finally { wrapper.unmount() }
 })
 
+test('复杂交叉表枚举维度初始化分段时保留枚举值和内容', () => {
+  const context = { getVarOptions: () => [{ value: 'A', label: '国有企业' }] }
+  const dimension = { segments: [] }
+  AdvancedCrossTable.methods.setDimensionOperand.call(context, dimension, {
+    kind: 'REFERENCE', code: 'nature', value: 'nature', label: '企业性质', valueType: 'ENUM', refId: 7, refType: 'VARIABLE'
+  })
+
+  expect(dimension.segments[0].valueOperand).toMatchObject({ value: 'A', valueType: 'ENUM', optionValue: 'A', optionLabel: '国有企业' })
+})
+
 test.each(['group', 'dimension'])('实际%s权重控件加载和输入不把后端支持的小权重截断为零', async kind => {
   const model = { initialScore: 0, resultVar: { varCode: 'score' }, thresholds: [], dimensionGroups: [{ groupLabel: '精细权重', weight: 0.123456789,
     dimensions: [{ varLabel: '维度', weight: 0.123456789, rules: [] }] }] }
