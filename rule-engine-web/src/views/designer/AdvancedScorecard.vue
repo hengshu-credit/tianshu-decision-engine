@@ -183,18 +183,20 @@
             <el-input
               v-model="dim.varLabel"
               size="small"
-              placeholder="维度名称"
+              placeholder="维度名称（仅用于展示）"
               style="width: 160px"
             />
+            <span class="dim-subscore-label" title="命中规则产生的未加权子分，可选写入字段">子分赋值字段（可选）</span>
             <operand-picker
               :vars="varPickerOptions"
               :functions="projectFunctions"
               :selected-vars="selectedVarPickerOptions"
-              :value="dim.operand"
-              :allowed-kinds="readOperandKinds"
-              placeholder="选择维度字段或路径"
+              :value="dim.subScoreOperand"
+              :allowed-kinds="writeOperandKinds"
+              writable-only
+              placeholder="选择子分赋值字段"
               width="180px"
-              @input="(value) => setFieldOperand(dim, 'operand', value)"
+              @input="(value) => setSubScoreOperand(dim, value)"
             />
             <div class="dim-weight-area">
               <span class="item-field-label">权重</span>
@@ -680,6 +682,7 @@ export default {
         const dimensions = group.dimensions || []
         dimensions.forEach((dim) => {
           add(dim.operand)
+          add(dim.subScoreOperand)
           const rules = dim.rules || []
           rules.forEach((rule) => {
             const conditions = rule.conditions || []
@@ -786,6 +789,9 @@ export default {
       holder._varId = value && value.refId != null ? value.refId : null
       holder._refType = (value && value.refType) || null
     },
+    setSubScoreOperand(dimension, value) {
+      dimension.subScoreOperand = value || null
+    },
     setConditionOperand(condition, field, value) {
       condition[field] = value
       if (field === 'leftOperand') {
@@ -889,6 +895,10 @@ export default {
       ;(this.model.dimensionGroups || []).forEach((group) =>
         (group.dimensions || []).forEach((dim) => {
           sync(dim, 'operand')
+          if (dim.subScoreOperand) {
+            const subScore = syncOperandReference(dim.subScoreOperand, this.varPickerOptions)
+            if (subScore.changed) dim.subScoreOperand = subScore.operand
+          }
           const rules = dim.rules || []
           rules.forEach((rule) =>
             (rule.conditions || []).forEach((condition) => {
@@ -926,6 +936,7 @@ export default {
         varLabel: '',
         _varId: null,
         operand: null,
+        subScoreOperand: null,
         weight: 1.0,
         rules: [],
       })
@@ -1246,6 +1257,11 @@ export default {
   justify-content: center;
   flex-shrink: 0;
   font-weight: bold;
+}
+.dim-subscore-label {
+  color: var(--tianshu-text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .dim-weight-area {
   display: flex;

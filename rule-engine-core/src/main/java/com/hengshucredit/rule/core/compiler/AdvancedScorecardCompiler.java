@@ -66,6 +66,8 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
 
             StringBuilder script = new StringBuilder();
             script.append(resCode).append(" = ").append(initialScore).append(";\n");
+            LinkedHashSet<String> outVars = new LinkedHashSet<>();
+            outVars.add(resCode);
 
             if (dimensionGroups != null) {
                 for (int g = 0; g < dimensionGroups.size(); g++) {
@@ -83,6 +85,13 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
                         if (rules == null || rules.isEmpty()) continue;
                         double groupWeight = readWeight(group, "groupWeight");
                         double dimensionWeight = readWeight(dim, "dimensionWeight");
+                        JSONObject subScoreOperand = dim.getJSONObject("subScoreOperand");
+                        String subScoreCode = subScoreOperand == null
+                                ? null : OperandCompiler.compile(subScoreOperand, varContext);
+                        if (subScoreCode != null && subScoreCode.trim().isEmpty()) {
+                            throw new IllegalArgumentException("子分赋值字段不能为空");
+                        }
+                        if (subScoreCode != null) outVars.add(subScoreCode);
 
                         String dimScoreVar = "_dim_" + g + "_" + d;
                         script.append(dimScoreVar).append(" = 0;\n");
@@ -99,6 +108,12 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
                         }
                         script.append("\n");
 
+                        if (subScoreCode != null) {
+                            script.append("// ").append(dimLabel != null ? dimLabel : "维度" + (d + 1))
+                                    .append(" 子分赋值\n");
+                            script.append(subScoreCode).append(" = ").append(dimScoreVar).append(";\n");
+                        }
+
                         script.append("// ").append(dimLabel != null ? dimLabel : "维度" + (d + 1))
                               .append(" 得分累加\n");
                         script.append(resCode).append(" = ").append(resCode)
@@ -110,8 +125,6 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
             }
 
             String levelVar = ScorecardLevelCompiler.append(script, model, resCode, varContext);
-            LinkedHashSet<String> outVars = new LinkedHashSet<>();
-            outVars.add(resCode);
             if (levelVar != null) outVars.add(levelVar);
             RuleScriptResultCollector.prependOutputNullInits(script, outVars);
             RuleScriptResultCollector.appendResultMapReturn(script, outVars);

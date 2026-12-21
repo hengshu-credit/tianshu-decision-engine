@@ -1,6 +1,18 @@
 import AdvancedScorecard from '@/views/designer/AdvancedScorecard.vue'
 
 describe('AdvancedScorecard', () => {
+  test('维度可选子分赋值字段并参与引用收集', () => {
+    const dimension = { varLabel: '信用维度', subScoreOperand: null }
+    const operand = { kind: 'REFERENCE', refId: 8, refType: 'VARIABLE', code: 'creditSubScore', valueType: 'NUMBER' }
+    const context = { model: { resultVar: { operand: null }, levelVar: null, dimensionGroups: [{ dimensions: [dimension] }] }, varPickerOptions: [] }
+
+    AdvancedScorecard.methods.setSubScoreOperand.call(context, dimension, operand)
+    const selected = AdvancedScorecard.methods.collectSelectedVarItems.call(context)
+
+    expect(dimension.subScoreOperand).toEqual(operand)
+    expect(selected).toContainEqual(expect.objectContaining({ _varId: 8, _refType: 'VARIABLE' }))
+  })
+
   test('复杂评分卡枚举条件阈值反解析为枚举值并保留内容', () => {
     const condition = {
       leftOperand: { kind: 'REFERENCE', code: 'nature', valueType: 'ENUM', refId: 7, refType: 'VARIABLE' },

@@ -106,6 +106,27 @@ public class AdvancedScorecardCompilerTest {
     }
 
     @Test
+    public void assignsRawDimensionScoreToOptionalSubScoreField() {
+        CompileResult result = compiler.compile("{"
+                + "\"initialScore\":0,"
+                + "\"resultVar\":{\"varCode\":\"totalScore\",\"varType\":\"NUMBER\"},"
+                + "\"dimensionGroups\":[{\"groupLabel\":\"credit\",\"weight\":0.5,\"dimensions\":[{"
+                + "\"varLabel\":\"信用维度\",\"weight\":2,"
+                + "\"subScoreOperand\":{\"kind\":\"REFERENCE\",\"refId\":7,\"refType\":\"VARIABLE\",\"code\":\"creditSubScore\",\"valueType\":\"NUMBER\"},"
+                + "\"rules\":[{\"conditions\":[],\"score\":10}]"
+                + "}]}]"
+                + "}");
+
+        assertTrue(result.getErrorMessage(), result.isSuccess());
+        RuleResult execution = engine.execute(result.getCompiledScript(), new HashMap<String, Object>());
+
+        assertTrue(execution.getErrorMessage(), execution.isSuccess());
+        Map<?, ?> values = (Map<?, ?>) execution.getResult();
+        assertEquals(10.0, ((Number) values.get("creditSubScore")).doubleValue(), 0.000001);
+        assertEquals(10.0, ((Number) values.get("totalScore")).doubleValue(), 0.000001);
+    }
+
+    @Test
     public void rejectsMissingResultVariableInsteadOfGeneratingInvalidAssignment() {
         CompileResult result = compiler.compile("{\"initialScore\":100,\"resultVar\":{"
                 + "\"varCode\":\"\",\"_varId\":null},\"dimensionGroups\":[],\"thresholds\":[]}");
