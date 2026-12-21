@@ -934,6 +934,16 @@
   }
 }
 @container chat (max-width: 420px) {
+  .ts-ai-chat .ts-editor-actions .ts-permission span { display: none; }
+  .ts-ai-chat .ts-editor-actions .ts-permission .el-icon:first-child { display: inline-flex; }
+  .ts-ai-chat .ts-send-group .ts-network-toggle {
+    width: 30px;
+    justify-content: center;
+    gap: 0;
+    padding-inline: 0;
+    font-size: 0;
+  }
+  .ts-ai-chat .ts-send-group .ts-network-icon { font-size: 16px; }
   .ts-ai-chat .send.el-button--primary span span { display: none; }
   .ts-ai-chat .send.el-button--primary .el-icon { margin-right: 0; }
   .ts-ai-side .ts-chat-head .ts-chat-icon { font-size: 28px; }

@@ -1,3 +1,5 @@
+import { captureCode, scrubCode } from './referenceCode'
+
 // 从可见节点重建用于对话的 HTML 片段，不复制事件、URL、任意 data 属性和表单原值。
 const blocked =
   '.ts-ai-chat,.ts-ai-side,.ts-official-ai,.ts-workbench,iframe,object,embed,head,svg script,[hidden],[inert],[aria-hidden="true"],.ts-ai-options,.ts-model-menu,.ts-ai-launch,.ts-pick-box,.ts-pick-tip,.ts-pick-range,.ts-pick-marks,.ts-office-window,script,style,noscript,template,link,meta,input[type=hidden],input[type=file],.layout-account,.ts-ai-dialog,[data-ai-picker-toolbar],input[type=password],[autocomplete*=password],[data-sensitive],.monaco-editor,.el-input--password,[contenteditable=true]'
@@ -16,16 +18,25 @@ function privateNode(node) {
   return false
 }
 
+const structuralAttributes = new Set([
+  'lang', 'dir', 'alt', 'colspan', 'rowspan', 'tabindex', 'readonly', 'disabled', 'required', 'multiple',
+  'aria-expanded', 'aria-disabled', 'aria-haspopup', 'aria-pressed', 'aria-current', 'aria-controls',
+  'viewBox', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'points',
+  'fill', 'stroke', 'stroke-width', 'transform', 'd', 'preserveAspectRatio', 'stroke-linecap', 'stroke-linejoin',
+])
 const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
 // 只在确认选择时构建快照。限制遍历量，避免大表格或设计器画布拖慢悬停。
-export function visibleFragment(element, limit = 3200) {
+export function visibleFragment(element, limit = 3200, elements) {
   let remaining = limit, visited = 0
   const words = []
+  const maxNodes = elements ? Infinity : 1200
+  let tooDeep = false
   function render(node, depth) {
-    if (remaining <= 0 || ++visited > 1200 || depth > 32) return ''
+    if (remaining <= 0 || ++visited > maxNodes) return ''
+    if (depth > 256) { tooDeep = true; return '' }
     if (node.nodeType === Node.TEXT_NODE) {
-      const text = cleanBusiness(node.textContent, Math.min(320, remaining))
+      const text = cleanBusiness(node.textContent, elements ? remaining : Math.min(320, remaining))
       if (!text) return ''
       words.push(text)
       const escaped = escapeHtml(text)
@@ -36,11 +47,20 @@ export function visibleFragment(element, limit = 3200) {
     const style = getComputedStyle(node)
     if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return ''
     const tag = node.localName
-    if (!/^[a-z][a-z0-9-]*$/.test(tag) || ['path', 'polyline', 'defs', 'canvas'].includes(tag)) return ''
+    if (!/^[a-z][a-z0-9-]*$/i.test(tag)) return ''
+    elements?.push(node)
     let start = '<' + tag
     for (const name of ['role', 'aria-label', 'aria-checked', 'aria-selected', 'type', 'placeholder', 'title', 'id', 'class']) {
-      const value = cleanBusiness(node.getAttribute(name), 96)
+      const value = cleanBusiness(node.getAttribute(name), elements ? Infinity : 96)
       if (value) start += ' ' + name + '="' + escapeHtml(value) + '"'
+    }
+    if (elements) {
+      const inline = scrubCode(node.getAttribute('style'))
+      if (inline) start += ' style="' + escapeHtml(inline) + '"'
+      for (const attr of node.attributes) {
+        if (structuralAttributes.has(attr.name) && !sensitive.test(attr.value))
+          start += ' ' + attr.name + '="' + escapeHtml(scrubCode(attr.value)) + '"'
+      }
     }
     start += '>'
     const end = ['input', 'img', 'br', 'hr'].includes(tag) ? '' : '</' + tag + '>'
@@ -48,7 +68,7 @@ export function visibleFragment(element, limit = 3200) {
     let content = ''
     if (tag !== 'textarea') {
       for (const child of node.childNodes) {
-        if (remaining <= 0 || visited >= 1200) break
+        if (remaining <= 0 || visited >= maxNodes) break
         content += render(child, depth + 1)
       }
     }
@@ -59,7 +79,42 @@ export function visibleFragment(element, limit = 3200) {
     if (privateNode(parent)) return null
   }
   const html = render(element, 0)
-  return html ? { html, text: words.join(' ').slice(0, 2400), truncated: remaining <= 0 || visited >= 1200 } : null
+  return html ? { html, text: words.join(' ').slice(0, 2400), truncated: tooDeep || remaining <= 0 || visited >= maxNodes } : null
+}
+
+export function pageFragment(element, route) {
+  const elements = []
+  const fragment = visibleFragment(element, Infinity, elements)
+  if (fragment) {
+    fragment.elements = elements
+    captureCode(new Map([[element, fragment]]), route, true)
+  }
+  return fragment
+}
+
+function selectionRefs(items, route) {
+  const fragments = new Map()
+  const refs = []
+  // 内层文字、图标和包装层经常指向同一个控件，只给每个实际元素创建一次标签。
+  const picked = new Set(items.map(item => item.selected))
+  const parents = new Set()
+  for (const node of picked) {
+    for (let p = node.parentElement; p; p = p.parentElement) {
+      if (picked.has(p)) parents.add(p)
+    }
+  }
+  for (const { selected, ref } of items) {
+    if (fragments.has(selected) || (parents.has(selected) && !selected.matches(controls))) continue
+    const elements = []
+    const fragment = visibleFragment(selected, Infinity, elements)
+    if (!fragment) continue
+    if (ref.label.startsWith('元素 · ') && fragment.text) ref.label = selected.localName + ' · ' + fragment.text.slice(0, 44)
+    Object.assign(ref, { tag: selected.localName, html: fragment.html, elements })
+    fragments.set(selected, ref)
+    refs.push(ref)
+  }
+  captureCode(fragments, route)
+  return refs
 }
 
 const controls =
@@ -135,6 +190,7 @@ function genericLabel(target) {
 
 function businessDataFor(element, selected, control, form, graph) {
   if (!(selected instanceof Element) || privateNode(selected) || selected.querySelector(blocked)) return
+  if (selected.querySelector('.el-form-item,td,.el-descriptions__content')) return
   const input = selected.matches('input,textarea,select')
     ? selected
     : element?.querySelector?.('input,textarea,select') || control?.querySelector?.('input,textarea,select')
@@ -438,21 +494,9 @@ export function installPicker(router, send) {
       const area = rectangle(drag, { x: e.clientX, y: e.clientY })
       const list = covered(drag.items || candidates(), area)
       const route = router.currentRoute.value
-      let budget = 12000
-      const refs = (withHtml ? list.slice(0, 80) : list)
-        .map(({ el }) => {
-          const ref = targetInfo(el, route)?.ref
-          if (ref) {
-            ref.tag = el.localName
-            if (withHtml && budget > 0) {
-              ref.html = visibleFragment(el, Math.min(2000, budget))?.html
-              budget -= ref.html?.length || 0
-            }
-          }
-          return ref
-        })
-        .filter(Boolean)
-      if (refs.length) finish('picked', { refs, ref: refs[0], truncated: list.length > 80 })
+      const found = list.map(({ el }) => targetInfo(el, route)).filter(Boolean)
+      const refs = withHtml ? selectionRefs(found, route) : found.map(({ ref, element }) => ({ ...ref, tag: element.localName }))
+      if (refs.length) finish('picked', { refs, ref: refs[0] })
       else {
         box.hidden = true
         box.classList.remove('is-range')
@@ -464,11 +508,9 @@ export function installPicker(router, send) {
     if (e.type !== 'click') return
     const found = targetInfo(e.target, router.currentRoute.value)
     if (!found) return show(e)
-    if (withHtml) {
-      found.ref.tag = found.selected.localName
-      found.ref.html = visibleFragment(found.selected)?.html
-    }
-    finish('picked', { ref: found.ref, refs: [found.ref] })
+    const refs = withHtml ? selectionRefs([found], router.currentRoute.value) : [found.ref]
+    if (!refs.length) return hint('此处不支持引用', e.clientX, e.clientY)
+    finish('picked', { ref: refs[0], refs })
   }
   window.addEventListener('pointermove', show, capture)
   window.addEventListener('pointercancel', hide, capture)

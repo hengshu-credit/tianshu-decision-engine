@@ -37,8 +37,11 @@ test('天枢上下文插件是可默认启用的 DSH Web bundle', async () => {
   assert.match(client, /tianshu-page/)
   assert.match(client, /tianshu-dsh-send/)
   assert.match(client, /编辑并重发/)
-  assert.match(client, /setDraft\?\.\(next\)/)
-  assert.match(client, /submit\?\.\(\)/)
+  // 历史问题要在原位置按事件分支，不能改写或提交底部草稿。
+  assert.match(client, /workspace\.forkSession\(binding\.sessionId, undefined, \{ atSeq \}\)/)
+  assert.match(client, /conversation\.sendSession\(child\.session, edit\.content, ids/)
+  assert.match(client, /createPortal\(h\(InlineEditor/)
+  assert.doesNotMatch(client.slice(client.indexOf('function historyQuestion'), client.indexOf('function Icon')), /inputActions.*(?:setDraft|submit)/)
   assert.match(client, /conversation\.input\.left/)
   assert.match(client, /conversation\.chat\.user-actions/)
   assert.match(client, /draftStoragePrefix/)

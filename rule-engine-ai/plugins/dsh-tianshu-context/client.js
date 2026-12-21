@@ -179,48 +179,110 @@ window.__ModuleLoader__.load({
           color: var(--dsw-alias-label-primary, currentColor);
           background: var(--dsw-alias-interactive-bg-hover);
         }
-        html.tianshu-dsh-context .tianshu-dsh-history-editor {
-          width: min(100%, 720px);
-          margin-top: 8px;
-          padding: 10px;
-          border: 1px solid var(--dsw-alias-border-l1);
-          border-radius: 10px;
-          background: var(--dsw-alias-bg-layer-1);
+        html.tianshu-dsh-context body [data-ts-quote] {
+          display: inline-flex; max-width: min(100%, 270px); vertical-align: middle;
+          margin: 2px 3px 2px 0; white-space: nowrap; user-select: none; cursor: pointer;
         }
-        html.tianshu-dsh-context .tianshu-dsh-history-editor textarea {
-          display: block;
-          box-sizing: border-box;
-          width: 100%;
-          min-height: 72px;
-          resize: vertical;
-          padding: 8px 10px;
-          border: 1px solid var(--dsw-alias-border-l2);
-          border-radius: 7px;
-          color: var(--dsw-alias-label-primary);
-          background: var(--dsw-alias-bg-base);
-          font: inherit;
-          line-height: 1.5;
+        [data-ts-quote] [data-quote-preview], .ts-context-tag {
+          display: inline-flex !important; align-items: center !important; gap: 6px;
+          padding: 3px 8px; border-radius: 7px; line-height: 20px !important; font-size: 13px !important;
+          color: var(--dsw-alias-brand-primary); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent);
+          background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, var(--dsw-alias-bg-layer-1));
+          max-width: 100% !important; box-sizing: border-box; overflow: hidden;
         }
-        html.tianshu-dsh-context .tianshu-dsh-history-editor-actions {
-          display: flex;
-          justify-content: flex-end;
-          gap: 8px;
-          margin-top: 8px;
+        .ts-context-tag { vertical-align: middle; max-width: min(100%, 310px) !important; }
+        [data-ts-quote] [data-quote-preview] button { order: 2; opacity: 1; }
+        [data-ts-quote] [data-quote-preview] button svg { display: none; }
+        [data-ts-quote] [data-quote-preview] button::after { content: '×'; font-size: 16px; }
+        [data-ts-quote] [data-quote-preview-text][role=button] { cursor: pointer; }
+        [data-ts-quote] [data-quote-preview-text] > span:not(:last-child) { display: none; }
+        [data-ts-quote] [data-quote-preview-text] > span:last-child { color: inherit; }
+        [data-ts-quote][data-ts-selected] [data-quote-preview] {
+          color: var(--dsw-alias-label-on-brand) !important; background: var(--dsw-alias-brand-primary);
         }
-        html.tianshu-dsh-context .tianshu-dsh-history-editor-actions button {
-          padding: 5px 10px;
-          border: 1px solid var(--dsw-alias-border-l2);
-          border-radius: 7px;
-          color: var(--dsw-alias-label-primary);
-          background: transparent;
-          cursor: pointer;
-          font: inherit;
+        .ts-selection-actions { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+        .ts-selection-actions button, .ts-source-preview button, .ts-context-tag button {
+          color: inherit; border: 0; font: inherit; background: transparent; padding: 0; cursor: pointer;
         }
-        html.tianshu-dsh-context .tianshu-dsh-history-editor-actions button.primary {
-          border-color: var(--dsw-alias-brand-primary);
-          color: var(--dsw-alias-label-on-brand);
+        .ts-context-tag button { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+        .ts-selection-actions button { padding: 5px 9px; border-radius: 7px; }
+        .ts-selection-actions button:first-child { color: var(--dsw-alias-label-on-brand); background: var(--dsw-alias-brand-primary); }
+        body:has([data-ts-selected]) [class*="_portal"]:has([data-quote-popover]),
+        body:has(.ts-source-selection) [class*="_portal"]:has([data-quote-popover]) { display: none !important; }
+        .ts-source-selection { position: fixed; pointer-events: none; z-index: 99999;
+          border: 1px solid var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }
+        .ts-source-preview {
+          box-sizing: border-box; margin: auto; padding: 0; width: min(840px, 94vw); height: min(650px, 85dvh);
+          max-width: 96vw; max-height: 94dvh; min-width: min(280px, 94vw); min-height: min(230px, 85dvh);
+          border-radius: 16px; border: 1px solid var(--dsw-alias-border-l2); resize: both; overflow: hidden;
+          background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+        }
+        .ts-source-preview[open] { display: flex; flex-direction: column; }
+        .ts-source-preview::backdrop { background: rgb(18 27 42 / 38%); }
+        .ts-source-preview header, .ts-source-preview footer, .ts-source-preview nav {
+          display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 18px;
+        }
+        .ts-source-preview header { border-bottom: 1px solid var(--dsw-alias-border-l1); }
+        .ts-source-preview header strong { flex: 1; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .ts-source-preview button { border-radius: 7px; padding: 5px 9px; }
+        .ts-source-preview button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+        .ts-source-preview header button { font-size: 20px; }
+        .ts-source-preview nav { justify-content: flex-start; padding: 12px; font-size: 13px; }
+        .ts-source-preview button[aria-pressed=true] { background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-on-brand); }
+        html.tianshu-dsh-context body .ts-source-preview pre {
+          flex: 1; min-height: 0; margin: 0; padding: 16px 20px; overflow: auto;
+          background: var(--dsw-alias-bg-base); font: 13px/1.65 var(--ds-font-family-code, monospace) !important;
+          white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+        }
+        .ts-source-preview img { width: 100%; min-height: 0; object-fit: contain; }
+        .ts-source-preview footer { font-size: 13px; color: var(--dsw-alias-label-secondary); border-top: 1px solid var(--dsw-alias-border-l1); }
+        .ts-source-preview footer button { color: var(--dsw-alias-brand-primary); }
+        .tianshu-dsh-history-editing > :not(.tianshu-dsh-history-editor) { display: none !important; }
+        .tianshu-dsh-history-editor {
+          width: 100%; max-width: var(--dsh-composer-card-max-width, 100%);
+          padding: 12px; box-sizing: border-box; border: 1px solid var(--dsw-alias-brand-primary);
+          border-radius: 20px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+          box-shadow: 0 2px 10px rgb(0 0 0 / 4%); text-align: left;
+        }
+        .tianshu-dsh-history-editor textarea {
+          display: block; width: 100%; min-height: 56px; box-sizing: border-box; padding: 6px 4px;
+          resize: none; overflow: auto; border: 0; outline: none; box-shadow: none;
+          color: inherit; background: transparent; font: inherit; line-height: 1.6;
+        }
+        .tianshu-dsh-history-editor [role=alert] { color: var(--dsw-alias-state-error, #bd3838); font-size: 13px; padding: 4px; }
+        .tianshu-dsh-history-editor-actions, .ts-history-versions, .ts-edit-files {
+          display: flex; align-items: center; gap: 8px;
+        }
+        .tianshu-dsh-history-editor-actions { justify-content: flex-end; margin-top: 8px; }
+        .tianshu-dsh-history-editor button, .ts-history-versions button {
+          display: inline-flex; align-items: center; justify-content: center; color: inherit;
+          border: 0; background: transparent; font: inherit; padding: 0; cursor: pointer;
+        }
+        .tianshu-dsh-history-editor-actions button {
+          padding: 0 16px; min-height: 32px; border-radius: 18px; border: 1px solid var(--dsw-alias-border-l2);
+        }
+        .tianshu-dsh-history-editor-actions .ts-edit-upload { width: 32px; border: 0; padding: 0; }
+        .tianshu-dsh-history-editor-actions button:hover, .ts-history-versions button:hover {
+          background: var(--dsw-alias-interactive-bg-hover);
+        }
+        .tianshu-dsh-history-editor-actions button.primary {
+          border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-on-brand);
           background: var(--dsw-alias-brand-primary);
         }
+        .ts-history-versions { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; gap: 4px; }
+        .ts-history-versions button { font-size: 18px; width: 24px; height: 24px; border-radius: 50%; }
+        .tianshu-dsh-history-editor button:disabled, .ts-history-versions button:disabled { opacity: .45; cursor: default; }
+        .ts-edit-files { flex-wrap: wrap; padding: 4px 4px 8px; gap: 12px; }
+        .ts-edit-file {
+          position: relative; display: flex; align-items: center; max-width: min(220px, 100%); height: 64px;
+          border-radius: 12px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2);
+        }
+        .ts-edit-file > span { padding: 8px 12px; min-width: 0; }
+        .ts-edit-file strong { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 14px; }
+        .ts-edit-file small { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+        .ts-edit-file img { width: 64px; height: 64px; object-fit: cover; border-radius: 11px; }
+        .ts-edit-file button.ts-tile-close { position: absolute; top: -6px; right: -6px; border-radius: 50%; width: 20px; height: 20px;
+          background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1); font-size: 15px; }
       `
       document.head.append(style)
       document.documentElement.classList.add('tianshu-dsh-context')
@@ -232,9 +294,8 @@ window.__ModuleLoader__.load({
           element.classList.toggle('tianshu-dsh-send', !sending && /^(发送|发送消息|提交|send(?: message)?|submit)(?:\s|$)/i.test(label))
         })
       }
-      const refreshUi = markSendButtons
-      refreshUi()
-      new MutationObserver(refreshUi).observe(document.body, {
+      markSendButtons()
+      new MutationObserver(markSendButtons).observe(document.body, {
         childList: true,
         subtree: true,
         attributes: true,
@@ -311,11 +372,19 @@ window.__ModuleLoader__.load({
       if (!key) return
       try { sessionStorage.removeItem(key) } catch { /* 忽略不可用的 sessionStorage。 */ }
     }
+    function insertContexts(input, result) {
+      const items = result.quotes?.length ? result.quotes : [result.quote]
+      for (const item of items) {
+        if (!item?.text || !input?.insertQuote?.(item.text, item.summary)) return false
+      }
+      return true
+    }
+
     function recoverSavedResponses(inputActions, sessionId) {
       for (const [id, saved] of returned) {
         if (saved.sessionId !== sessionId || received.has(id)) continue
         const draftKey = restoreComposerDraft(inputActions, sessionId)
-        if (inputActions?.insertQuote?.(saved.quote.text, saved.quote.summary)) {
+        if (insertContexts(inputActions, saved)) {
           inputActions.persistDraft?.()
           clearComposerDraft(draftKey)
           clearSavedResponse(id)
@@ -329,72 +398,554 @@ window.__ModuleLoader__.load({
       window.parent.postMessage({ channel, type: 'consumed', requestId }, '*')
     }
 
-    let activeHistoryEditor
-    function closeHistoryEditor() {
-      if (!activeHistoryEditor) return
-      activeHistoryEditor.row.classList.remove('tianshu-dsh-history-editing')
-      activeHistoryEditor.bubble.hidden = false
-      activeHistoryEditor.editor.remove()
-      activeHistoryEditor = null
+    // DSH 将原子引用序列化为 Markdown blockquote。仅解析天枢生成的区块，
+    // 其余用户引用交给内置的 message-quotes 处理。
+    function contextPattern() {
+      return /^> 天枢业务上下文[^\n]*\n> \x60{3}json\n(?:> [^\n]*\n)+?> \x60{3}(?=\s|$)/gm
     }
 
-    function openHistoryEditor(inputActions, row, bubble, text) {
-      closeHistoryEditor()
-      const editor = document.createElement('div')
-      editor.className = 'tianshu-dsh-history-editor'
-      const textarea = document.createElement('textarea')
-      textarea.value = text
-      textarea.setAttribute('aria-label', '编辑历史问题')
-      const controls = document.createElement('div')
-      controls.className = 'tianshu-dsh-history-editor-actions'
-      const cancel = document.createElement('button')
-      cancel.type = 'button'
-      cancel.textContent = '取消'
-      cancel.addEventListener('click', closeHistoryEditor)
-      const submit = document.createElement('button')
-      submit.type = 'button'
-      submit.className = 'primary'
-      submit.textContent = '重新发送'
-      submit.addEventListener('click', () => {
-        const next = textarea.value.trim()
-        if (!next) {
-          inputActions?.notify?.('error', '问题不能为空。')
-          textarea.focus()
-          return
-        }
-        inputActions?.setDraft?.(next)
-        inputActions?.persistDraft?.()
-        closeHistoryEditor()
-        inputActions?.submit?.()
+    function decodeContext(text) {
+      if (!text) return null
+      const clean = text.replace(/^> ?/gm, '')
+      const start = clean.indexOf('\n\x60\x60\x60json\n')
+      if (start < 0 || !clean.startsWith('天枢业务上下文')) return null
+      try {
+        const data = JSON.parse(clean.slice(start + 9, clean.lastIndexOf('\n\x60\x60\x60')))
+        if (data.application !== 'tianshu' || !data.page || !Array.isArray(data.selection)) return null
+        const selected = data.selection[0]
+        return { data, label: selected?.label || data.page.title, title: data.page.title }
+      } catch { return null }
+    }
+
+    function previewDialog(title) {
+      const dialog = document.createElement('dialog')
+      dialog.className = 'ts-source-preview'
+      dialog.setAttribute('aria-label', title)
+      const header = document.createElement('header')
+      const caption = document.createElement('strong')
+      caption.textContent = title
+      const close = document.createElement('button')
+      close.type = 'button'
+      close.textContent = '×'
+      close.setAttribute('aria-label', '关闭预览')
+      close.onclick = () => dialog.close()
+      header.append(caption, close)
+      dialog.append(header)
+      dialog.addEventListener('close', () => dialog.remove(), { once: true })
+      dialog.addEventListener('click', event => {
+        if (event.target !== dialog) return
+        const rect = dialog.getBoundingClientRect()
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)
+          dialog.close()
       })
-      controls.append(cancel, submit)
-      editor.append(textarea, controls)
-      bubble.hidden = true
-      row.classList.add('tianshu-dsh-history-editing')
-      ;(row.querySelector('[class*="_userStack"]') || bubble.parentElement).append(editor)
-      activeHistoryEditor = { row, bubble, editor }
-      textarea.focus()
-      textarea.setSelectionRange(textarea.value.length, textarea.value.length)
+      document.body.append(dialog)
+      return dialog
     }
 
-    function HistoryEditAction({ inputActions }) {
-      return h('button', {
-        type: 'button',
-        className: 'tianshu-dsh-edit',
-        'aria-label': '编辑并重发',
-        title: '编辑并重发',
-        onClick: (event) => {
-          const row = event.currentTarget.closest('[class*="_userRow"]')
-          const bubble = row?.querySelector('[data-message-bubble]')
-          const text = String(bubble?.innerText || bubble?.textContent || '').replace(/\u00a0/g, ' ').trim()
-          if (row && bubble && text) openHistoryEditor(inputActions, row, bubble, text)
-        },
-      }, '✎')
+    function previewImage(url, name) {
+      const dialog = previewDialog(name)
+      const image = document.createElement('img')
+      image.src = url
+      image.alt = name
+      dialog.append(image)
+      dialog.showModal()
+    }
+
+    function previewContext(quote) {
+      const { data, label, title } = quote
+      const blocks = data.selection.length ? data.selection : [data.page.actualData || {}]
+      const collect = key => [...new Set(blocks.map(item => item[key]).filter(Boolean))].join('\n\n')
+      const sections = [
+        ['HTML', collect('html')], ['CSS', collect('css')], ['JavaScript', collect('javascript')],
+        ['完整上下文', JSON.stringify(data, null, 2)],
+      ].filter(([, content]) => content)
+      const dialog = previewDialog(label === title ? title : title + ' · ' + label)
+      const toolbar = document.createElement('nav')
+      const body = document.createElement('pre')
+      const footer = document.createElement('footer')
+      const stat = document.createElement('span')
+      const copy = document.createElement('button')
+      copy.type = 'button'
+      copy.textContent = '复制内容'
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(body.textContent); copy.textContent = '已复制' }
+        catch { copy.textContent = '请选中文字复制' }
+      }
+      footer.append(stat, copy)
+      for (const [key, content] of sections) {
+        const tab = document.createElement('button')
+        tab.type = 'button'
+        tab.textContent = key
+        tab.onclick = () => {
+          for (const button of toolbar.children) button.setAttribute('aria-pressed', String(button === tab))
+          body.textContent = content
+          body.scrollTop = 0
+          body.scrollLeft = 0
+          stat.textContent = (data.truncated ? '部分内容已截断 · ' : '') + content.length.toLocaleString() + ' 字符'
+          copy.textContent = '复制内容'
+        }
+        toolbar.append(tab)
+      }
+      dialog.append(toolbar, body, footer)
+      toolbar.firstElementChild.click()
+      dialog.showModal()
+    }
+
+    function ContextTag({ quote, remove }) {
+      return h('span', { className: 'ts-context-tag' },
+        h('button', { type: 'button', title: quote.title, onClick: () => previewContext(quote) }, quote.label),
+        remove && h('button', { type: 'button', 'aria-label': '移除引用 ' + quote.label, onClick: remove }, '×'))
+    }
+
+    function registerMessageTags(ctx) {
+      ctx.inject(['uiConversation'], scope => {
+        scope.effect(() => scope.uiConversation.userText.register({
+          id: 'tianshu-context', order: -20,
+          match(text, from) {
+            const pattern = contextPattern()
+            pattern.lastIndex = from
+            const match = pattern.exec(text)
+            if (!match) return
+            const quote = decodeContext(match[0])
+            if (quote) return { id: 'tianshu-context', start: match.index, end: pattern.lastIndex, data: { text: match[0] } }
+          },
+        }), 'tianshu: message context')
+      })
+      ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({
+        name: 'conversation.user.text.node', key: 'tianshu-context', priority: 100,
+      }, ({ node }) => h(ContextTag, { quote: decodeContext(node.data.text) })))
+    }
+
+    function withoutQuotes(draft, selected) {
+      const spans = draft.quotes.filter((_, index) => selected.has(index)).map(quote => ({
+        ...quote, length: quote.length + Number(draft.text[quote.offset + quote.length] === ' '),
+      }))
+      const shift = item => ({ ...item, offset: item.offset - spans.reduce((n, span) =>
+        span.offset < item.offset ? n + span.length : n, 0) })
+      let text = draft.text
+      for (const span of spans.reverse()) text = text.slice(0, span.offset) + text.slice(span.offset + span.length)
+      return { ...draft, text, references: draft.references.map(shift),
+        quotes: draft.quotes.filter((_, index) => !selected.has(index)).map(shift) }
+    }
+
+    // 标签仍是 Harness 的原子引用。删除时按语义草稿的偏移更新，不能把其余引用降级成纯文本。
+    function useQuoteSelection(anchor, sessionId) {
+      const [selection, setSelection] = useState(null)
+      useEffect(() => {
+        setSelection(null)
+        const card = anchor.current?.closest('[data-composer-card]')
+        const binding = runtime.get('sessions').binding(sessionId)
+        if (!card || !binding) return
+        const input = runtime.get('conversation').input.for(binding.ctx)
+        const controller = new AbortController()
+        const { signal } = controller
+        const quotes = new Map()
+        let selected = new Set(), drag, suppress = false
+        const box = document.createElement('div')
+        box.className = 'ts-source-selection'
+        function clearDrag() { drag = undefined; box.remove() }
+        function select(indices) {
+          selected = indices
+          for (const [element, q] of quotes) element.toggleAttribute('data-ts-selected', selected.has(q.index))
+          setSelection(indices.size ? { count: indices.size, remove, clear: () => select(new Set()) } : null)
+        }
+        function remove() {
+          const draft = input.draftSnapshot
+          if (!draft?.quotes || !selected.size || input.state.getSnapshot().phase !== 'plain') return
+          const next = withoutQuotes(draft, selected)
+          select(new Set())
+          input.setDraft(next)
+          input.actions?.persistDraft?.()
+          input.focus()
+        }
+        let snapshot
+        function sync() {
+          const draft = input.draftSnapshot
+          if (draft !== snapshot) { snapshot = draft; select(new Set()) }
+          quotes.clear()
+          card.querySelectorAll('[data-composer-quote]').forEach((node, index) => {
+            const item = draft?.quotes?.[index]
+            if (!item?.text?.startsWith('天枢业务上下文')) return
+            const label = item.summary?.body || item.summary?.title || '页面引用'
+            node.dataset.tsQuote = ''
+            node.setAttribute('title', '点击预览 · 拖动框选多个引用')
+            const text = node.querySelector('[data-quote-preview-text]')
+            text?.setAttribute('aria-label', '预览引用 ' + label)
+            text?.setAttribute('role', 'button')
+            text?.setAttribute('tabindex', '0')
+            node.querySelector('button')?.setAttribute('aria-label', '移除引用 ' + label)
+            quotes.set(node, { index, item })
+          })
+        }
+        const observer = new MutationObserver(sync)
+        observer.observe(card, { childList: true, subtree: true })
+        const unsubscribe = input.state.subscribe(() => queueMicrotask(sync))
+        sync()
+        const listen = (node, event, handler) => node.addEventListener(event, handler, { capture: true, signal })
+        const stop = event => { event.preventDefault(); event.stopPropagation() }
+        listen(card, 'pointerdown', event => {
+          if (event.button !== 0 || !quotes.size || event.target.closest('button')) return
+          const tag = event.target.closest('[data-ts-quote]')
+          if (!tag && !event.target.closest('[contenteditable=true]')) return
+          suppress = false
+          drag = { id: event.pointerId, x: event.clientX, y: event.clientY, tag, base: event.ctrlKey || event.metaKey ? selected : new Set() }
+          if (tag) stop(event)
+          else if (selected.size) select(new Set())
+        })
+        listen(window, 'pointermove', event => {
+          if (!drag || drag.id !== event.pointerId || Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return
+          const left = Math.min(drag.x, event.clientX), right = Math.max(drag.x, event.clientX)
+          const top = Math.min(drag.y, event.clientY), bottom = Math.max(drag.y, event.clientY)
+          const hits = new Set(drag.base)
+          for (const [node, q] of quotes) {
+            const rect = node.getBoundingClientRect()
+            if (rect.bottom >= top && rect.top <= bottom && rect.right >= left && rect.left <= right) hits.add(q.index)
+          }
+          if (!drag.tag && !box.isConnected && !hits.size) return
+          stop(event)
+          suppress = true
+          if (!box.isConnected) document.body.append(box)
+          Object.assign(box.style, { left: left + 'px', top: top + 'px', width: (right - left) + 'px', height: (bottom - top) + 'px' })
+          select(hits)
+        })
+        listen(window, 'pointerup', event => {
+          if (!drag || drag.id !== event.pointerId) return
+          if (box.isConnected) { stop(event); window.getSelection()?.removeAllRanges() }
+          clearDrag()
+          setTimeout(() => { suppress = false }, 0)
+        })
+        listen(window, 'pointercancel', () => { clearDrag(); select(new Set()) })
+        listen(window, 'blur', clearDrag)
+        listen(card, 'click', event => {
+          if (suppress) { stop(event); return }
+          const q = quotes.get(event.target.closest('[data-ts-quote]'))
+          if (!q || event.target.closest('button')) return
+          stop(event)
+          if (event.ctrlKey || event.metaKey) {
+            const next = new Set(selected)
+            if (!next.delete(q.index)) next.add(q.index)
+            select(next)
+          } else {
+            const quote = decodeContext(q.item.text)
+            if (quote) {
+              select(new Set())
+              previewContext(quote)
+            }
+          }
+        })
+        listen(window, 'keydown', event => {
+          if (event.key === 'Escape' && (drag || selected.size)) { stop(event); clearDrag(); select(new Set()) }
+          else if (selected.size && ['Delete', 'Backspace'].includes(event.key) && !event.target.closest('dialog,textarea,input')) {
+            stop(event); remove()
+          } else if (event.key === 'Enter' && event.target.closest('[data-ts-quote] [data-quote-preview-text]')) {
+            stop(event); event.target.click()
+          }
+        })
+        return () => { clearDrag(); controller.abort(); observer.disconnect(); unsubscribe() }
+      }, [sessionId])
+      return selection
+    }
+
+    // 只记录版本导航的 DSH 会话与消息主键。问题、附件和后续对话由各自的原生分支保存。
+    let runtime
+    const branchPrefix = 'tianshu:dsh:versions:'
+    const links = new Map()
+    function versionsFor(sessionId, messageId) {
+      const key = branchPrefix + sessionId + ':' + messageId
+      let rows = links.get(key)
+      if (!rows) {
+        try { rows = JSON.parse(localStorage.getItem(key) || '[]') } catch { return [] }
+      }
+      const sessions = runtime.get('sessions').list.getSnapshot()
+      return Array.isArray(rows) ? rows.filter(row => row?.messageId && sessions.byId[row.sessionId]) : []
+    }
+
+    function rememberBranch(sessionId, messageId, childId, childMessage) {
+      const existing = versionsFor(sessionId, messageId)
+      const rows = [...(existing.length ? existing : [{ sessionId, messageId }]), { sessionId: childId, messageId: childMessage }]
+      for (const row of rows) {
+        const key = branchPrefix + row.sessionId + ':' + row.messageId
+        links.set(key, rows)
+        try { localStorage.setItem(key, JSON.stringify(rows)) } catch { /* 当前标签页仍能切换 */ }
+      }
+      window.dispatchEvent(new Event('tianshu:versions'))
+    }
+
+    function eventsOf(binding) {
+      return binding.eventSource.getSnapshot().entries.filter(row => row.type === 'event').map(row => row.event)
+    }
+
+    function isUser(event) {
+      return event.type === 'user/message' && event.data.source?.kind === 'user'
+    }
+
+    // atSeq 是包含边界的事件序号。不能把原问题的入队事件带进分支，否则会重复执行。
+    function historyQuestion(events, messageId) {
+      const index = events.findIndex(event => isUser(event) && event.data.id === messageId)
+      if (index < 0) throw Error('当前消息还没有加载完成，请重新打开。')
+      const before = events.slice(0, index)
+      const previous = before.findLast(event => event.type === 'turn/end')
+      const opening = before.findLast(event => event.type === 'turn/start')
+      const enqueue = before.find(event => event.type === 'agent/inbox/spliced' &&
+        event.data.inserted?.some(message => message.id === messageId))
+      const first = Math.min(enqueue?.seq ?? Infinity, opening?.seq ?? Infinity)
+      const atSeq = previous?.seq ?? (Number.isFinite(first) ? first - 1 : -1)
+      if (atSeq < 0 || atSeq >= events[index].seq) throw Error('无法定位原问题之前的会话记录，未提交修改。')
+      const parts = events[index].data.content
+      const content = parts.filter(part => part.type === 'text').map(part => part.text).join('')
+      const attachments = parts.filter(part => (part.type === 'image' || part.type === 'file') && part.attachment)
+      return { atSeq, content, attachments }
+    }
+
+    async function readQuestion(binding, messageId) {
+      const events = eventsOf(binding)
+      const question = events.find(event => isUser(event) && event.data.id === messageId)
+      if (question && binding.eventSource.getSnapshot().hasMore &&
+        !events.some(event => event.type === 'turn/end' && event.seq < question.seq)) {
+        await binding.session.loadThrough(0)
+      }
+      return historyQuestion(eventsOf(binding), messageId)
+    }
+
+    async function originalFile(binding, part, signal) {
+      const ref = part.attachment
+      const image = part.type === 'image'
+      let result
+      if (image) result = await binding.session.readAttachment(ref)
+      else {
+        const digest = /^sha256:([a-f0-9]{64})$/.exec(ref.attachmentId)?.[1]
+        if (!digest) throw Error('附件标识无效')
+        const ext = ref.name.match(/\.([a-z0-9]{1,16})$/i)?.[1] || 'bin'
+        result = await runtime.get('remote').workspaceFiles.readBytes(binding.sessionId, '/ai/attachments/' + digest + '.' + ext, {}, signal)
+        if (result.ok && (result.value.data.byteLength !== ref.bytes || result.value.version !== digest))
+          throw Error('原文件已变更，请重新选择')
+      }
+      if (!result.ok) throw Error('原附件不可读，请检查 SFTP 权限或重新上传')
+      const file = new File([result.value.data], ref.name || '图片', { type: image ? ref.mediaType : 'application/octet-stream' })
+      return file
+    }
+
+    function waitForUploads(store, ids, signal) {
+      if (!ids.length) return Promise.resolve()
+      return new Promise((resolve, reject) => {
+        const finish = error => {
+          unsubscribe()
+          signal.removeEventListener('abort', cancel)
+          if (error) reject(error)
+          else resolve()
+        }
+        const cancel = () => finish(Error('附件上传已取消或超时'))
+        const check = () => {
+          const all = store.getSnapshot()
+          const states = ids.map(id => all[id])
+          const error = states.find(item => item?.status === 'error')
+          if (error) finish(Error(error.message || '附件上传失败'))
+          else if (states.every(item => item?.status === 'ready')) finish()
+        }
+        const unsubscribe = store.subscribe(check)
+        signal.addEventListener('abort', cancel, { once: true })
+        if (signal.aborted) cancel()
+        else check()
+      })
+    }
+
+    async function sendEditedQuestion(binding, messageId, edit, signal) {
+      const sessions = runtime.get('sessions')
+      const workspace = runtime.get('uiWorkspace')
+      const conversation = runtime.get('conversation')
+      if (sessions.binding(binding.sessionId) !== binding) throw Error('会话已切换，请重新打开编辑框')
+      const files = await Promise.all(edit.files.map(item => item.file || originalFile(binding, item.part, signal)))
+      signal.throwIfAborted()
+      const { atSeq } = await readQuestion(binding, messageId)
+      const childId = await workspace.forkSession(binding.sessionId, undefined, { atSeq })
+      await sessions.using(childId, { source: 'draft', facets: { conversation: true } }, async reference => {
+        const child = reference.binding
+        const drafts = conversation.createDrafts(childId, files, true)
+        const ids = drafts.map(draft => draft.id)
+        let accepted = false
+        try {
+          await waitForUploads(conversation.fileUploads, ids, signal)
+          signal.throwIfAborted()
+          const outcome = await conversation.sendSession(child.session, edit.content, ids, 'queue', signal)
+          if (outcome.kind !== 'success') throw Error('发送失败，请检查文件和网络后重试。')
+          accepted = true
+          const firstUser = () => eventsOf(child).find(event => event.seq > atSeq && isUser(event))
+          if (!firstUser()) await new Promise(resolve => {
+            const done = () => { clearTimeout(timer); unsubscribe(); resolve() }
+            const unsubscribe = child.eventSource.subscribe(() => { if (firstUser()) done() })
+            const timer = setTimeout(done, 8000)
+            if (firstUser()) done()
+          })
+          const first = firstUser()
+          if (first) rememberBranch(binding.sessionId, messageId, childId, first.data.id)
+          workspace.openSession(childId)
+        } finally {
+          if (!accepted) conversation.releaseDraftAttachments(drafts)
+        }
+      })
+    }
+
+    function historyParts(content) {
+      const quotes = []
+      const text = content.replace(contextPattern(), block => {
+        const quote = decodeContext(block)
+        if (!quote) return block
+        quotes.push({ ...quote, block })
+        return ''
+      })
+      return { text: quotes.length ? text.trim() : text, quotes }
+    }
+
+    function fileEntry(file, part) {
+      return { id: crypto.randomUUID(), file, part, name: file?.name || part.attachment.name || '图片',
+        size: file?.size ?? part.attachment.bytes, image: file ? file.type.startsWith('image/') : part.type === 'image' }
+    }
+
+    function AttachmentTile({ binding, item, remove, locked }) {
+      const [src, setSrc] = useState('')
+      useEffect(() => {
+        if (!item.image) return
+        const controller = new AbortController()
+        let url
+        Promise.resolve(item.file || originalFile(binding, item.part, controller.signal)).then(file => {
+          if (!controller.signal.aborted) {
+            url = URL.createObjectURL(file)
+            setSrc(url)
+          }
+        }).catch(() => { /* 无权限时保留文件名，发送前再次核实。 */ })
+        return () => { controller.abort(); if (url) URL.revokeObjectURL(url) }
+      }, [binding, item])
+      return h('div', { className: 'ts-edit-file', title: item.name },
+        src ? h('button', { type: 'button', onClick: () => previewImage(src, item.name), 'aria-label': '预览 ' + item.name },
+          h('img', { src, alt: item.name })) : h('span', null, h('strong', null, item.name), h('small', null,
+          (item.name.split('.').at(-1) || '文件').toUpperCase() + ' · ' + (item.size < 1024 ? item.size + ' B' : Math.ceil(item.size / 1024) + ' KB'))),
+        h('button', { type: 'button', className: 'ts-tile-close', 'aria-label': '移除附件 ' + item.name,
+          disabled: locked, onClick: remove }, '×'))
+    }
+
+    function InlineEditor({ binding, messageId, initial, close }) {
+      const [text, setText] = useState(initial.text)
+      const [files, setFiles] = useState(initial.files)
+      const [quotes, setQuotes] = useState(initial.quotes)
+      const [sending, setSending] = useState(false)
+      const [error, setError] = useState('')
+      const picker = React.useRef(null)
+      const input = React.useRef(null)
+      const pending = React.useRef(null)
+      React.useLayoutEffect(() => {
+        const field = input.current
+        field.style.height = 'auto'
+        field.style.height = Math.min(field.scrollHeight, 320) + 'px'
+      }, [text])
+      useEffect(() => {
+        input.current.focus()
+        input.current.setSelectionRange(text.length, text.length)
+        return () => pending.current?.abort()
+      }, [])
+      function add(items) {
+        const added = Array.from(items, file => fileEntry(file))
+        if (!sending) setFiles(old => [...old, ...added])
+      }
+      async function submit() {
+        if (pending.current || (!text.trim() && !files.length && !quotes.length)) return
+        setError('')
+        setSending(true)
+        pending.current = new AbortController()
+        const signal = AbortSignal.any([pending.current.signal, AbortSignal.timeout(120000)])
+        try {
+          const content = [text, ...quotes.map(quote => quote.block)].filter(Boolean).join('\n\n')
+          await sendEditedQuestion(binding, messageId, { content, files }, signal)
+          close()
+        } catch (failure) {
+          setError(failure.message || '重新发送失败')
+          setSending(false)
+        } finally { pending.current = null }
+      }
+      return h('div', { className: 'tianshu-dsh-history-editor', role: 'group', 'aria-label': '编辑历史问题',
+        onDragOver: event => event.preventDefault(),
+        onDrop: event => { event.preventDefault(); event.stopPropagation(); add(event.dataTransfer.files) },
+        onKeyDown: event => {
+          event.stopPropagation()
+          if (event.key === 'Escape' && !sending) close()
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() }
+        } },
+      files.length > 0 && h('div', { className: 'ts-edit-files' }, ...files.map(item => h(AttachmentTile, {
+        key: item.id, binding, item, locked: sending, remove: () => setFiles(items => items.filter(f => f !== item)),
+      }))),
+      quotes.length > 0 && h('div', { className: 'ts-edit-files' }, ...quotes.map((quote, index) =>
+        h(ContextTag, { key: index, quote, remove: () => setQuotes(items => items.filter(q => q !== quote)) }))),
+      h('textarea', { ref: input, rows: 2, value: text, disabled: sending, 'aria-label': '编辑历史问题',
+        placeholder: '编辑问题，Shift + Enter 换行', onChange: event => setText(event.target.value),
+        onPaste: event => { if (event.clipboardData.files.length) { event.preventDefault(); event.stopPropagation(); add(event.clipboardData.files) } },
+      }),
+      error && h('div', { role: 'alert' }, error),
+      h('div', { className: 'tianshu-dsh-history-editor-actions' },
+        h('input', { type: 'file', multiple: true, hidden: true, ref: picker, onChange: event => {
+          add(event.target.files)
+          event.target.value = ''
+        } }),
+        h('button', { type: 'button', title: '上传附件', 'aria-label': '上传附件', className: 'ts-edit-upload',
+          onClick: () => picker.current.click(), disabled: sending }, h(Icon, { name: 'paperclip' })),
+        h('button', { type: 'button', onClick: close, disabled: sending }, '取消'),
+        h('button', { type: 'button', className: 'primary', onClick: submit, disabled: sending || !(text.trim() || files.length || quotes.length) },
+          sending ? '发送中…' : '发送')))
+    }
+
+    let activeHistoryEditor
+    function HistoryEditAction({ sessionId, messageId }) {
+      const [editing, setEditing] = useState(null)
+      const [error, setError] = useState('')
+      const [, refresh] = React.useReducer(i => i + 1, 0)
+      const button = React.useRef(null)
+      const close = React.useCallback(() => {
+        if (activeHistoryEditor === close) activeHistoryEditor = null
+        setEditing(null)
+      }, [])
+      useEffect(() => {
+        window.addEventListener('tianshu:versions', refresh)
+        return () => {
+          window.removeEventListener('tianshu:versions', refresh)
+          if (activeHistoryEditor === close) activeHistoryEditor = null
+        }
+      }, [close])
+      React.useLayoutEffect(() => {
+        if (!editing) return
+        const row = editing.row
+        row.classList.add('tianshu-dsh-history-editing')
+        return () => row.classList.remove('tianshu-dsh-history-editing')
+      }, [editing])
+      async function edit() {
+        const row = button.current.closest('[class*="_userRow"]')
+        const binding = runtime.get('sessions').binding(sessionId)
+        setError('')
+        try {
+          if (!row || !binding || !ReactDOM?.createPortal) throw Error('无法定位原问题')
+          const question = await readQuestion(binding, messageId)
+          if (!row.isConnected) return
+          activeHistoryEditor?.()
+          activeHistoryEditor = close
+          setEditing({ row, binding, ...historyParts(question.content), files: question.attachments.map(part => fileEntry(null, part)) })
+        } catch (failure) { setError(failure.message) }
+      }
+      const versions = versionsFor(sessionId, messageId)
+      const index = versions.findIndex(row => row.sessionId === sessionId && row.messageId === messageId)
+      const step = delta => runtime.get('uiWorkspace').openSession(versions[index + delta].sessionId)
+      return h(React.Fragment, null,
+        h('button', { type: 'button', ref: button, className: 'tianshu-dsh-edit', 'aria-label': '编辑并重发', title: '编辑并重发', onClick: edit },
+          h(Icon, { name: 'edit' })),
+        error && h('span', { role: 'alert' }, error),
+        index >= 0 && versions.length > 1 && h('span', { className: 'ts-history-versions', 'aria-label': '问题版本' },
+          h('button', { type: 'button', 'aria-label': '上一版问题', disabled: index === 0, onClick: () => step(-1) }, '‹'),
+          h('span', null, (index + 1) + ' / ' + versions.length),
+          h('button', { type: 'button', 'aria-label': '下一版问题', disabled: index === versions.length - 1, onClick: () => step(1) }, '›')),
+        editing && ReactDOM.createPortal(h(InlineEditor, { binding: editing.binding, messageId, initial: editing, close }), editing.row))
     }
 
     function Icon({ name }) {
       const common = { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }
       const paths = {
+        paperclip: [h('path', { key: 'clip', d: 'M7 10V5a3 3 0 0 1 6 0v8a5 5 0 0 1-10 0V6m7 0v7a1.5 1.5 0 0 1-3 0v-3' })],
+        edit: [h('path', { key: 'edit', d: 'm4 12 9.5-9.5a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L8 16l-5 1zM12 4l4 4' })],
         target: [h('path', { key: 'box', 'stroke-dasharray': '2 2', d: 'M3 17V3h14v11' }), h('path', { key: 'cursor', d: 'M8 8l2 9 2.25-4.75L17 10zM12.5 12.5 18 18' })],
         link: [h('path', { key: 'link', d: 'M7.5 12.5 12.5 7.5M5.6 14.4a3 3 0 0 1 0-4.2l2-2a3 3 0 0 1 4.2 0M14.4 5.6a3 3 0 0 1 0 4.2l-2 2a3 3 0 0 1-4.2 0' })],
         page: [h('path', { key: 'page', d: 'M5 2.5h7l3 3V17.5H5z' }), h('path', { key: 'fold', d: 'M12 2.5v3h3M7.5 9h5M7.5 12h5' })],
@@ -450,7 +1001,7 @@ window.__ModuleLoader__.load({
             h('strong', { style: { fontSize: '18px' } }, picking ? '选择天枢页面' : '引用页面'),
             h('button', { type: 'button', 'aria-label': '关闭', onClick: onClose, style: { border: 0, padding: '4px', color: 'var(--dsw-alias-brand-primary, #3b5ccc)', background: 'transparent', cursor: 'pointer' } }, h(Icon, { name: 'close' })),
           ]),
-          h('p', { style: { margin: '16px 0 18px', color: 'var(--dsw-alias-label-secondary, #5d6b85)', lineHeight: 1.6 } }, picking ? '选择页面后点击要引用的元素，按 Esc 取消。要引用节点或连线，请先在天枢打开对应设计器。' : '选择页面后将可见内容和 HTML 摘要加入输入框。其他页面会先打开，再返回对话。'),
+          h('p', { style: { margin: '16px 0 18px', color: 'var(--dsw-alias-label-secondary, #5d6b85)', lineHeight: 1.6 } }, picking ? '选择页面后点击要引用的元素，按 Esc 取消。要引用节点或连线，请先在天枢打开对应设计器。' : '引用包含页面的 HTML、匹配样式和 JavaScript。点击标签可预览，拖动框选可批量删除。'),
           ...pageSections(pages).map((section) => h('section', { key: section.title, style: { marginTop: '16px' } }, [
             h('h4', { style: { margin: '0 0 10px', color: 'var(--dsw-alias-label-secondary, #5d6b85)', fontSize: '14px', fontWeight: 600 } }, section.title),
             h('div', { role: 'group', 'aria-label': section.title, style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(184px, 100%), 1fr))', gap: '8px' } }, section.items.map((page) => h('button', { key: page.fullPath, type: 'button', 'aria-label': page.title, 'aria-selected': page.referenced ? 'true' : 'false', 'aria-pressed': page.referenced ? 'true' : 'false', title: page.title, onClick: () => onPick(page), style: { display: 'flex', minWidth: 0, alignItems: 'center', gap: '8px', padding: '10px 11px', border: '1px solid var(--dsw-alias-border-l1, #d9e1f0)', borderRadius: '9px', color: 'var(--dsw-alias-label-primary, inherit)', background: page.referenced ? 'var(--dsw-alias-interactive-bg-selected, #dce6ff)' : 'transparent', cursor: 'pointer', font: 'inherit', textAlign: 'left' } }, [h(Icon, { name: page.icon || 'page' }), h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, page.title)]))),
@@ -465,7 +1016,8 @@ window.__ModuleLoader__.load({
     function TianshuContextControls({ sessionId, inputActions }) {
       const [busy, setBusy] = useState('')
       const [dialog, setDialog] = useState(null)
-      const [referencedPage, setReferencedPage] = useState(null)
+      const anchor = React.useRef(null)
+      const selection = useQuoteSelection(anchor, sessionId)
       useEffect(() => {
         recoverSavedResponses(inputActions, sessionId)
         const consume = () => recoverSavedResponses(inputActions, sessionId)
@@ -477,7 +1029,7 @@ window.__ModuleLoader__.load({
       function consumeQuote(result) {
         if (!result.quote?.text || received.has(result.requestId)) return
         const draftKey = restoreComposerDraft(inputActions, sessionId)
-        if (inputActions.insertQuote(result.quote.text, result.quote.summary)) {
+        if (insertContexts(inputActions, result)) {
           inputActions.persistDraft?.()
           clearComposerDraft(draftKey)
           clearSavedResponse(result.requestId)
@@ -503,7 +1055,7 @@ window.__ModuleLoader__.load({
         const result = await requestHost('list-pages', sessionId)
         setBusy('')
         if (!result.ok) return notice(inputActions, result.error || '无法读取天枢页面列表', 'error')
-        const pages = (Array.isArray(result.pages) ? result.pages : []).map((page) => ({ ...page, referenced: page.referenced || referencedPage?.fullPath === page.fullPath }))
+        const pages = Array.isArray(result.pages) ? result.pages : []
         setDialog({ mode, pages })
       }
 
@@ -528,13 +1080,15 @@ window.__ModuleLoader__.load({
         const result = await requestHost('reference-page', sessionId, { fullPath: page.fullPath })
         setBusy('')
         if (!result.ok) return notice(inputActions, result.error || '无法引用天枢页面', 'error')
-        setReferencedPage(page)
         consumeQuote(result)
       }
 
-      return h('div', { className: 'tianshu-context-controls', style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '4px' } }, [
-        h(SplitButton, { label: '点选元素', icon: 'target', title: '进入天枢页面点选或框选，并引用实际业务数据', disabled: Boolean(busy), expanded: dialog?.mode === 'pick', onClick: pick, onMenu: () => openPageDialog('pick') }),
-        h(SplitButton, { label: referencedPage ? '已引用 · ' + referencedPage.title : '引用页面', icon: 'link', title: '选择当前或已打开的天枢业务页面', disabled: Boolean(busy), expanded: dialog?.mode === 'reference', onClick: () => openPageDialog('reference'), onMenu: () => openPageDialog('reference') }),
+      return h('div', { ref: anchor, className: 'tianshu-context-controls', style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '4px' } }, [
+        selection && h('span', { className: 'ts-selection-actions' },
+          h('button', { type: 'button', onClick: selection.remove }, '删除选中 (' + selection.count + ')'),
+          h('button', { type: 'button', onClick: selection.clear }, '取消选择')),
+        !selection && h(SplitButton, { label: '点选元素', icon: 'target', title: '点选或框选元素，引用 HTML、样式与 JavaScript', disabled: Boolean(busy), expanded: dialog?.mode === 'pick', onClick: pick, onMenu: () => openPageDialog('pick') }),
+        !selection && h(SplitButton, { label: '引用页面', icon: 'link', title: '选择当前或已打开的天枢业务页面', disabled: Boolean(busy), expanded: dialog?.mode === 'reference', onClick: () => openPageDialog('reference'), onMenu: () => openPageDialog('reference') }),
         dialog ? h(PageDialog, { mode: dialog.mode, pages: dialog.pages, onPick: choosePage, onClose: () => setDialog(null) }) : null,
       ])
     }
@@ -579,7 +1133,7 @@ window.__ModuleLoader__.load({
             if (!result.quote?.text || received.has(result.requestId)) return
             const sessionContext = scope.sessions.scope(session.sessionId)
             const input = sessionContext ? scope.conversation.input.for(sessionContext) : null
-            if (!input?.insertQuote?.(result.quote.text, result.quote.summary)) throw Error('当前对话正在发送，不能加入新的页面引用。')
+            if (!insertContexts(input, result)) throw Error('当前对话正在发送，不能加入新的页面引用。')
             clearSavedResponse(result.requestId)
           },
         },
@@ -587,12 +1141,13 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'sessions', 'conversation', 'uiWorkspace', 'remote', 'remote.workspaceFiles'],
       apply(ctx) {
+        runtime = ctx
+        registerMessageTags(ctx)
         installUiCustomization()
-        if (window.parent === window) return
-        window.parent.postMessage({ channel, type: 'ready' }, '*')
-        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+        if (window.parent !== window) window.parent.postMessage({ channel, type: 'ready' }, '*')
+        if (window.parent !== window) ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
           id: 'dsh-tianshu-context',
           order: 30,
@@ -618,7 +1173,7 @@ window.__ModuleLoader__.load({
             command,
             'tianshu-page',
             '引用页面',
-            '选择天枢页面并将页面摘要加入当前消息',
+            '选择天枢页面并将代码加入当前消息',
             'reference',
           ), 'dsh-tianshu-context: /tianshu-page')
         })
