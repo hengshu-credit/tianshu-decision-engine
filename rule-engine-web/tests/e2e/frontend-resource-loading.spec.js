@@ -79,7 +79,7 @@ test('执行日志追踪画布可调整视图并在详情内滚动查看完整�
   const evidence = detail.locator('details').filter({ hasText: '引擎表达式追踪' })
   await evidence.locator('summary').click()
   await expect(evidence.locator('pre')).toContainText(code)
-  await graph.locator('.lf-edge').getByText('准入分支', { exact: true }).click()
+  await graph.locator('.lf-edge').getByText('P10 · 准入分支', { exact: true }).click()
   const expression = detail.locator('pre').first()
   await expect(expression).toHaveJSProperty('textContent', condition)
   await verifyScroll(expression)

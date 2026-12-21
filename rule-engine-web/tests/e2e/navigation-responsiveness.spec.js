@@ -132,6 +132,7 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
   apiData.set('GET /api/rule/test-data/rules', [])
   apiData.set('GET /api/rule/test-data/cases', { records: [], total: 0 })
   apiData.set('GET /api/rule/ai/options', { models: ['fixture'], tools: [], sftpRead: false })
+  apiData.set('GET /api/rule/ai/plugins/native', { url: origin + '/__native-harness/' })
   apiData.set('GET /api/rule/test-runs/list', ({ url }) => {
     expect(url.searchParams.get('review')).toBe('true')
     return { records: [], total: 0 }
@@ -166,6 +167,9 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
   })
   apiData.set('/api/rule/system/settings/history', { records: [], total: 0 })
   const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.route(origin + '/__native-harness/', route => route.fulfill({
+    contentType: 'text/html; charset=utf-8', body: '<button>新会话</button>',
+  }))
   await page.addInitScript(() => {
     window.switchAudit = { clicks: [], tasks: [] }
     document.addEventListener('click', event => {
@@ -200,7 +204,9 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
     await page.locator(`[data-menu-path="${menu.index}"]`).click()
     await expect(page).toHaveURL(`${origin}/#${menu.index}`)
     if (menu.index === '/ai') {
-      await expect(page.locator('.layout-main > .ts-workbench > section.ts-ai-chat.is-full')).toBeVisible()
+      const panel = page.locator('.layout-main > .ts-workbench > section.ts-official-ai.is-full')
+      await expect(panel).toBeVisible()
+      await expect(panel.frameLocator('iframe[title="DeepSeek Harness Web"]').getByRole('button', { name: '新会话' })).toBeVisible()
     } else {
       await expect(page.locator('.layout-main > div').first()).toBeVisible()
     }

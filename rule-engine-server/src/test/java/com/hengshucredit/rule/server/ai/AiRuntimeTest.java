@@ -11,14 +11,62 @@ import static org.junit.Assert.*;
 public class AiRuntimeTest {
     @Rule public TemporaryFolder root = new TemporaryFolder();
 
-    @Test public void onlyExistingMarketBundlesAreDisabledWithoutChangingTheProfile() throws Exception {
+    @Test public void nativeProfilePinsTheInstalledStoreAcrossHomeChanges() throws Exception {
         Path profile = root.newFolder("tianshu-web").toPath();
-        assertEquals("", AiNativeMarket.legacyMarketPatch(profile));
+        Path workspace = profile.resolve("pnpm-workspace.yaml");
+        String settings = "packages:\r\n  - .\r\nnodeLinker: hoisted\r\nautoInstallPeers: false\r\n";
+        Files.writeString(workspace, settings);
+        AiNativeMarket.repairPnpmStore(profile);
+        assertEquals(settings, Files.readString(workspace));
+        Path store = root.newFolder("user's store", "v11").toPath();
+        Path metadata = Files.createDirectories(profile.resolve("node_modules")).resolve(".modules.yaml");
+        String path = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(store.toString());
+        Files.writeString(metadata, "{\n  \"storeDir\": " + path + ",\n  \"virtualStoreDir\": \".pnpm\"\n}");
+        String expected = settings + "storeDir: '" + store.toString().replace("'", "''") + "'\r\n";
+        AiNativeMarket.repairPnpmStore(profile);
+        assertEquals(expected, Files.readString(workspace));
+        AiNativeMarket.repairPnpmStore(profile);
+        assertEquals(expected, Files.readString(workspace));
+        Files.writeString(workspace, settings + "storeDir: 'other'\r\n");
+        Files.writeString(metadata, "storeDir: " + store + "\n");
+        AiNativeMarket.repairPnpmStore(profile);
+        assertEquals(expected, Files.readString(workspace));
+        Files.writeString(metadata, "storeDir: " + store.resolve("missing") + "\n");
+        AiNativeMarket.repairPnpmStore(profile);
+        assertEquals(expected, Files.readString(workspace));
+    }
+
+    @Test public void marketUsesOnlyThePluginsTabForNewAndExistingProfiles() throws Exception {
+        Path profile = root.newFolder("tianshu-web").toPath();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        Path state = profile.resolve(".dsh-market/state.json");
+        AiNativeMarket.configureMarketEntry(profile);
+        assertEquals(json.readTree("""
+                {"pluginsTab":true,"sidebarEntry":false,"settingsSection":false}
+                """), json.readTree(state.toFile()));
         Path bundle = Files.createDirectories(profile.resolve("node_modules/dshmarket")).resolve("cordis.patch.yml");
         String original = "- insert:\n    - id: dsh-market\n      name: dshmarket\n";
         Files.writeString(bundle, original);
-        assertEquals("- id: dsh-market\n  disabled: true\n", AiNativeMarket.legacyMarketPatch(profile));
+        Files.writeString(state, """
+                {"pluginsTab":false,"sidebarEntry":true,"settingsSection":true,"groups":{"收藏":["test"]},"region":"cn"}
+                """);
+        AiNativeMarket.configureMarketEntry(profile);
+        assertEquals(json.readTree("""
+                {"pluginsTab":true,"sidebarEntry":false,"settingsSection":false,"groups":{"收藏":["test"]},"region":"cn"}
+                """), json.readTree(state.toFile()));
         assertEquals(original, Files.readString(bundle));
+        String defaults = "{\"sidebarEntry\":false, \"favorites\":[\"fixture\"]}";
+        Files.writeString(state, defaults);
+        AiNativeMarket.configureMarketEntry(profile);
+        assertEquals(defaults, Files.readString(state));
+    }
+
+    @Test public void invalidMarketStateIsNeverOverwritten() throws Exception {
+        Path profile = root.newFolder("broken").toPath();
+        Path state = Files.createDirectories(profile.resolve(".dsh-market")).resolve("state.json");
+        Files.writeString(state, "{\"favorites\":[");
+        assertThrows(java.io.IOException.class, () -> AiNativeMarket.configureMarketEntry(profile));
+        assertEquals("{\"favorites\":[", Files.readString(state));
     }
 
     @Test public void cleanupRemovesReadOnlyAttachmentsButKeepsOtherWorkspaces() throws Exception {

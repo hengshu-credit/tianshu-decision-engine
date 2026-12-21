@@ -55,7 +55,7 @@
     &:hover:not(:disabled):not(.is-disabled),
     &:focus:not(:disabled):not(.is-disabled) {
       color: var(--tianshu-primary-text);
-      background: var(--tianshu-bg-active);
+      background: var(--tianshu-primary-soft-hover-bg);
 
       .el-icon { color: inherit; }
     }

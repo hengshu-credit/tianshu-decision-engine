@@ -177,7 +177,7 @@ async function expectPrimaryActions(page, names) {
 }
 
 for (const colorScheme of ['LIGHT', 'DARK']) {
-  test(`${colorScheme} 详情返回箭头在窄屏可用且顶部不再出现版本按钮`, async ({ page }, testInfo) => {
+  test(`${colorScheme} 详情返回箭头在窄屏可用，规则、模型和实验提供统一版本入口`, async ({ page }, testInfo) => {
     test.setTimeout(60000)
     const theme = {
       schemaVersion: 1, colorScheme, accentPreset: 'LIQUID_PURPLE',
@@ -203,7 +203,10 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
       await expect(back).toHaveAttribute('title', /返回.+列表/)
       await expect(back).toHaveCSS('width', '32px')
       await expect(back).toHaveCSS('border-radius', '8px')
-      await expect(header.getByRole('button', { name: '版本', exact: true })).toHaveCount(0)
+      const hasVersions = ['/rule/101', '/model/41', '/experiment/detail/61'].includes(path)
+      const versions = header.getByRole('button', { name: '版本', exact: true })
+      await expect(versions).toHaveCount(hasVersions ? 1 : 0)
+      if (hasVersions) await expect(versions).toHaveAttribute('data-action', 'version')
       if (path === '/model/41') await page.screenshot({ path: testInfo.outputPath(`detail-header-${colorScheme}.png`) })
       await page.setViewportSize({ width: 560, height: 800 })
       await expect(back).toBeInViewport()

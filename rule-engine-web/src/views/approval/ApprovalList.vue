@@ -130,7 +130,7 @@
       <template #empty><span v-if="!loading">{{ emptyTitle }}</span></template>
     </el-table>
 
-    <el-pagination v-if="!loading && !loadError" v-model:current-page="pageNum" v-model:page-size="pageSize"
+    <el-pagination v-if="!loading && !loadError" :current-page="pageNum" :page-size="pageSize"
       layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 30, 50, 100, 200, 500]" :total="total"
       @current-change="changePage" @size-change="changePageSize" />
     <approval-action-dialog ref="actionDialog" @refresh="refreshApprovals" />

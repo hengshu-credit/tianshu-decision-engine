@@ -205,7 +205,7 @@ test('切换历史修订按各自配置还原矩阵、评分区间、流程画�
   await expect(matrix.getByRole('row', { name: /未成年/ }).getByRole('cell').last()).toContainText('-5')
   await select(2)
   await expect(drawer.locator('[data-section="rule:scoreItems"] table').first()).toContainText('分值')
-  await expect(drawer.locator('.threshold-item')).toContainText('60 ≤ 分数 < 90')
+  await expect(drawer.locator('.threshold-item .thresh-range')).toHaveText('[60, 90)')
   await expect(drawer.locator('.threshold-item')).toContainText('人工审核')
   await expect(drawer.locator('.threshold-item button, .threshold-item input')).toHaveCount(0)
   await select(3)

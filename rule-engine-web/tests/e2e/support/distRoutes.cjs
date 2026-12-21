@@ -5,6 +5,7 @@ const { platformResponse } = require('./platformResponse.cjs')
 const distRoot = process.env.E2E_DIST_DIR ? path.resolve(process.env.E2E_DIST_DIR) : path.resolve(__dirname, '../../../dist')
 
 const apiData = new Map([
+  ['POST /api/_tianshu/browser-error', null],
   ['/api/rule/ledger/types', [{ id: '6', value: '6', legacyCode: 'WORK', name: '日常工作', label: '日常工作', sortOrder: 60, version: 0, canManage: true }]],
   ['/api/rule/governance/workspaces/states', ({ url }) => (url.searchParams.get('ids') || '').split(',').filter(Boolean).map(resourceId => ({ resourceId, effectiveStatus: null, hasEffectiveVersion: false, requestId: null, requestStatus: null, owned: false, hasRuleDraft: false }))],
   ['/api/rule/governance/workspaces/draft-ids', []],
@@ -228,6 +229,14 @@ async function installDistRoutes(page, options = {}) {
           pathname: url.pathname,
           expectedMethod: fixture?.expectedMethod,
         })
+      }
+      if (url.pathname === '/api/_tianshu/browser-error' && method === 'POST') {
+        const kind = route.request().headers()['x-tianshu-error']
+        if (!['RESOURCE_ERROR', 'SCRIPT_ERROR', 'UNHANDLED_REJECTION'].includes(kind) || route.request().postData()) {
+          throw Error('浏览器诊断事件类型无效或包含非预期正文')
+        }
+        await route.fulfill({ status: 204 })
+        return
       }
       await route.fulfill({
         status: 200,

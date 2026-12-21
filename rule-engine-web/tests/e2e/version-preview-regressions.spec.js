@@ -32,7 +32,8 @@ test('满高抽屉内的执行策略单独调高，收起重开后可显示全�
   await expect(script.locator('.monaco-editor-container .view-lines')).toContainText('请求体')
   await expect.poll(() => page.evaluate(() => window.monaco.editor.getModels().find(model => model.getLanguageId() === 'ql')?.getValue())).toBe('return body;\n'.repeat(80))
   await expect(script.locator('textarea.inputarea')).toHaveJSProperty('readOnly', true)
-  await grip.scrollIntoViewIfNeeded()
+  // 这里核对精确拖动距离。把手柄居中，避免上移 120px 时同时进入抽屉的边缘自动滚动区。
+  await grip.evaluate(el => el.scrollIntoView({ block: 'center' }))
   const scriptHeight = (await script.boundingBox()).height
   await grip.hover()
   const initial = (await region.boundingBox()).height

@@ -176,6 +176,8 @@ for (const mode of ['FIXED', 'AUTO']) test(`版本与审批抽屉支持左侧调
   await versions.getByRole('tab', { name: '变更记录' }).click()
   await checkDrawerScroll(versions, versions.locator('.workspace-table:visible'), mode)
   await expect(versions.getByRole('tab', { name: '早期历史快照' })).toHaveCount(0)
+  await versions.locator('.el-drawer__close-btn').click()
+  await expect(versions).toBeHidden()
   await page.getByRole('button', { name: '草稿与审批', exact: true }).click()
   const drafts = page.getByRole('dialog', { name: '草稿与审批', exact: true })
   await expect(drafts.locator('.workspace-table')).toContainText('申请20')

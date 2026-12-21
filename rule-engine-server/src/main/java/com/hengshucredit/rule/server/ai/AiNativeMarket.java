@@ -1,5 +1,8 @@
 package com.hengshucredit.rule.server.ai;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
@@ -13,8 +16,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -39,6 +44,7 @@ public final class AiNativeMarket {
     private static final Duration START_TIMEOUT = Duration.ofSeconds(45);
     private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(30);
     private static final String NATIVE_PROFILE = "tianshu-web";
+    private static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final String PNPM_VERSION = "11.25.0";
     private static final URI PNPM_ARCHIVE = URI.create("https://registry.npmjs.org/pnpm/-/pnpm-" + PNPM_VERSION + ".tgz");
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
@@ -106,8 +112,12 @@ public final class AiNativeMarket {
             Path home = runtime.profileHome(user);
             secureDirectory(home);
             ensureNativeProfile(home);
-            repairPnpmStore(home.resolve("profiles/" + NATIVE_PROFILE));
+            Path profile = home.resolve("profiles/" + NATIVE_PROFILE);
+            repairPnpmStore(profile);
+            ensureMarketInstalled(home);
             ensureTianshuContextInstalled(home);
+            // 新账户安装完插件才有 .modules.yaml。进入工作区后 HOME 会变化，须提前固定同一 store。
+            repairPnpmStore(profile);
             NativeProcess started = start(home, user, effectiveOrigin);
             processes.put(user, started);
             return new Page(started.url, started.channel);
@@ -148,7 +158,7 @@ public final class AiNativeMarket {
     /**
      * Use a TianShu-owned profile instead of loading arbitrary bundles from the
      * user's old `web` profile. The profile is initialized once from the
-     * official web baseline, with the TianShu bridge added to it.
+     * official web baseline, with the market tab and the TianShu bridge added to it.
      */
     private void ensureNativeProfile(Path home) throws IOException, InterruptedException {
         Path manifest = home.resolve("profiles/" + NATIVE_PROFILE + "/package.json");
@@ -164,15 +174,24 @@ public final class AiNativeMarket {
      * moved. pnpm rejects all package operations when node_modules points at a
      * different store than the one it resolves from the workspace settings.
      */
-    private static void repairPnpmStore(Path profile) throws IOException {
+    static void repairPnpmStore(Path profile) throws IOException {
         Path modules = profile.resolve("node_modules/.modules.yaml");
         if (!Files.isRegularFile(modules)) return;
-        Matcher modulesMatcher = MODULES_STORE_DIR.matcher(Files.readString(modules, StandardCharsets.UTF_8));
-        if (!modulesMatcher.find()) return;
-        String recorded = modulesMatcher.group(1) != null
-                ? modulesMatcher.group(1).replace("\\\\", "\\").replace("\\\"", "\"")
-                : modulesMatcher.group(2) != null
-                ? modulesMatcher.group(2).replace("''", "'") : modulesMatcher.group(3).strip();
+        String metadata = Files.readString(modules, StandardCharsets.UTF_8);
+        String recorded;
+        if (metadata.stripLeading().startsWith("{")) {
+            // pnpm 11 的 hoisted 布局以 JSON 写入 .modules.yaml，键有缩进，路径可能带转义。
+            var store = JSON.readTree(metadata).path("storeDir");
+            if (!store.isTextual()) return;
+            recorded = store.textValue();
+        } else {
+            Matcher modulesMatcher = MODULES_STORE_DIR.matcher(metadata);
+            if (!modulesMatcher.find()) return;
+            recorded = modulesMatcher.group(1) != null
+                    ? modulesMatcher.group(1).replace("\\\\", "\\").replace("\\\"", "\"")
+                    : modulesMatcher.group(2) != null
+                    ? modulesMatcher.group(2).replace("''", "'") : modulesMatcher.group(3).strip();
+        }
         if (recorded.isBlank() || !Files.isDirectory(Path.of(recorded))) return;
 
         Path workspacePath = profile.resolve("pnpm-workspace.yaml");
@@ -188,10 +207,46 @@ public final class AiNativeMarket {
         Files.writeString(workspacePath, next, StandardCharsets.UTF_8);
     }
 
-    /** 旧账户保留已安装的包和设置，只在本次启动禁用独立市场。新账户不安装也不引用它。 */
-    static String legacyMarketPatch(Path profile) {
-        return Files.isRegularFile(profile.resolve("node_modules/dshmarket/cordis.patch.yml"))
-                ? "- id: dsh-market\n  disabled: true\n" : "";
+    private void ensureMarketInstalled(Path home) throws IOException, InterruptedException {
+        Path profile = home.resolve("profiles/" + NATIVE_PROFILE);
+        var bundles = JSON.readTree(profile.resolve("package.json").toFile()).at("/dsh/profile/bundles");
+        boolean registered = false;
+        for (var bundle : bundles) {
+            if ("dshmarket".equals(bundle.asText())) registered = true;
+        }
+        if (!registered || !Files.isRegularFile(profile.resolve("node_modules/dshmarket/cordis.patch.yml"))) {
+            ProcessResult result = runCommand(home,
+                    List.of("plugin", "--profile", NATIVE_PROFILE, "add", "dshmarket@1.88.8"), INSTALL_TIMEOUT);
+            if (result.exitCode() != 0)
+                throw new IllegalStateException("插件市场安装失败：" + tail(result.output()));
+        }
+        configureMarketEntry(profile);
+    }
+
+    /** 进程启动前只调整市场入口，保留账户自己的收藏、分组、插件源等状态。 */
+    static void configureMarketEntry(Path profile) throws IOException {
+        Path directory = profile.resolve(".dsh-market");
+        Files.createDirectories(directory);
+        Path file = directory.resolve("state.json");
+        ObjectNode state = Files.exists(file) ? JSON.readValue(file.toFile(), ObjectNode.class) : JSON.createObjectNode();
+        if (state == null) throw new IOException("无效的插件市场配置");
+        // dshmarket 保存时会省略默认开启的 pluginsTab 字段。
+        if (state.path("sidebarEntry").isBoolean() && !state.path("sidebarEntry").asBoolean()
+                && state.path("pluginsTab").asBoolean(true) && !state.path("settingsSection").asBoolean()) return;
+        state.put("pluginsTab", true);
+        state.put("sidebarEntry", false);
+        state.put("settingsSection", false);
+        Path next = Files.createTempFile(directory, "state-", ".tmp");
+        try {
+            JSON.writeValue(next.toFile(), state);
+            try {
+                Files.move(next, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(next, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(next);
+        }
     }
 
     private void ensureTianshuContextInstalled(Path home) throws IOException, InterruptedException {
@@ -401,8 +456,7 @@ public final class AiNativeMarket {
         Files.createDirectories(patch.getParent());
         String name = module.toUri().toString().replace("'", "''");
         String pickerName = "@tianshu/dsh-sftp-directory-picker";
-        String content = legacyMarketPatch(home.resolve("profiles/" + NATIVE_PROFILE))
-                + "- id: settings-controller\n"
+        String content = "- id: settings-controller\n"
                 + "  disabled: true\n"
                 + "- id: directory-picker\n"
                 + "  disabled: true\n"
