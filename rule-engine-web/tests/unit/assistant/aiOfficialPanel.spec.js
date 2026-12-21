@@ -54,4 +54,53 @@ describe('AiOfficialPanel', () => {
     postMessage.mockRestore()
     wrapper.unmount()
   })
+
+  test('正常的插件加载不会超时露出启动屏，加载失败时可看到原生错误', async () => {
+    const wrapper = mount(AiOfficialPanel)
+    await flushPromises()
+    const frame = wrapper.get('iframe')
+    const doc = document.implementation.createHTMLDocument()
+    doc.body.innerHTML = '<div id="root"><div data-dsh-boot><span data-dsh-boot-spinner></span></div></div>'
+    Object.defineProperty(frame.element, 'contentDocument', { configurable: true, value: doc })
+    vi.useFakeTimers()
+    try {
+      await frame.trigger('load')
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(frame.classes()).toContain('is-starting')
+      doc.querySelector('[data-dsh-boot]').textContent = 'Failed to load plugins'
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(frame.classes()).not.toContain('is-starting')
+      expect(wrapper.find('[role=status]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  test('跨域窗口只接受当前 iframe 对应来源的输入区就绪消息', async () => {
+    const wrapper = mount(AiOfficialPanel)
+    await flushPromises()
+    const frame = wrapper.get('iframe')
+    const source = { postMessage: vi.fn() }
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: source })
+    Object.defineProperty(frame.element, 'contentDocument', { configurable: true, value: null })
+    const ready = async (origin, sender, sessionId) => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: sender, origin, data: { channel: 'tianshu-dsh-context', type: 'ready', sessionId },
+      }))
+      await wrapper.vm.$nextTick()
+    }
+    const origin = 'https://harness.example.test'
+    try {
+      await frame.trigger('load')
+      await ready(origin, source)
+      await ready('https://other.example.test', source, 'session')
+      await ready(origin, window, 'session')
+      expect(frame.classes()).toContain('is-starting')
+      await ready(origin, source, 'session')
+      expect(frame.classes()).not.toContain('is-starting')
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

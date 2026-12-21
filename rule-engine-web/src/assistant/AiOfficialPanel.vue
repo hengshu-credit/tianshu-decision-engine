@@ -1,5 +1,5 @@
 <template>
-  <section class="ts-official-ai" :class="{ 'is-full': full, 'has-state': loading || error }" aria-label="DeepSeek Harness Web">
+  <section class="ts-official-ai" :class="{ 'is-full': full, 'has-state': error }" aria-label="DeepSeek Harness Web">
     <header v-if="!full" class="ts-official-ai-toolbar">
       <strong>DeepSeek Harness Web</strong>
       <div>
@@ -7,11 +7,7 @@
         <button type="button" @click="emit('close')">关闭</button>
       </div>
     </header>
-    <div v-if="loading" class="ts-official-ai-state" role="status">
-      <strong>正在连接官方 DeepSeek Harness Web…</strong>
-      <small>首次打开需要准备工作区和插件，之后可继续使用已有会话。</small>
-    </div>
-    <div v-else-if="error" class="ts-official-ai-state ts-official-ai-error" role="alert">
+    <div v-if="error" class="ts-official-ai-state ts-official-ai-error" role="alert">
       <strong>官方 DeepSeek Harness Web 暂时不可用</strong>
       <small>{{ error }}</small>
       <div class="ts-official-ai-actions">
@@ -19,21 +15,28 @@
         <button type="button" @click="emit('unavailable')">进入临时旧版</button>
       </div>
     </div>
-    <iframe
-      v-else-if="nativeUrl"
-      ref="frame"
-      class="ts-official-ai-frame"
-      :src="nativeUrl"
-      title="DeepSeek Harness Web"
-      allow="clipboard-read; clipboard-write"
-      referrerpolicy="no-referrer"
-      @load="syncThemeToNative"
-    />
+    <div v-else class="ts-official-ai-content" :aria-busy="!frameReady">
+      <div v-if="!frameReady" class="ts-official-ai-state" role="status">
+        <strong>正在连接官方 DeepSeek Harness Web…</strong>
+        <small>首次打开需要准备工作区和插件，之后可继续使用已有会话。</small>
+      </div>
+      <iframe
+        v-if="nativeUrl && !loading"
+        ref="frame"
+        class="ts-official-ai-frame"
+        :class="{ 'is-starting': !frameReady }"
+        :src="nativeUrl"
+        title="DeepSeek Harness Web"
+        allow="clipboard-read; clipboard-write"
+        referrerpolicy="no-referrer"
+        @load="onFrameLoad"
+      />
+    </div>
   </section>
 </template>
 
 <script setup>
-import { onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { assistant } from './session'
 import { clearQuote, pendingQuotes } from './nativeContext'
 import { engineFontFace } from '@/system/engineFont'
@@ -43,6 +46,8 @@ const props = defineProps({ full: Boolean, fallbackOnError: Boolean })
 const emit = defineEmits(['close', 'unavailable'])
 const nativeUrl = ref('')
 const frame = ref()
+const frameReady = ref(false)
+let startupObserver, startupTimeout
 let actions
 const loading = ref(false)
 const error = ref('')
@@ -86,12 +91,60 @@ function nativeOrigin() {
   }
 }
 
+function stopWaitingForFrame() {
+  startupObserver?.disconnect()
+  startupObserver = undefined
+  clearTimeout(startupTimeout)
+  startupTimeout = undefined
+}
+
+function showFrame() {
+  stopWaitingForFrame()
+  frameReady.value = true
+}
+
+function resetFrame() {
+  stopWaitingForFrame()
+  frameReady.value = false
+}
+
+function onFrameLoad() {
+  syncThemeToNative()
+  if (frameReady.value) return
+  stopWaitingForFrame()
+  const doc = frame.value?.contentDocument
+  // 登录、授权失败等页面不加载上下文插件，需要直接允许交互。
+  if (doc && !doc.documentElement.hasAttribute('data-ds-theme-source') && !doc.querySelector('[data-dsh-boot]')) {
+    return showFrame()
+  }
+  // ready 仅表示插件开始接收消息。正常加载时等主题写入且启动页退出，慢启动不受定时器限制。
+  const check = () => {
+    const boot = doc?.querySelector('[data-dsh-boot]')
+    if (!boot && doc?.documentElement.dataset.tianshuDshTheme) return showFrame()
+    // 插件缺失、启动失败或跨域且未收到会话消息时，仍能查看原生页面和错误提示。
+    if (!boot?.querySelector('[data-dsh-boot-spinner]') && startupTimeout === undefined) {
+      startupTimeout = setTimeout(showFrame, 4000)
+    }
+  }
+  if (doc) {
+    startupObserver = new MutationObserver(check)
+    startupObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-tianshu-dsh-theme'] })
+    startupObserver.observe(doc.getElementById('root') || doc.body, { childList: true, subtree: true })
+  }
+  check()
+}
+
 function onContextMessage(event) {
   const message = event.data
   if (!message || message.channel !== 'tianshu-dsh-context') return
   if (event.source !== frame.value?.contentWindow || event.origin !== nativeOrigin()) return
   if (message.type === 'consumed') return clearQuote(message.requestId, assistant().key)
-  if (message.type === 'ready') return syncThemeToNative()
+  if (message.type === 'ready') {
+    syncThemeToNative()
+    // 跨域实例无法检查 DOM，带会话的 ready 来自已挂载的输入区。
+    if (message.sessionId && event.origin !== window.location.origin) showFrame()
+    return
+  }
   window.dispatchEvent(new CustomEvent('tianshu:dsh-context-message', {
     detail: {
       ...message,
@@ -163,6 +216,7 @@ function flushPendingContextResponsesOnReturn() {
 }
 
 async function loadNative() {
+  resetFrame()
   actions?.abort()
   actions = new AbortController()
   const { signal } = actions
@@ -202,7 +256,9 @@ onMounted(() => {
   loadNative()
 })
 onActivated(() => syncThemeToNative())
+onDeactivated(resetFrame)
 onBeforeUnmount(() => {
+  stopWaitingForFrame()
   actions?.abort()
   window.removeEventListener('message', onContextMessage)
   window.removeEventListener('tianshu-theme-change', syncThemeToNative)
@@ -217,7 +273,10 @@ onBeforeUnmount(() => {
 .ts-official-ai-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; padding: 10px 14px; border-bottom: 1px solid var(--tianshu-border-subtle); }
 .ts-official-ai-toolbar > div, .ts-official-ai-actions { display: flex; gap: 8px; }
 .ts-official-ai-toolbar button, .ts-official-ai-actions button { border: 1px solid var(--tianshu-border-subtle); border-radius: 8px; padding: 6px 10px; color: inherit; background: var(--tianshu-bg-surface); cursor: pointer; }
-.ts-official-ai-frame { width: 100%; height: 100%; min-height: 0; flex: 1 1 auto; border: 0; background: var(--tianshu-bg-surface); }
+.ts-official-ai-content { position: relative; flex: 1; min-height: 0; background: var(--tianshu-bg-page); }
+.ts-official-ai-content .ts-official-ai-state { position: absolute; inset: 0; min-height: 0; }
+.ts-official-ai-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--tianshu-bg-page); }
+.ts-official-ai-frame.is-starting { visibility: hidden; }
 .ts-official-ai-state { display: flex; flex: none; min-height: 260px; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 24px; text-align: center; }
 .ts-official-ai-state small { max-width: 560px; color: var(--tianshu-text-secondary); line-height: 1.6; }
 .ts-official-ai-error { color: var(--tianshu-danger-text); }

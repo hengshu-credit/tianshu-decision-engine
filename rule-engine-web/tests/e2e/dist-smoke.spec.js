@@ -36,6 +36,64 @@ test('登录页账密初始为空，填入后只有主动提交才发送登录�
   assertClean()
 })
 
+test('Harness 启动和缓存返回时不显示原生底色，主题切换不重新遮挡对话', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const native = origin + '/dsh-native/18767/?token=fixture'
+  const { assertClean } = await installDistRoutes(page, {
+    origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL),
+    apiData: new Map([
+      ['/api/auth/console/config', { loginEnabled: true }],
+      ['/api/auth/console/me', { userId: 7, username: 'reader', permissions: ['account:ai-use', 'rule:view'] }],
+      ['/api/auth/console/preferences/theme', null],
+      ['POST /api/rule/console/activity', true],
+      ['/api/rule/ai/plugins/native', { url: native }],
+    ]),
+  })
+  await page.route(native, route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<!doctype html><html data-ds-theme-source="system"><body style="background:#151517">
+      <div id="root"><div data-dsh-boot><span data-dsh-boot-spinner></span>Loading plugins…</div></div>
+      <script>
+        const channel = 'tianshu-dsh-context'
+        window.onmessage = ({data}) => {
+          if (data.channel === channel && data.type === 'theme-sync') window.theme = data.theme
+        }
+        parent.postMessage({channel,type:'ready'},location.origin)
+      </script></body></html>`,
+  }))
+  await page.goto(origin + '/#/ai')
+  const iframe = page.locator('iframe.ts-official-ai-frame')
+  const status = page.locator('.ts-official-ai [role=status]')
+  for (const returning of [false, true]) {
+    if (returning) {
+      await page.locator('[data-menu-path="/rule"]').click()
+      await expect(page).toHaveURL(origin + '/#/rule')
+      await page.locator('[data-menu-path="/ai"]').click()
+    }
+    const body = iframe.contentFrame().locator('body')
+    await expect.poll(() => body.evaluate(el => el.ownerDocument.defaultView.theme?.colorScheme)).toBe('light')
+    await expect(iframe).toBeHidden()
+    await expect(status).toBeVisible()
+    const applyTheme = () => body.evaluate(el => {
+      el.style.backgroundColor = el.ownerDocument.defaultView.theme.vars['--dsw-alias-bg-base']
+      el.ownerDocument.documentElement.dataset.tianshuDshTheme = 'tianshu'
+    })
+    const mountChat = () => body.evaluate(el => {
+      el.querySelector('#root').innerHTML = '<button>新会话</button>'
+    })
+    // 两个事件的顺序由插件加载和消息队列决定。
+    await (returning ? mountChat() : applyTheme())
+    await expect(iframe).toBeHidden()
+    await (returning ? applyTheme() : mountChat())
+    await expect(iframe).toBeVisible()
+    await expect(status).toBeHidden()
+    await expect(body).toHaveCSS('background-color', 'rgb(243, 244, 246)')
+    await page.evaluate(() => window.dispatchEvent(new Event('tianshu-theme-change')))
+    await expect(iframe).toBeVisible()
+  }
+  assertClean()
+})
+
 test('独立 AI 工作台复用天枢主题和页面权限，刷新后仍可独立使用', async ({ page, context }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   let theme = null
