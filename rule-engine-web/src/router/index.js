@@ -79,7 +79,7 @@ const routes = [
         path: 'ai',
         name: 'AiWorkbench',
         component: menuView('AiWorkbench'),
-        meta: { title: 'AI 工作台', permission: 'account:ai-use' }
+        meta: { title: 'AI 工作台', permission: 'account:ai-use', keepAlive: true }
       },
       {
         path: 'dashboard/settings',

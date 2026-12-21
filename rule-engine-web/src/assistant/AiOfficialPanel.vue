@@ -33,7 +33,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
 import { aiNativePluginMarket } from '@/api/assistant'
 
 const props = defineProps({ full: Boolean, fallbackOnError: Boolean })
@@ -73,7 +73,8 @@ function nativeOrigin() {
 function onContextMessage(event) {
   const message = event.data
   if (!message || message.channel !== 'tianshu-dsh-context') return
-  if (event.source !== frame.value?.contentWindow || event.origin !== nativeOrigin()) return
+  // 只接受当前 iframe 的消息。允许通过同源代理和公开域名访问，来源校验由窗口对象完成。
+  if (event.source !== frame.value?.contentWindow) return
   window.dispatchEvent(new CustomEvent('tianshu:dsh-context-message', {
     detail: {
       ...message,
@@ -110,6 +111,34 @@ function syncThemeToNative() {
     type: 'theme-sync',
     theme: readThemeSnapshot(),
   }, nativeOrigin())
+  flushPendingContextResponses(target)
+  for (const delay of [80, 240, 600]) setTimeout(() => flushPendingContextResponses(), delay)
+}
+
+function flushPendingContextResponses(target = frame.value?.contentWindow) {
+  if (!target) return
+  let storage
+  try { storage = window.sessionStorage } catch { return }
+  const now = Date.now()
+  for (let index = storage.length - 1; index >= 0; index -= 1) {
+    const key = storage.key(index)
+    if (!key?.startsWith('tianshu:dsh-context:response:')) continue
+    try {
+      const saved = JSON.parse(storage.getItem(key) || 'null')
+      if (!saved || now - Number(saved.savedAt || 0) > 60_000 || !saved.requestId) {
+        storage.removeItem(key)
+        continue
+      }
+      target.postMessage({
+        channel: 'tianshu-dsh-context',
+        requestId: saved.requestId,
+        ...saved.response,
+      }, nativeOrigin())
+      storage.setItem(key, JSON.stringify({ ...saved, sentAt: now }))
+    } catch {
+      storage.removeItem(key)
+    }
+  }
 }
 
 async function loadNative() {
@@ -140,6 +169,7 @@ onMounted(() => {
   window.addEventListener('tianshu-theme-change', syncThemeToNative)
   loadNative()
 })
+onActivated(() => syncThemeToNative())
 onBeforeUnmount(() => {
   window.removeEventListener('message', onContextMessage)
   window.removeEventListener('tianshu-theme-change', syncThemeToNative)

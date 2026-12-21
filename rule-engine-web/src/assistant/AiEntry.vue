@@ -137,6 +137,17 @@ let picker
 let returnTo
 let dshPick
 let disposed = false
+function persistDshResponse(requestId, response) {
+  if (!requestId) return
+  try {
+    window.sessionStorage.setItem(
+      'tianshu:dsh-context:response:' + requestId,
+      JSON.stringify({ requestId, response, savedAt: Date.now() }),
+    )
+  } catch {
+    /* 存储不可用时仍尝试直接回传给当前 iframe。 */
+  }
+}
 function toggle() {
   if (!allowed()) return
   if (route.name === 'AiWorkbench') {
@@ -239,10 +250,31 @@ function dshQuote(page, refs = []) {
 
 async function beginDshPick(detail) {
   if (!allowed() || !picker || s.controller || s.picking) return detail.respond({ ok: false, error: '当前助手正在执行任务，暂不能点选。' })
-  if (route.name === 'AiWorkbench') return detail.respond({ ok: false, error: '请先回到一个天枢业务页面，再从 AI 侧栏使用点选元素。' })
-  dshPick = { respond: detail.respond, sessionId: detail.sessionId }
-  s.picking = true
-  picker.begin(randomId())
+  const target = route.name === 'AiWorkbench'
+    ? s.source?.fullPath || s.referencedPage?.fullPath
+    : route.fullPath
+  if (!target || target === '/ai') return detail.respond({ ok: false, error: '请先打开一个天枢业务页面，再使用点选元素。' })
+  dshPick = { respond: detail.respond, requestId: detail.requestId, sessionId: detail.sessionId }
+  returnTo = route.name === 'AiWorkbench' ? route.fullPath : ''
+  try {
+    if (route.fullPath !== target) {
+      const result = await router.push(target)
+      if (result) {
+        dshPick = null
+        return detail.respond({ ok: false, error: '无法打开来源业务页面，请重新选择。' })
+      }
+      await nextTick()
+    }
+    if (disposed || !allowed() || route.fullPath !== target || route.name === 'AiWorkbench') {
+      dshPick = null
+      return detail.respond({ ok: false, error: '来源业务页面不可用，请重新选择。' })
+    }
+    s.picking = true
+    picker.begin(randomId())
+  } catch {
+    dshPick = null
+    return detail.respond({ ok: false, error: '业务页面加载失败，请重新选择。' })
+  }
 }
 
 function handleDshContextMessage(event) {
@@ -289,7 +321,14 @@ async function finishPick(type, { ref, refs, navigation }) {
     if (type !== 'picked') return dsh.respond({ ok: false, error: '已取消点选。' })
     const page = dshPageSnapshot(route.fullPath)
     if (!page) return dsh.respond({ ok: false, error: '无法读取当前天枢页面。' })
-    return dsh.respond({ ok: true, quote: dshQuote(page, refs || [ref]) })
+    const response = { ok: true, quote: dshQuote(page, refs || [ref]) }
+    persistDshResponse(dsh.requestId, response)
+    const result = dsh.respond(response)
+    if (returnTo) {
+      try { await router.push(returnTo) } catch { /* 保留点选结果，当前页面继续可用。 */ }
+      returnTo = ''
+    }
+    return result
   }
   if (disposed || !allowed() || navigation) return
   if (type === 'picked') {

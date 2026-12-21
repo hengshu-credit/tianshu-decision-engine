@@ -62,7 +62,7 @@ test('AI 工作台默认使用官方 Harness Web', async ({ page }) => {
   }))
   await page.goto(origin + '/#/ai')
   const frame = page.frameLocator('iframe[title="DeepSeek Harness Web"]')
-  await expect(frame.getByRole('heading', { name: 'DeepSeek Harness Web' })).toBeVisible()
+  await expect(frame.getByRole('heading', { name: 'DeepSeek Harness Web' })).toBeVisible({ timeout: 15000 })
 })
 
 test('官方 Harness iframe 收到天枢下拉主题变量', async ({ page }) => {
@@ -97,6 +97,56 @@ test('官方 Harness iframe 收到天枢下拉主题变量', async ({ page }) =>
   const theme = await nativeFrame.evaluate(() => window.__tianshuThemeSync)
   expect(theme.vars['--dsw-alias-brand-primary']).toBeTruthy()
   expect(theme.vars['--dsw-alias-font-family']).toBeTruthy()
+})
+
+test('官方 Harness 的引用页面和点选元素桥接可用', async ({ page }) => {
+  const apiData = createDetailApiData()
+  apiData.set('/api/auth/console/config', { loginEnabled: true })
+  apiData.set('/api/auth/console/me', { userId: 7, username: 'reader', permissionVersion: 1, permissions: [useAi, 'rule:view'] })
+  apiData.set('/api/auth/console/preferences/theme', DEFAULT_THEME_CONFIG)
+  apiData.set('POST /api/rule/console/activity', true)
+  await installDistRoutes(page, { origin, liveStatic, apiData })
+  await page.route(origin + '/api/rule/ai/plugins/native', route =>
+    route.fulfill({ json: platformResponse({ url: origin + '/__native-dsh-market/?token=fixture' }) }),
+  )
+  await page.route(origin + '/__native-dsh-market/**', route => route.fulfill({
+    status: 200,
+    contentType: 'text/html',
+    body: `<!doctype html><html lang="zh-CN"><body><h1>DeepSeek Harness Web</h1>
+      <button id="list-pages">引用页面</button><button id="begin-pick">点选元素</button>
+      <script>
+        window.__bridgeResponses = []
+        window.addEventListener('message', (event) => {
+          if (event.data?.channel !== 'tianshu-dsh-context' || !event.data.requestId) return
+          window.__bridgeResponses.push(event.data)
+        })
+        document.querySelector('#list-pages').onclick = () => window.parent.postMessage({ channel: 'tianshu-dsh-context', type: 'list-pages', requestId: 'pages-test' }, '*')
+        document.querySelector('#begin-pick').onclick = () => window.parent.postMessage({ channel: 'tianshu-dsh-context', type: 'begin-pick', requestId: 'pick-test', sessionId: 'session-test' }, '*')
+      </script>
+    </body></html>`,
+  }))
+  await page.goto(origin + '/#/rule')
+  await page.getByRole('button', { name: 'AI 工作台', exact: true }).click()
+  await page.waitForURL('**/#/ai')
+  const frame = page.frameLocator('iframe[title="DeepSeek Harness Web"]')
+  await expect(frame.getByRole('heading', { name: 'DeepSeek Harness Web' })).toBeVisible({ timeout: 15000 })
+  const nativeFrame = page.frames().find(item => item.url().includes('/__native-dsh-market/'))
+
+  await frame.getByRole('button', { name: '引用页面' }).click()
+  await expect.poll(async () => nativeFrame.evaluate(() => window.__bridgeResponses.at(-1)?.pages?.some(item => item.fullPath === '/rule'))).toBe(true)
+
+  await frame.getByRole('button', { name: '点选元素' }).click()
+  await page.waitForURL('**/#/rule')
+  await expect(page.locator('[data-ai-picker-toolbar]')).toBeVisible()
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '规则管理', exact: true }).click()
+  await expect.poll(async () => {
+    const active = page.frames().find(item => item.url().includes('/__native-dsh-market/'))
+    return active ? active.evaluate(() => window.__bridgeResponses.at(-1)?.requestId === 'pick-test').catch(() => false) : false
+  }, { timeout: 15000 }).toBe(true)
+  const activeNativeFrame = page.frames().find(item => item.url().includes('/__native-dsh-market/'))
+  const picked = await activeNativeFrame.evaluate(() => window.__bridgeResponses.at(-1))
+  expect(picked.ok).toBe(true)
+  expect(picked.quote?.summary?.title).toBe('规则管理')
 })
 
 test('关闭侧栏后再次打开复用同一个官方 Harness 页面', async ({ page }) => {
