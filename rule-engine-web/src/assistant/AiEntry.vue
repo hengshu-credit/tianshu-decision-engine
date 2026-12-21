@@ -137,12 +137,12 @@ let picker
 let returnTo
 let dshPick
 let disposed = false
-function persistDshResponse(requestId, response) {
+function persistDshResponse(requestId, response, sessionId) {
   if (!requestId) return
   try {
     window.sessionStorage.setItem(
       'tianshu:dsh-context:response:' + requestId,
-      JSON.stringify({ requestId, response, savedAt: Date.now() }),
+      JSON.stringify({ requestId, sessionId, response, savedAt: Date.now() }),
     )
   } catch {
     /* 存储不可用时仍尝试直接回传给当前 iframe。 */
@@ -325,10 +325,14 @@ async function finishPick(type, { ref, refs, navigation }) {
     const page = dshPageSnapshot(route.fullPath)
     if (!page) return dsh.respond({ ok: false, error: '无法读取当前天枢页面。' })
     const response = { ok: true, quote: dshQuote(page, refs || [ref]) }
-    persistDshResponse(dsh.requestId, response)
+    persistDshResponse(dsh.requestId, response, dsh.sessionId)
     const result = dsh.respond(response)
     if (returnTo) {
-      try { await router.push(returnTo) } catch { /* 保留点选结果，当前页面继续可用。 */ }
+      try {
+        await router.push(returnTo)
+        await nextTick()
+        window.dispatchEvent(new Event('tianshu:dsh-context-flush'))
+      } catch { /* 保留点选结果，当前页面继续可用。 */ }
       returnTo = ''
     }
     return result

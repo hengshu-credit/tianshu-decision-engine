@@ -141,6 +141,10 @@ function flushPendingContextResponses(target = frame.value?.contentWindow) {
   }
 }
 
+function flushPendingContextResponsesOnReturn() {
+  flushPendingContextResponses()
+}
+
 async function loadNative() {
   loading.value = true
   error.value = ''
@@ -167,12 +171,14 @@ function openNative() {
 onMounted(() => {
   window.addEventListener('message', onContextMessage)
   window.addEventListener('tianshu-theme-change', syncThemeToNative)
+  window.addEventListener('tianshu:dsh-context-flush', flushPendingContextResponsesOnReturn)
   loadNative()
 })
 onActivated(() => syncThemeToNative())
 onBeforeUnmount(() => {
   window.removeEventListener('message', onContextMessage)
   window.removeEventListener('tianshu-theme-change', syncThemeToNative)
+  window.removeEventListener('tianshu:dsh-context-flush', flushPendingContextResponsesOnReturn)
 })
 </script>
 

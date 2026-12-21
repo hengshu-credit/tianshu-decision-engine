@@ -235,6 +235,55 @@ window.__ModuleLoader__.load({
       inputActions?.notify?.(level, text)
     }
 
+    const draftStoragePrefix = 'tianshu:dsh-context:draft:'
+    function composerDraft() {
+      const editor = document.querySelector('[data-composer-card] [contenteditable="true"], [contenteditable="true"][role="textbox"], [data-composer-card] textarea')
+      return String(editor?.innerText ?? editor?.value ?? '').replace(/\u00a0/g, ' ').trim()
+    }
+    function saveComposerDraft(sessionId) {
+      const draft = composerDraft()
+      if (!draft) return
+      try {
+        sessionStorage.setItem(draftStoragePrefix + sessionId, JSON.stringify({ draft, savedAt: Date.now() }))
+      } catch { /* sessionStorage 不可用时仍继续点选。 */ }
+    }
+    function restoreComposerDraft(inputActions, sessionId) {
+      try {
+        const key = draftStoragePrefix + sessionId
+        const saved = JSON.parse(sessionStorage.getItem(key) || 'null')
+        if (!saved?.draft || Date.now() - Number(saved.savedAt || 0) > 60_000) return ''
+        inputActions?.setDraft?.(saved.draft)
+        return key
+      } catch {
+        return ''
+      }
+    }
+    function clearComposerDraft(key) {
+      if (!key) return
+      try { sessionStorage.removeItem(key) } catch { /* 忽略不可用的 sessionStorage。 */ }
+    }
+    function recoverSavedResponses(inputActions, sessionId) {
+      let storage
+      try { storage = sessionStorage } catch { return }
+      for (let index = storage.length - 1; index >= 0; index -= 1) {
+        const key = storage.key(index)
+        if (!key?.startsWith('tianshu:dsh-context:response:')) continue
+        try {
+          const saved = JSON.parse(storage.getItem(key) || 'null')
+          if (!saved || saved.sessionId && saved.sessionId !== sessionId || !saved.response?.quote?.text) continue
+          const draftKey = restoreComposerDraft(inputActions, sessionId)
+          if (inputActions?.insertQuote?.(saved.response.quote.text, saved.response.quote.summary)) {
+            clearComposerDraft(draftKey)
+            storage.removeItem(key)
+          }
+        } catch { /* 等待下一次 iframe 刷新继续恢复。 */ }
+      }
+    }
+    function clearSavedResponse(requestId) {
+      if (!requestId) return
+      try { sessionStorage.removeItem('tianshu:dsh-context:response:' + requestId) } catch { /* 忽略不可用的 sessionStorage。 */ }
+    }
+
     let activeHistoryEditor
     function closeHistoryEditor() {
       if (!activeHistoryEditor) return
@@ -372,14 +421,25 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState('')
       const [dialog, setDialog] = useState(null)
       const [referencedPage, setReferencedPage] = useState(null)
+      useEffect(() => {
+        recoverSavedResponses(inputActions, sessionId)
+        const timers = [80, 240, 600].map((delay) => setTimeout(() => recoverSavedResponses(inputActions, sessionId), delay))
+        return () => timers.forEach(clearTimeout)
+      }, [inputActions, sessionId])
 
       function consumeQuote(result) {
-        if (result.quote?.text && !inputActions.insertQuote(result.quote.text, result.quote.summary))
-          notice(inputActions, '当前对话正在发送，不能加入新的页面引用。', 'error')
+        if (!result.quote?.text) return
+        const draftKey = restoreComposerDraft(inputActions, sessionId)
+        if (inputActions.insertQuote(result.quote.text, result.quote.summary)) {
+          clearComposerDraft(draftKey)
+          clearSavedResponse(result.requestId)
+        }
+        else notice(inputActions, '当前对话正在发送，不能加入新的页面引用。', 'error')
       }
 
       async function beginPick(page, fromList = false) {
         if (busy && !fromList) return
+        saveComposerDraft(sessionId)
         setDialog(null)
         setBusy('pick')
         const result = await requestHost('begin-pick', sessionId, page?.fullPath ? { fullPath: page.fullPath } : {})
@@ -462,6 +522,7 @@ window.__ModuleLoader__.load({
           },
           onSelect: async (option, session) => {
             const type = purpose === 'pick' ? 'begin-pick' : 'reference-page'
+            if (purpose === 'pick') saveComposerDraft(session.sessionId)
             const result = await requestHost(type, session.sessionId, { fullPath: option.id })
             if (!result.ok) throw Error(result.error || (purpose === 'pick' ? '无法进入天枢页面点选模式' : '无法引用天枢页面'))
             if (purpose !== 'reference' || !result.quote?.text) return
