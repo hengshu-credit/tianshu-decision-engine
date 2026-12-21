@@ -122,6 +122,7 @@
                 :allowed-kinds="rightAllowedKinds(child)"
                 :context="rightContext(child)"
                 :expected-type="rightExpectedType(child)"
+                :enum-options="enumOptionsForOperand(child.leftOperand)"
                 :selected-vars="selectedVars"
                 placeholder="选择右操作数..."
                 size="small"
@@ -170,6 +171,7 @@ import {
 } from '@/constants/conditionOperators'
 import { getExpressionContext } from '@/constants/expressionContexts'
 import { inferOperandType } from '@/utils/operand'
+import { resolveEnumOption } from '@/utils/enumOption'
 
 const READ_EXPRESSION_KINDS =
   getExpressionContext('READ_EXPRESSION').allowedKinds
@@ -192,6 +194,13 @@ export default {
   computed: {
     leftAllowedKinds() {
       return READ_EXPRESSION_KINDS
+    },
+  },
+  watch: {
+    vars: {
+      deep: true,
+      immediate: true,
+      handler() { this.normalizeEnumConditions() },
     },
   },
   methods: {
@@ -243,6 +252,27 @@ export default {
         leaf && leaf.leftOperand
       )
       return (option && option.rightContext) || 'READ_EXPRESSION'
+    },
+    enumOptionsForOperand(operand) {
+      if (String(operand?.valueType || '').toUpperCase() !== 'ENUM') return []
+      const refId = operand.refId
+      const refType = operand.refType
+      const match = this.vars.find(item =>
+        (refId == null || String(item._varId ?? item.id ?? item.varObj?.id) === String(refId)) &&
+        (!refType || String(item._refType || item.refType || item.varObj?.refType) === String(refType)) &&
+        (item.varCode === operand.code || item.varCode === operand.value || refId != null)
+      )
+      return match?.enumOptions || []
+    },
+    normalizeEnumConditions() {
+      const normalize = leaf => {
+        if (!leaf || String(leaf.leftOperand?.valueType || '').toUpperCase() !== 'ENUM' || leaf.rightOperand?.kind !== 'LITERAL') return
+        const match = resolveEnumOption(leaf.rightOperand.value, this.enumOptionsForOperand(leaf.leftOperand))
+        if (!match) return
+        const next = { ...leaf.rightOperand, value: match.optionValue, valueType: 'ENUM', optionValue: match.optionValue, optionLabel: match.optionLabel }
+        if (JSON.stringify(next) !== JSON.stringify(leaf.rightOperand)) leaf.rightOperand = next
+      }
+      ;(this.group.children || []).forEach(child => child.type === 'group' ? (child.children || []).forEach(normalize) : normalize(child))
     },
     rightExpectedType(leaf) {
       const option = findConditionOperator(

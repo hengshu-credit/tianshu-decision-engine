@@ -11,7 +11,7 @@ function makeStub(tag) {
 const OperandPickerStub = {
   name: 'OperandPicker',
   template: '<div class="operand-picker-stub" />',
-  props: ['value', 'allowedKinds', 'expectedType', 'writableOnly', 'context', 'listOptions']
+  props: ['value', 'allowedKinds', 'expectedType', 'writableOnly', 'context', 'listOptions', 'enumOptions']
 }
 
 function mountEditor(leafOverrides = {}) {
@@ -98,6 +98,17 @@ describe('ConditionGroupEditor', () => {
     const leaf = wrapper.props('group').children[0]
 
     expect(wrapper.vm.rightAllowedKinds(leaf)).toEqual(['LITERAL'])
+  })
+
+  test('枚举条件把枚举选项传给右侧阈值输入', async () => {
+    const wrapper = mountEditor({
+      leftOperand: { kind: 'REFERENCE', value: 'nature', code: 'nature', label: '企业性质', valueType: 'ENUM', refId: 7, refType: 'VARIABLE' },
+      operator: '==',
+    })
+    await wrapper.setProps({ vars: [{ varCode: 'nature', varLabel: '企业性质', varType: 'ENUM', _varId: 7, _refType: 'VARIABLE', enumOptions: [{ value: 'A', label: '国有企业' }] }] })
+    const right = wrapper.findAllComponents(OperandPickerStub).at(1)
+    expect(right.props('enumOptions')).toEqual([{ value: 'A', label: '国有企业' }])
+    wrapper.unmount()
   })
 
   test('在列表中与不在列表中切换时保留逐项ARRAY和字段ID', () => {
