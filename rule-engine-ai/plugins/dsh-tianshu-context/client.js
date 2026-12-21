@@ -64,7 +64,12 @@ window.__ModuleLoader__.load({
         }
         html.tianshu-dsh-context .tianshu-context-dialog { font-size: 13px; }
         html.tianshu-dsh-compact { --dsh-composer-card-max-width: 880px; --dsh-composer-text-max-height: 180px; }
-        html.tianshu-dsh-context { font-family: var(--dsw-alias-font-family, system-ui, sans-serif); }
+        html.tianshu-dsh-context,
+        html.tianshu-dsh-context body,
+        html.tianshu-dsh-context body * {
+          font-family: var(--dsw-alias-font-family, system-ui, sans-serif) !important;
+          font-variation-settings: var(--dsw-alias-font-variation, normal) !important;
+        }
         html.tianshu-dsh-context.tianshu-dsh-dark { color-scheme: dark; }
         html.tianshu-dsh-context:not(.tianshu-dsh-dark) { color-scheme: light; }
         html.tianshu-dsh-context :where(

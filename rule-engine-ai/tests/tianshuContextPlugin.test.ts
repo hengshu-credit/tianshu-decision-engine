@@ -42,6 +42,7 @@ test('天枢上下文插件是可默认启用的 DSH Web bundle', async () => {
   assert.match(client, /conversation\.input\.left/)
   assert.match(client, /conversation\.chat\.user-actions/)
   assert.match(client, /font-variation-settings/)
+  assert.match(client, /html\.tianshu-dsh-context body \*/)
   assert.match(client, /dsw-alias-brand-primary/)
   assert.match(client, /postMessage\(\{ channel, type, requestId, sessionId, \.\.\.payload \}, '\*'\)/)
   assert.doesNotMatch(client, /天枢主题|ThemeDialog|themeStorageKey|styleStorageKey/)
