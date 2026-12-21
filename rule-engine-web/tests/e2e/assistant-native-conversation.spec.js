@@ -2,6 +2,7 @@ const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { platformResponse } = require('./support/platformResponse.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
+const { wordFile, slidesFile } = require('./support/officePreviewFixtures.cjs')
 
 // Chromium 会限制模拟站点访问本机服务，联调时用 E2E_DEV_BASE_URL 指向本机 Vite dev 或 preview。
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
@@ -259,6 +260,45 @@ test('普通附件从草稿、历史问题和编辑框预览，同名文件各�
   await button(panel, '移除附件 新附件.json').click()
   await expect(panel.locator('textarea')).toHaveValue('保留同名附件')
   await button(panel, '取消').click()
+})
+
+// 隔离模型按下面两条提示分别调用原生 write 和 present，文件由 Harness 自己写入测试 SFTP。
+test('AI 生成的文件可点击回复中的文件名，交付后复用原生卡片', async ({ page }) => {
+  const f = frameOf(page)
+  const name = '核对结果-' + Date.now() + '.txt'
+  await ask(f, `请用 write 生成 /ai/${name}，内容为“订单合计 38”，回复中加粗文件名。`, 1)
+  const group = f.getByRole('group', { name: '本轮文件' })
+  const inline = f.locator('[data-chat-flow-kind="assistant-step"] strong').filter({ hasText: name })
+  const text = f.getByText('订单合计 38', { exact: true }).first()
+  await expect(inline).toHaveAttribute('role', 'button')
+  await inline.click()
+  await expect(text).toBeVisible()
+  await button(f, '收起右侧边栏').click()
+  await page.reload()
+  await button(group, name).press('Enter')
+  await expect(text).toBeVisible()
+  await button(f, '收起右侧边栏').click()
+  await ask(f, `请用 present 交付 /ai/${name}，回复中用行内代码引用文件名。`, 2)
+  await expect(f.locator('[data-presented-file]')).toHaveCount(1)
+  await expect(group).toHaveCount(1)
+  await f.locator('[data-chat-flow-kind="assistant-step"] code button').filter({ hasText: name }).click()
+  await expect(text).toBeVisible()
+})
+
+test('聊天中的 Word 和 PPT 附件在右侧栏逐页预览正文', async ({ page }) => {
+  test.setTimeout(90000)
+  const f = frameOf(page)
+  await f.locator('input[type=file]').first().setInputFiles([wordFile(), slidesFile()])
+  await ask(f, '核对两个文档的结论', 1)
+  for (const [name, title] of [['评审报告.docx', 'Report'], ['演示文稿.pptx', 'Presentation']]) {
+    await button(f, '预览 ' + name).click()
+    const pages = f.locator('[data-pdf-preview]:visible [data-pdf-page]')
+    await expect(pages).toHaveCount(2, { timeout: 30000 })
+    await expect(pages.first().locator('[data-pdf-text]')).toContainText(title + ' overview')
+    await pages.last().scrollIntoViewIfNeeded()
+    await expect(pages.last().locator('[data-pdf-text]')).toContainText(title + ' conclusion')
+    await button(f, '收起右侧边栏').click()
+  }
 })
 
 test('聊天中的 PDF 与 Excel 附件在原生侧栏显示文档', async ({ page }) => {

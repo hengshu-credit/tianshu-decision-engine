@@ -48,6 +48,7 @@
 ```sh
 cd rule-engine-ai
 npm ci --ignore-scripts
+npm run office:check
 npm run typecheck
 npm test
 ```

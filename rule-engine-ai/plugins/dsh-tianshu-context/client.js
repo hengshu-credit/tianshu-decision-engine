@@ -70,6 +70,16 @@ window.__ModuleLoader__.load({
     }
 
     function installUiCustomization() {
+      // hardness-send.svg 作为遮罩，纸飞机随按钮前景色变化。
+      const sendPlane = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+          <title>纸飞机</title>
+          <g fill="#000000">
+            <path d="M36.221 214.17 L471.815 71.611 L150.772 272.14 Z"/>
+            <path d="M161.191 284.816 L431.998 116.035 L247.565 322.672 L211.165 411.949 Z"/>
+            <path d="M229.442 410.429 L259.105 337.703 L300.049 358.859 Z"/>
+            <path d="M268.021 323.989 L484.157 82.297 L437.697 411.682 Z"/>
+          </g>
+        </svg>`)
       const style = document.createElement('style')
       style.id = 'tianshu-dsh-context-style'
       style.textContent = `
@@ -242,12 +252,11 @@ window.__ModuleLoader__.load({
         html.tianshu-dsh-context .tianshu-dsh-send::before {
           content: '';
           display: block;
-          width: 23px;
+          width: 24px;
           height: 24px;
-          filter: drop-shadow(0 0 1.2px currentColor);
           background: currentColor;
-          -webkit-mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%226%2014%2089%2072%22%3E%3Cpath%20fill%3D%22black%22%20d%3D%22M94%2C16.34987a35.96441%2C35.96441%2C0%2C0%2C1-1.17345%2C4.75562c-2.362%2C6.03586-4.89411%2C12.005-7.269%2C18.03595-2.95019%2C7.49181-5.74065%2C15.04686-8.72441%2C22.525-2.57943%2C6.46473-5.37927%2C12.84172-7.93592%2C19.31507-0.25144.63664%2C0.518%2C1.67646%2C0.87467%2C2.70564-1.06212.56089-2.014-.04554-3.325-0.76657-1.99875-1.09928-4.4886-1.27782-6.55617-2.28579-3.75516-1.83071-7.462-1.35022-11.314-.57944-5.48882%2C1.09829-11.01889%2C1.9905-16.97629%2C3.04986a36.13741%2C36.13741%2C0%2C0%2C1%2C.14963-5.2716c0.62678-3.6179.86549-7.18842-.38633-10.7a2.073%2C2.073%2C0%2C0%2C0-1.37066-1.09532c-4.57413-.81062-9.15712-1.58111-13.75458-2.2451-1.66253-.24011-3.3717-0.15237-5.059-0.22847a4.26607%2C4.26607%2C0%2C0%2C1-1.60107-.17137C8.35083%2C62.79766%2C7.18835%2C62.06774%2C6%2C61.3911a16.26113%2C16.26113%2C0%2C0%2C1%2C2.66685-2.17156c5.85177-3.01209%2C11.75661-5.921%2C17.63662-8.8784%2C11.34155-5.7044%2C22.7031-11.36973%2C34.00868-17.1446%2C7.55816-3.86068%2C15.024-7.90178%2C22.55115-11.82371%2C3.46869-1.80736%2C6.98535-3.5227%2C10.48026-5.27975ZM43.7608%2C71.65867l23.33483%2C9.99458c7.73864-19.713%2C15.38615-39.19388%2C23.03364-58.67475C72.83981%2C37.24124%2C58.18863%2C53.96477%2C43.7608%2C71.65867ZM86.09451%2C22.5685l-0.26573-.2934c-2.19.856-4.414%2C1.63519-6.56172%2C2.58672-2.91464%2C1.29131-5.84891%2C2.57355-8.63327%2C4.11525-3.85134%2C2.13248-7.48905%2C4.65569-11.36662%2C6.73484-5.54833%2C2.97507-11.21474%2C5.73246-16.85992%2C8.52371-7.28951%2C3.60426-14.616%2C7.13352-21.91033%2C10.72819C16.83%2C56.77088%2C13.19918%2C58.65108%2C9.552%2C60.4982l0.11564%2C0.55952a14.6907%2C14.6907%2C0%2C0%2C0%2C2.2728.52586c2.83108%2C0.20977%2C5.68661.19165%2C8.49833%2C0.53909%2C4.90376%2C0.60594%2C9.78%2C1.43307%2C14.67427%2C2.12079a2.15121%2C2.15121%2C0%2C0%2C0%2C1.28916-.38642%2C62.19946%2C62.19946%2C0%2C0%2C0%2C5.58934-3.64087c9.80875-7.72011%2C19.7092-15.335%2C29.27477-23.34821C76.51719%2C32.46928%2C81.17133%2C27.3583%2C86.09451%2C22.5685ZM35.438%2C77.60289c0.78633-.47448%2C1.05985-0.64088%2C1.33465-0.80509%2C3.31156-1.97912%2C4.85207-5.58271%2C7.47777-8.15569%2C2.94006-2.88106%2C1.59727-6.46883%2C2.27788-9.80576-1.75467%2C1.06441-3.199%2C2.37872-4.79462%2C3.47239A4.73058%2C4.73058%2C0%2C0%2C0%2C39.48551%2C66.848a61.7357%2C61.7357%2C0%2C0%2C1-.36034%2C6.48606l-0.71-.0127q-0.0421-4.065-.08418-8.12995l-0.74158-.04331C35.07765%2C68.83169%2C35.9811%2C73.104%2C35.438%2C77.60289Zm1.65883%2C2.162%2C0.32926%2C0.58464%2C13.47866-2.231%2C0.17875-.91946-7.91372-3.93387C41.05293%2C75.53087%2C39.07489%2C77.64788%2C37.09684%2C79.7649ZM47.63166%2C63.74326c3.03243-2.02956%2C4.58534-4.45464%2C3.17987-8.04958C47.13028%2C57.3011%2C47.65418%2C60.53284%2C47.63166%2C63.74326ZM52.452%2C58.708c2.4335-2.08218%2C4.13851-4.26464%2C4.19558-7.46676C52.57212%2C53.7927%2C52.48%2C53.95161%2C52.452%2C58.708ZM34.97965%2C67.30345l-1.08673-.01836q0.06805%2C4.243.13608%2C8.486L34.57173%2C75.772ZM58.34989%2C52.2446l2.59179-3.77812C58.10739%2C48.87677%2C58.44463%2C50.6879%2C58.34989%2C52.2446Z%22%2F%3E%3Cpath%20fill%3D%22black%22%20d%3D%22M44.54337%2C61.13142q-0.21871%2C3.42743-.43744%2C6.85484l-0.77013-.0242%2C0.12187-6.86489Z%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
-          mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%226%2014%2089%2072%22%3E%3Cpath%20fill%3D%22black%22%20d%3D%22M94%2C16.34987a35.96441%2C35.96441%2C0%2C0%2C1-1.17345%2C4.75562c-2.362%2C6.03586-4.89411%2C12.005-7.269%2C18.03595-2.95019%2C7.49181-5.74065%2C15.04686-8.72441%2C22.525-2.57943%2C6.46473-5.37927%2C12.84172-7.93592%2C19.31507-0.25144.63664%2C0.518%2C1.67646%2C0.87467%2C2.70564-1.06212.56089-2.014-.04554-3.325-0.76657-1.99875-1.09928-4.4886-1.27782-6.55617-2.28579-3.75516-1.83071-7.462-1.35022-11.314-.57944-5.48882%2C1.09829-11.01889%2C1.9905-16.97629%2C3.04986a36.13741%2C36.13741%2C0%2C0%2C1%2C.14963-5.2716c0.62678-3.6179.86549-7.18842-.38633-10.7a2.073%2C2.073%2C0%2C0%2C0-1.37066-1.09532c-4.57413-.81062-9.15712-1.58111-13.75458-2.2451-1.66253-.24011-3.3717-0.15237-5.059-0.22847a4.26607%2C4.26607%2C0%2C0%2C1-1.60107-.17137C8.35083%2C62.79766%2C7.18835%2C62.06774%2C6%2C61.3911a16.26113%2C16.26113%2C0%2C0%2C1%2C2.66685-2.17156c5.85177-3.01209%2C11.75661-5.921%2C17.63662-8.8784%2C11.34155-5.7044%2C22.7031-11.36973%2C34.00868-17.1446%2C7.55816-3.86068%2C15.024-7.90178%2C22.55115-11.82371%2C3.46869-1.80736%2C6.98535-3.5227%2C10.48026-5.27975ZM43.7608%2C71.65867l23.33483%2C9.99458c7.73864-19.713%2C15.38615-39.19388%2C23.03364-58.67475C72.83981%2C37.24124%2C58.18863%2C53.96477%2C43.7608%2C71.65867ZM86.09451%2C22.5685l-0.26573-.2934c-2.19.856-4.414%2C1.63519-6.56172%2C2.58672-2.91464%2C1.29131-5.84891%2C2.57355-8.63327%2C4.11525-3.85134%2C2.13248-7.48905%2C4.65569-11.36662%2C6.73484-5.54833%2C2.97507-11.21474%2C5.73246-16.85992%2C8.52371-7.28951%2C3.60426-14.616%2C7.13352-21.91033%2C10.72819C16.83%2C56.77088%2C13.19918%2C58.65108%2C9.552%2C60.4982l0.11564%2C0.55952a14.6907%2C14.6907%2C0%2C0%2C0%2C2.2728.52586c2.83108%2C0.20977%2C5.68661.19165%2C8.49833%2C0.53909%2C4.90376%2C0.60594%2C9.78%2C1.43307%2C14.67427%2C2.12079a2.15121%2C2.15121%2C0%2C0%2C0%2C1.28916-.38642%2C62.19946%2C62.19946%2C0%2C0%2C0%2C5.58934-3.64087c9.80875-7.72011%2C19.7092-15.335%2C29.27477-23.34821C76.51719%2C32.46928%2C81.17133%2C27.3583%2C86.09451%2C22.5685ZM35.438%2C77.60289c0.78633-.47448%2C1.05985-0.64088%2C1.33465-0.80509%2C3.31156-1.97912%2C4.85207-5.58271%2C7.47777-8.15569%2C2.94006-2.88106%2C1.59727-6.46883%2C2.27788-9.80576-1.75467%2C1.06441-3.199%2C2.37872-4.79462%2C3.47239A4.73058%2C4.73058%2C0%2C0%2C0%2C39.48551%2C66.848a61.7357%2C61.7357%2C0%2C0%2C1-.36034%2C6.48606l-0.71-.0127q-0.0421-4.065-.08418-8.12995l-0.74158-.04331C35.07765%2C68.83169%2C35.9811%2C73.104%2C35.438%2C77.60289Zm1.65883%2C2.162%2C0.32926%2C0.58464%2C13.47866-2.231%2C0.17875-.91946-7.91372-3.93387C41.05293%2C75.53087%2C39.07489%2C77.64788%2C37.09684%2C79.7649ZM47.63166%2C63.74326c3.03243-2.02956%2C4.58534-4.45464%2C3.17987-8.04958C47.13028%2C57.3011%2C47.65418%2C60.53284%2C47.63166%2C63.74326ZM52.452%2C58.708c2.4335-2.08218%2C4.13851-4.26464%2C4.19558-7.46676C52.57212%2C53.7927%2C52.48%2C53.95161%2C52.452%2C58.708ZM34.97965%2C67.30345l-1.08673-.01836q0.06805%2C4.243.13608%2C8.486L34.57173%2C75.772ZM58.34989%2C52.2446l2.59179-3.77812C58.10739%2C48.87677%2C58.44463%2C50.6879%2C58.34989%2C52.2446Z%22%2F%3E%3Cpath%20fill%3D%22black%22%20d%3D%22M44.54337%2C61.13142q-0.21871%2C3.42743-.43744%2C6.85484l-0.77013-.0242%2C0.12187-6.86489Z%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
+          -webkit-mask: url("data:image/svg+xml,${sendPlane}") center / contain no-repeat;
+          mask: url("data:image/svg+xml,${sendPlane}") center / contain no-repeat;
         }
         html.tianshu-dsh-context .tianshu-dsh-send:disabled::before,
         html.tianshu-dsh-context .tianshu-dsh-send[aria-busy='true']::before {
@@ -339,6 +348,18 @@ window.__ModuleLoader__.load({
         [data-ts-file-preview]:is(:hover, :focus-visible) {
           outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px;
         }
+        .ts-reply-files { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+        .ts-reply-files button {
+          display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 8px 12px;
+          border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; cursor: pointer;
+          color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); font: inherit;
+        }
+        .ts-reply-files svg { flex: none; color: var(--dsw-alias-brand-primary); }
+        .ts-reply-files span { overflow-wrap: anywhere; text-align: left; }
+        .ts-reply-files button:is(:hover, :focus-visible) {
+          border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-interactive-bg-hover);
+        }
+        [data-ts-output] { cursor: pointer; color: var(--dsw-alias-brand-primary); text-decoration: underline; text-underline-offset: 3px; }
         @media (max-width: 480px), (max-height: 420px) {
           .ts-source-preview header, .ts-source-preview footer, .ts-source-preview nav { padding: 8px 12px; gap: 4px; }
         }
@@ -947,7 +968,15 @@ window.__ModuleLoader__.load({
         download.href = objectUrl = URL.createObjectURL(file.slice(0, file.size, 'application/octet-stream'))
         const actions = [download]
         const documentFile = /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(file.name)
-        const ref = item.part?.attachment || runtime.get('conversation').fileUploads.getSnapshot()[item.id]?.file
+        const uploads = runtime.get('conversation').fileUploads
+        const upload = uploads.getSnapshot()[item.id]
+        let ref = item.part?.attachment || upload?.file
+        if (documentFile && upload?.status === 'uploading') {
+          state.textContent = '上传完成后将在右侧打开…'
+          await waitForUploads(uploads, [item.id], AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]))
+          if (!dialog.open) return
+          ref = uploads.getSnapshot()[item.id]?.file
+        }
         const sidebar = runtime.get('sidebarRight')
         let open
         if (sidebar && ref && !item.image && !/\.html?$/i.test(file.name)) {
@@ -980,8 +1009,8 @@ window.__ModuleLoader__.load({
           const footer = document.createElement('footer')
           footer.append(...actions)
           dialog.append(footer)
-          state.textContent = !file.size ? '文件为空' : documentFile && open
-            ? '可在侧栏查看文档。' : '此文件无法直接显示，可下载后查看。'
+          state.textContent = !file.size ? '文件为空' : !documentFile ? '此文件无法直接显示，可下载后查看。'
+            : open ? '正在右侧打开文档…' : '文档上传完成后可在右侧查看。'
           if (file.size && documentFile) open?.click()
           return
         }
@@ -1044,6 +1073,77 @@ window.__ModuleLoader__.load({
           root.removeEventListener('keydown', activate, true)
         }
       }, [sessionId, messageId])
+    }
+
+    // 只使用本轮成功写入或明确交付的文件，路径不从回复文字推断。
+    function replyFiles(deliverables) {
+      const files = new Map()
+      for (const { path } of deliverables?.produced || []) files.set(path, false)
+      for (const { path } of deliverables?.presented || []) files.set(path, true)
+      const items = []
+      const names = new Map()
+      for (const [path, presented] of files) {
+        if (typeof path !== 'string' || !path.startsWith('/ai/') || /[\\\x00-\x1f]/.test(path)) continue
+        const parts = path.slice(4).split('/')
+        if (parts.some(part => !part || part === '.' || part === '..')) continue
+        const name = parts.at(-1)
+        names.set(name, (names.get(name) || 0) + 1)
+        items.push({ path, name, presented })
+      }
+      return items.map(item => ({ ...item, label: names.get(item.name) > 1 ? item.path : item.name }))
+    }
+
+    function ReplyFiles({ turn, openFile }) {
+      const anchor = React.useRef(null)
+      const data = turn.data.get('deliverables')
+      const files = React.useMemo(() => replyFiles(data), [data])
+      const number = turn.turn
+      React.useLayoutEffect(() => {
+        const flow = anchor.current?.closest('[data-chat-flow]')
+        if (!flow || !Number.isInteger(number)) return
+        const paths = new Map(files.flatMap(file => [[file.path, file.path], [file.label, file.path]]))
+        // 原生 Markdown 链接和代码引用保留原交互。仅为独立的纯文件名补充操作，
+        // 不改写正文、代码块或 React 的文本节点。
+        const selector = '[data-chat-flow-kind="assistant-step"][data-chat-turn="' + number + '"] [data-text-interaction-source]'
+        const nodes = []
+        const controller = new AbortController()
+        for (const block of flow.querySelectorAll(selector)) {
+          if (block.closest('[data-streaming], [data-turn-process-member], [data-turn-process-inline]')) continue
+          for (const node of block.querySelectorAll('strong, em, code, p, li, td')) {
+            if (node.childElementCount || node.closest('button, a, pre, [role=button]') || node.matches('[role], [tabindex]')) continue
+            const path = paths.get(node.textContent.trim())
+            if (!path) continue
+            node.dataset.tsOutput = ''
+            node.setAttribute('role', 'button')
+            node.tabIndex = 0
+            const activate = event => {
+              if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return
+              event.preventDefault()
+              event.stopPropagation()
+              openFile(path)
+            }
+            node.addEventListener('click', activate, { signal: controller.signal })
+            node.addEventListener('keydown', activate, { signal: controller.signal })
+            nodes.push(node)
+          }
+        }
+        return () => {
+          controller.abort()
+          for (const node of nodes) {
+            node.removeAttribute('data-ts-output')
+            node.removeAttribute('role')
+            node.removeAttribute('tabindex')
+          }
+        }
+      }, [number, files, openFile])
+      if (!files.length) return null
+      // present 已由官方插件生成卡片。只为没有交付卡片的写入结果提供文件名按钮。
+      const pending = files.filter(file => !file.presented)
+      return h(React.Fragment, null, h('span', { hidden: true, ref: anchor }),
+        pending.length > 0 && h('div', { className: 'ts-reply-files', role: 'group', 'aria-label': '本轮文件' },
+          ...pending.map(({ path, label }) => h('button', {
+            key: path, type: 'button', title: '在右侧打开 ' + path, onClick: () => openFile(path),
+          }, h(Icon, { name: 'page' }), h('span', null, label)))))
     }
 
     function waitForUploads(store, ids, signal) {
@@ -1484,6 +1584,9 @@ window.__ModuleLoader__.load({
           return h(React.Fragment, null, h('span', { ref: anchor, hidden: true }),
             window.parent !== window && h(TianshuContextControls, props))
         }))
+        ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+          name: 'conversation.chat.turnTail', id: 'dsh-tianshu-reply-files', order: 30,
+        }, ReplyFiles))
         ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
           name: 'conversation.chat.user-actions',
           id: 'dsh-tianshu-history-edit',

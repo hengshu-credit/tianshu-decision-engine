@@ -8,6 +8,7 @@ const workspaceTools = [
   ['tool-fs', '@deepseek-ai/dsh-tool-fs'],
   ['tool-fs-search', '@deepseek-ai/dsh-tool-fs-search', { sampleOverCapGlobResults: false }],
   ['tool-bash', '@deepseek-ai/dsh-tool-bash'],
+  ['present', '@deepseek-ai/dsh-tool-present'],
   ['tool-jobs', '@deepseek-ai/dsh-tool-jobs'],
   ['tool-plugin-manager', '@deepseek-ai/dsh-plugin-manager/tools'],
 ]

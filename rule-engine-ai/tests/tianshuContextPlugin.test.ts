@@ -67,9 +67,10 @@ test('官方预设保留各自的原生工作流，文件和命令走工作区�
     const ids = rows.map((row: {id: string}) => row.id)
     assert.ok(!ids.includes('time-context'), name)
     assert.ok(!rows.some((row: {name: string}) => row.name === '@deepseek-ai/dsh-time-context'), name)
-    for (const id of ['tool-bash', 'tool-fs', 'tool-fs-search', 'tool-plugin-manager']) {
+    for (const id of ['tool-bash', 'tool-fs', 'tool-fs-search', 'tool-plugin-manager', 'present']) {
       assert.equal(ids.filter((value: string) => value === id).length, 1)
     }
+    assert.equal(rows.find((row: {id: string}) => row.id === 'present').name, '@deepseek-ai/dsh-tool-present')
     assert.ok(!ids.some((value: string) => ['agent-instructions', 'skill-filesystem', 'tool-cordis'].includes(value)))
     if (name === 'standard') assert.ok(ids.includes('planning') && ids.includes('delegation') && ids.includes('tool-schedule'))
     if (name === 'ptc') assert.ok(ids.includes('tool-registry-ptc'))

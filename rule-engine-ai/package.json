@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node src/worker.ts",
+    "office:check": "node src/officePreviewRuntime.mjs",
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit --allowImportingTsExtensions --skipLibCheck --strict --target es2023 --module nodenext src/worker.ts tests/worker.test.ts"
   },
@@ -40,6 +41,7 @@
     "@deepseek-ai/dsh-web-app": "0.3.0-rc.3",
     "@deepseek-ai/dsh-web-fetch-http": "0.3.0-rc.3",
     "@deepseek-ai/dsh-workspace": "0.3.0-rc.3",
+    "@deepseek-ai/libreoffice-kit": "0.2.5",
     "@deepseek-ai/schemastery": "3.20.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@tianshu/dsh-sftp-directory-picker": "file:packages/tianshu-sftp-directory-picker",
