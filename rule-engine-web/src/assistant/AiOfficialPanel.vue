@@ -71,6 +71,8 @@ const themeVariableMap = {
   '--dsw-alias-label-on-brand': '--tianshu-brand-foreground',
   '--dsw-alias-font-family': '--tianshu-font-family',
   '--dsw-alias-font-variation': '--tianshu-font-variation',
+  ...Object.fromEntries(['size', 'thumb', 'thumb-vertical', 'thumb-solid', 'track', 'hover-shadow', 'active-shadow']
+    .map(name => ['--tianshu-scrollbar-' + name, '--tianshu-scrollbar-' + name])),
 }
 
 function nativeOrigin() {
@@ -103,18 +105,32 @@ function onContextMessage(event) {
   }))
 }
 
-function readThemeSnapshot() {
-  const root = document.documentElement
-  const computed = getComputedStyle(root)
-  const vars = Object.fromEntries(
+function readThemeVars(element) {
+  const computed = getComputedStyle(element)
+  return Object.fromEntries(
     Object.entries(themeVariableMap)
       .map(([target, source]) => [target, computed.getPropertyValue(source).trim()])
       .filter(([, value]) => value),
   )
-  return {
-    font: engineFontFace(),
-    colorScheme: root.dataset.theme === 'dark' ? 'dark' : 'light',
-    vars,
+}
+
+function readThemeSnapshot() {
+  const root = document.documentElement
+  const colorScheme = root.dataset.theme === 'dark' ? 'dark' : 'light'
+  const vars = readThemeVars(root)
+  // 复用主题样式表生成另一套表面与文字色，不改动控制台偏好，也不触发全局主题切换。
+  const probe = document.createElement('span')
+  probe.hidden = true
+  probe.dataset.themePalette = ''
+  probe.dataset.theme = colorScheme === 'dark' ? 'light' : 'dark'
+  document.body.append(probe)
+  try {
+    const alternate = readThemeVars(probe)
+    // 品牌前景色由天枢根据当前主色计算，不使用样式表里的初始值。
+    alternate['--dsw-alias-label-on-brand'] = vars['--dsw-alias-label-on-brand']
+    return { font: engineFontFace(), colorScheme, vars, alternate }
+  } finally {
+    probe.remove()
   }
 }
 

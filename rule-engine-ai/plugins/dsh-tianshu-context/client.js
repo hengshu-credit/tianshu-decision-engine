@@ -20,6 +20,9 @@ window.__ModuleLoader__.load({
       '--dsw-alias-font-family', '--dsw-alias-font-variation',
       '--dsw-alias-bg-layer-3', '--dsw-alias-bg-module-platform', '--dsw-alias-label-tertiary',
       '--dsw-alias-border-l3', '--dsw-alias-border-l4', '--dsw-alias-label-disabled',
+      '--tianshu-scrollbar-size', '--tianshu-scrollbar-thumb', '--tianshu-scrollbar-thumb-vertical',
+      '--tianshu-scrollbar-thumb-solid', '--tianshu-scrollbar-track',
+      '--tianshu-scrollbar-hover-shadow', '--tianshu-scrollbar-active-shadow',
     ]
 
     let engineFace, faceKey
@@ -37,9 +40,16 @@ window.__ModuleLoader__.load({
       }).catch(() => { if (faceKey === next) faceKey = '' })
     }
 
-    function applyThemeSnapshot(snapshot) {
-      const vars = snapshot?.vars
-      if (!vars || typeof vars !== 'object') return
+    let hostTheme
+    function applyThemeSnapshot() {
+      const snapshot = hostTheme
+      if (!snapshot?.vars) return
+      // 仅嵌入时将 system 解析为天枢明暗。偏好读取、选择和持久化仍由原生设置负责。
+      const preference = runtime?.get('theme')?.getTheme().preference
+      const fixed = preference === 'dark' || preference === 'light'
+      const useAlternate = fixed && preference !== snapshot.colorScheme && snapshot.alternate != null
+      const vars = useAlternate ? snapshot.alternate : snapshot.vars
+      if (typeof vars !== 'object') return
       for (const key of themeKeys) {
         const value = String(vars[key] || '').trim()
         if (value) {
@@ -52,7 +62,8 @@ window.__ModuleLoader__.load({
       const labelOnBrand = String(vars['--dsw-alias-label-on-brand'] || '').trim()
       if (brand) document.documentElement.style.setProperty('--tianshu-dsh-brand-primary', brand)
       if (labelOnBrand) document.documentElement.style.setProperty('--tianshu-dsh-label-on-brand', labelOnBrand)
-      const dark = snapshot.colorScheme === 'dark'
+      const dark = (useAlternate ? preference : snapshot.colorScheme) === 'dark'
+      document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
       document.documentElement.classList.toggle('tianshu-dsh-dark', dark)
       document.body.toggleAttribute('data-ds-dark-theme', dark)
       document.documentElement.dataset.tianshuDshTheme = 'tianshu'
@@ -66,6 +77,9 @@ window.__ModuleLoader__.load({
           --dsh-font-family-text: var(--dsw-alias-font-family);
           --dsw-font-family: var(--dsw-alias-font-family);
           --dsw-font-family-brand: var(--dsw-alias-font-family);
+          /* 设置项沿用 Harness 的三档选择和键盘行为，明暗与强调色由天枢提供。 */
+          --dsw-alias-appearance-selected-fill: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-1));
+          --dsw-alias-appearance-selected-border: color-mix(in srgb, var(--dsw-alias-brand-primary) 76%, var(--dsw-alias-label-primary));
           color: var(--dsw-alias-label-primary);
           background-color: var(--dsw-alias-bg-base);
         }
@@ -87,6 +101,8 @@ window.__ModuleLoader__.load({
         html.tianshu-dsh-context.tianshu-dsh-dark { color-scheme: dark; }
         html.tianshu-dsh-context:not(.tianshu-dsh-dark) { color-scheme: light; }
         html.tianshu-dsh-context.tianshu-dsh-dark body {
+          --dsw-specific-bubble: color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, var(--dsw-alias-bg-layer-1));
+          --dsw-specific-bubble-highlight: color-mix(in srgb, var(--dsw-alias-brand-primary) 26%, var(--dsw-alias-bg-layer-1));
           --dsw-specific-sidebar-fill: var(--dsw-alias-bg-layer-1);
           --dsw-specific-input-major: var(--dsw-alias-bg-layer-1);
           --dsw-specific-selector: var(--dsw-alias-bg-layer-2);
@@ -97,6 +113,65 @@ window.__ModuleLoader__.load({
           --dsw-alias-interactive-bg-hover-solid: var(--dsw-alias-interactive-bg-hover);
           --dsw-specific-sidebar-nav-item-active: var(--dsw-alias-interactive-bg-selected);
           --dsw-specific-sidebar-nav-item-active-accent: var(--dsw-alias-interactive-bg-selected);
+        }
+        html.tianshu-dsh-context.tianshu-dsh-dark [data-message-bubble] {
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, var(--dsw-alias-border-l1));
+        }
+        html.tianshu-dsh-context button[class*="_themeCube"][aria-pressed] {
+          position: relative;
+          border: 1px solid var(--dsw-alias-border-l2);
+          border-radius: 12px;
+          color: var(--dsw-alias-label-primary);
+        }
+        html.tianshu-dsh-context button[class*="_themeCube"][aria-pressed="true"] {
+          background: var(--dsw-alias-appearance-selected-fill);
+          border-color: var(--dsw-alias-appearance-selected-border);
+          font-weight: 600;
+        }
+        html.tianshu-dsh-context button[class*="_themeCube"][aria-pressed="true"]::after {
+          content: '';
+          position: absolute;
+          inset-block-start: 10px;
+          inset-inline-end: 13px;
+          width: 6px;
+          height: 11px;
+          transform: rotate(45deg);
+          border: solid currentColor;
+          border-width: 0 2px 2px 0;
+        }
+        html.tianshu-dsh-context button[class*="_themeCube"][aria-pressed]:focus-visible {
+          outline: 2px solid var(--dsw-alias-appearance-selected-border);
+          outline-offset: 2px;
+        }
+        /* Harness 的滚动条变量只接受纯色。保留组件自己的隐藏、留白和定位规则。 */
+        html[data-tianshu-dsh-theme] body {
+          --dsh-scrollbar-width: var(--tianshu-scrollbar-size, 5px);
+          --dsw-alias-scrollbar-bg-l1: var(--tianshu-scrollbar-thumb-solid, var(--dsw-alias-brand-primary));
+          --dsw-alias-scrollbar-bg-l2: var(--dsw-alias-scrollbar-bg-l1);
+          --dsw-alias-scrollbar-hover-l1: var(--dsw-alias-scrollbar-bg-l1);
+          --dsw-alias-scrollbar-hover-l2: var(--dsw-alias-scrollbar-bg-l1);
+        }
+        @supports not selector(::-webkit-scrollbar) {
+          html[data-tianshu-dsh-theme] * {
+            scrollbar-color: var(--dsh-scrollbar-thumb) var(--tianshu-scrollbar-track, transparent);
+          }
+        }
+        html[data-tianshu-dsh-theme] ::-webkit-scrollbar-track,
+        html[data-tianshu-dsh-theme] ::-webkit-scrollbar-corner {
+          background: var(--tianshu-scrollbar-track, transparent);
+        }
+        html[data-tianshu-dsh-theme] ::-webkit-scrollbar-thumb {
+          background: var(--tianshu-scrollbar-thumb-vertical, var(--dsh-scrollbar-thumb)) content-box;
+          border-radius: 0;
+        }
+        html[data-tianshu-dsh-theme] ::-webkit-scrollbar-thumb:horizontal {
+          background: var(--tianshu-scrollbar-thumb, var(--dsh-scrollbar-thumb)) content-box;
+        }
+        html[data-tianshu-dsh-theme] ::-webkit-scrollbar-thumb:hover {
+          box-shadow: var(--tianshu-scrollbar-hover-shadow);
+        }
+        html[data-tianshu-dsh-theme] ::-webkit-scrollbar-thumb:active {
+          box-shadow: var(--tianshu-scrollbar-active-shadow);
         }
         /* DockKit 用 Markdown 标签色绘制选中页签，限制在页签栏内，保留正文的代码标记颜色。 */
         html.tianshu-dsh-context.tianshu-dsh-dark [data-dockkit-strip] {
@@ -349,7 +424,8 @@ window.__ModuleLoader__.load({
       const message = event.data
       if (!message || message.channel !== channel) return
       if (message.type === 'theme-sync') {
-        applyThemeSnapshot(message.theme)
+        hostTheme = message.theme
+        applyThemeSnapshot()
         return
       }
       if (typeof message.requestId !== 'string') return
@@ -1172,7 +1248,11 @@ window.__ModuleLoader__.load({
         runtime = ctx
         registerMessageTags(ctx)
         installUiCustomization()
-        if (window.parent !== window) window.parent.postMessage({ channel, type: 'ready' }, '*')
+        if (window.parent !== window) {
+          // 等原生 ThemePresenter 应用字号和基础色板后，再同步天枢的语义色。
+          ctx.on('theme/change', () => queueMicrotask(applyThemeSnapshot))
+          window.parent.postMessage({ channel, type: 'ready' }, '*')
+        }
         if (window.parent !== window) ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
           id: 'dsh-tianshu-context',

@@ -35,6 +35,16 @@ test.beforeEach(async ({ page }) => {
   await expect(editor(frame)).toBeEditable()
 })
 
+async function switchTheme(page, label, accent) {
+  await button(page, 'testuser的账户菜单').click()
+  await page.getByRole('menuitem', { name: '主题设置' }).click()
+  const drawer = page.getByRole('dialog', { name: '主题设置' })
+  await button(drawer, label).click()
+  if (accent) await drawer.locator(`[data-accent="${accent}"]`).click()
+  await button(drawer, '保存设置').click()
+  await expect(drawer).toBeHidden()
+}
+
 test('DSH 保留原生插件入口，账号菜单跳过反馈，输入区和文件及终端页签跟随明暗主题', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 960 })
   const f = frameOf(page)
@@ -63,15 +73,7 @@ test('DSH 保留原生插件入口，账号菜单跳过反馈，输入区和文�
 
   const card = f.locator('[data-composer-card]').first()
   const light = await card.evaluate(el => getComputedStyle(el).backgroundColor)
-  async function switchTheme(label) {
-    await button(page, 'testuser的账户菜单').click()
-    await page.getByRole('menuitem', { name: '主题设置' }).click()
-    const drawer = page.getByRole('dialog', { name: '主题设置' })
-    await button(drawer, label).click()
-    await button(drawer, '保存设置').click()
-    await expect(drawer).toBeHidden()
-  }
-  await switchTheme('夜间模式')
+  await switchTheme(page, '夜间模式')
   const [surface, active] = await page.evaluate(() => {
     const probe = document.createElement('span')
     document.body.append(probe)
@@ -95,9 +97,15 @@ test('DSH 保留原生插件入口，账号菜单跳过反馈，输入区和文�
   await expect(f.locator('[data-sidebar-terminal]')).toBeVisible()
   await expect(selected).toContainText(/bash|pwsh|powershell|cmd\.exe|终端/i)
   await expect(selected).toHaveCSS('background-color', active)
+  const terminal = f.locator('.xterm:visible')
+  await terminal.locator('textarea.xterm-helper-textarea').focus()
+  await page.keyboard.type('pwd')
+  await page.keyboard.press('Enter')
+  // 不能只检查页签，服务未注册时仍然会显示一个终端页签。
+  await expect(terminal.locator('.xterm-rows')).toContainText(/\/ai\s*\$\s*pwd\s*\/ai\s*\/ai\s*\$/)
   await button(f, '收起右侧边栏').click()
   await expect(button(f, '打开右侧边栏')).toBeVisible()
-  await switchTheme('白天模式')
+  await switchTheme(page, '白天模式')
   await expect(card).toHaveCSS('background-color', light)
 })
 
@@ -129,6 +137,95 @@ async function ask(frame, text, turn) {
   await expect(button(frame, '编辑并重发')).toHaveCount(turn)
   await expect(frame.getByText('已完成', { exact: true })).toHaveCount(turn)
 }
+
+test('从更多进入创造模式，原生插件预设可创建会话并预填草稿', async ({ page }) => {
+  const f = frameOf(page)
+  await button(f.locator('[data-slot="sidebar"]'), '更多').click()
+  await f.getByText('创建你的插件', { exact: true }).click()
+  await expect(f.getByText('创造模式', { exact: true })).toBeVisible()
+  await expect(editor(f)).toContainText('创建一个带左侧栏入口的 DSH 插件')
+  await expect(f.getByText(/新建会话失败|agent-preset\/invalid/)).toHaveCount(0)
+})
+
+async function contrast(element) {
+  return element.evaluate(el => {
+    // 由浏览器将 color-mix、rgb 等统一转换成 sRGB，再计算文字相对背景的对比度。
+    const ctx = document.createElement('canvas').getContext('2d')
+    function luminance(color) {
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+      const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, v => {
+        const c = v / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+      })
+      return r * 0.2126 + g * 0.7152 + b * 0.0722
+    }
+    const style = getComputedStyle(el)
+    const bg = luminance(style.backgroundColor)
+    const fg = luminance(style.color)
+    return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05)
+  })
+}
+
+test('助手外观切换沿用天枢色板，跟随系统恢复同步，夜间问题气泡清晰可读', async ({ page }) => {
+  const f = frameOf(page)
+  await ask(f, '夜间问题背景检查', 1)
+  const bubble = f.locator('[data-message-bubble]').first()
+  const body = f.locator('body')
+  const day = await body.evaluate(el => getComputedStyle(el).backgroundColor)
+  await switchTheme(page, '夜间模式')
+  const night = await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(night).not.toBe(day)
+  await button(f, '账号菜单').click()
+  await f.getByRole('menuitem').filter({ hasText: '设置' }).click()
+  await f.getByText('通用设置', { exact: true }).first().click()
+  for (const [name, color] of [['浅色', day], ['深色', night], ['跟随系统', night]]) {
+    const choice = button(f, name)
+    await choice.click()
+    await expect(choice).toHaveAttribute('aria-pressed', 'true')
+    await expect(body).toHaveCSS('background-color', color)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    expect(await contrast(choice)).toBeGreaterThanOrEqual(4.5)
+    expect(await choice.evaluate(el => getComputedStyle(el, '::after').content)).not.toBe('none')
+  }
+  await page.keyboard.press('Escape')
+  await expect(bubble).toBeVisible()
+  await expect(bubble).toHaveCSS('box-shadow', /inset/)
+  expect(await contrast(bubble)).toBeGreaterThanOrEqual(4.5)
+  await switchTheme(page, '白天模式')
+  await expect(body).toHaveCSS('background-color', day)
+  await expect(bubble).not.toHaveCSS('box-shadow', /inset/)
+})
+
+test('原生会话和设置滚动条随天枢切换纯色、渐变和日夜模式', async ({ page }) => {
+  const f = frameOf(page)
+  await ask(f, '滚动区域检查\n' + '展示一行内容\n'.repeat(48), 1)
+  const scroll = f.locator('[data-conversation-scroll]').first()
+  const appearance = target => target.evaluate(el => {
+    const style = part => getComputedStyle(el, '::-webkit-scrollbar' + part)
+    const thumb = style('-thumb')
+    return [thumb.backgroundColor, thumb.backgroundImage, style('-track').backgroundColor, style('').width]
+  })
+  await switchTheme(page, '白天模式', 'THEME_BLUE')
+  const solid = await appearance(page.locator('body'))
+  expect(solid[1]).toBe('none')
+  await expect.poll(() => appearance(scroll)).toEqual(solid)
+  await scroll.hover()
+  const start = await scroll.evaluate(el => el.scrollTop)
+  await page.mouse.wheel(0, start > 0 ? -300 : 300)
+  await expect.poll(() => scroll.evaluate(el => el.scrollTop)).not.toBe(start)
+  await switchTheme(page, '夜间模式', 'PEACH_PINK_GRADIENT')
+  const gradient = await appearance(page.locator('body'))
+  expect(gradient[1]).toContain('linear-gradient(')
+  expect(gradient[2]).not.toBe(solid[2])
+  await expect.poll(() => appearance(scroll)).toEqual(gradient)
+  await button(f, '账号菜单').click()
+  await f.getByRole('menuitem').filter({ hasText: '设置' }).click()
+  await f.getByText('通用设置', { exact: true }).first().click()
+  const options = f.getByText('跟随系统', { exact: true }).locator('xpath=ancestor::*[contains(@class,"_options")][1]')
+  expect(await options.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  expect(await appearance(options)).toEqual(gradient)
+})
 
 test('从中间问题分支，保留原附件、后续记录及底部草稿，刷新后仍可切换', async ({ page }) => {
   test.setTimeout(90000)

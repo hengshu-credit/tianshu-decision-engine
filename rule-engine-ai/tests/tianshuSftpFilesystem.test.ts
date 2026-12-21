@@ -91,6 +91,13 @@ test('原生文件系统把工作根映射到个人 SFTP /ai', async () => {
     }
     assert.equal(await command(['bash', '-c', 'echo hi > note.txt; pwd; cat note.txt']), '/ai\nhi\n')
     assert.equal(files.get('ai/note.txt')?.toString(), 'hi\n')
+    // 终端控制器走交互式入口，验证回显之外的执行结果来自同一个账户工作区。
+    const terminal = await shell.spawnTerminal({ argv: ['bash', '-i'], cwd: root, cols: 80, rows: 24 })
+    let output = ''
+    terminal.output.on('data', chunk => { output += chunk })
+    await terminal.write('pwd; cat note.txt\rexit\r')
+    assert.equal((await terminal.done).exitCode, 0)
+    assert.match(output, /\r\n\/ai\r\nhi\r\n/)
     await command(['tianshu-sftp', 'read-only', 'bash', '-c', 'echo no > note.txt'])
     assert.equal(files.get('ai/note.txt')?.toString(), 'hi\n')
     assert.doesNotMatch(await command(['bash', '-c', 'env']), /test-token|TIANSHU_AI_NATIVE|DSH_HOME/)
