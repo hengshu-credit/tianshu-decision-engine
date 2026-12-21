@@ -408,6 +408,7 @@ public class RuleModelVarParser {
                     for (int j = 0; j < dims.size(); j++) {
                         JSONObject dim = dims.getJSONObject(j);
                         OperandDependencyCollector.collect(dim.getJSONObject("operand"), result.getInputCodes());
+                        OperandDependencyCollector.collect(dim.getJSONObject("subScoreOperand"), result.getOutputCodes());
                         if (dim.containsKey("varCode") && !dim.getString("varCode").isEmpty()) {
                             result.getInputCodes().add(dim.getString("varCode"));
                         }

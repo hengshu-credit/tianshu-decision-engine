@@ -660,6 +660,7 @@ function advancedScoreGroupNode(item, index) {
   const children = (group.dimensions || []).map((dimension, dimensionIndex) => {
     const dim = dimensionNode(dimension, dimensionIndex, 'score')
     dim.kind = 'score-dimension'
+    if (dimension.subScoreOperand) dim.fields.push(referenceField('subScoreOperand', '子分赋值字段', dimension.subScoreOperand))
     dim.children = (dimension.rules || []).map((rule, ruleIndex) => {
       const conditions = (rule.conditions || []).map((condition, conditionIndex) => conditionNode(condition, conditionIndex, 'score.' + index + '.' + dimensionIndex + '.' + ruleIndex + '.' + conditionIndex))
       return semanticNode('score-rule', '评分规则 ' + (ruleIndex + 1), {

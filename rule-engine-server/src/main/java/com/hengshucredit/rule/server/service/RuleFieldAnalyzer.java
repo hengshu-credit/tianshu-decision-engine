@@ -173,7 +173,9 @@ public class RuleFieldAnalyzer {
             return resolveScriptFields(definitionId, modelJson, projectId);
         }
         List<RuleDefinitionInputField> inputFields = extractInputFields(modelJson, modelType);
-        List<RuleDefinitionOutputField> outputFields = extractOutputFields(modelJson, modelType);
+        Map<RuleDefinitionOutputField, JSONObject> subScores = new IdentityHashMap<>();
+        List<RuleDefinitionOutputField> outputFields = "SCORE_ADV".equalsIgnoreCase(modelType)
+                ? extractOutputFields(modelJson, modelType, subScores) : extractOutputFields(modelJson, modelType);
         Map<String, RuleDefinitionInputField> existingInputFieldMap = definitionId == null
                 ? Collections.emptyMap() : getExistingInputFieldMap(definitionId);
         Map<String, FieldRef> explicitRefMap = collectExplicitRefs(modelJson);
@@ -193,8 +195,15 @@ public class RuleFieldAnalyzer {
         Set<RuleDefinitionOutputField> localRuleCallOutputs =
                 Collections.newSetFromMap(new IdentityHashMap<>());
         for (RuleDefinitionOutputField field : outputFields) {
-            applyExplicitRef(field, explicitRefMap);
-            enrichFieldFromMeta(field, varMetaMap);
+            JSONObject subScore = subScores.get(field);
+            if (subScore == null) {
+                if (!"SCORE_ADV".equalsIgnoreCase(modelType) || field.getVarId() == null) {
+                    applyExplicitRef(field, explicitRefMap);
+                }
+                enrichFieldFromMeta(field, varMetaMap);
+            } else {
+                resolveSubScore(field, subScore, varMetaMap);
+            }
             preparedOutputFields.add(field);
         }
         for (RuleDefinitionOutputField field : ruleCallFields.getOutputFields()) {
@@ -3036,6 +3045,11 @@ public class RuleFieldAnalyzer {
      * @return 可供规则输出映射的字段列表
      */
     public List<RuleDefinitionOutputField> extractOutputFields(String modelJson, String modelType) {
+        return extractOutputFields(modelJson, modelType, new IdentityHashMap<>());
+    }
+
+    private List<RuleDefinitionOutputField> extractOutputFields(String modelJson, String modelType,
+            Map<RuleDefinitionOutputField, JSONObject> subScores) {
         List<RuleDefinitionOutputField> fields = new ArrayList<>();
         JSONObject model = JSON.parseObject(modelJson);
         if (model == null) return fields;
@@ -3091,6 +3105,7 @@ public class RuleFieldAnalyzer {
             if (ScorecardLevelCompiler.isEnabled(model)) {
                 applyResultVarMetadata(ScorecardLevelCompiler.getTarget(model), fields);
             }
+            if ("SCORE_ADV".equals(type)) addSubScoreOutputs(model, fields, subScores);
         }
 
         return fields;
@@ -3834,11 +3849,52 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 将复杂评分卡的结果变量加入输出候选。
-     *
-     * @param model 解析后的设计器模型对象
-     * @param outputVars 接收本模型实际写入的字段名
+     * 子分使用操作数携带的类型和主键。按当前锚点脚本名拼回相对路径，不能把对象本身当作数值子分。
      */
+    private void resolveSubScore(RuleDefinitionOutputField field, JSONObject target,
+            Map<String, Map<String, Object>> metadata) {
+        String suffix = target.getString("relativePath");
+        if (suffix == null || suffix.isEmpty()) {
+            enrichFieldFromMeta(field, metadata);
+            return;
+        }
+        Map<String, Object> anchor = findMetaById(field.getVarId(), field.getRefType(), metadata);
+        if (anchor != null && anchor.get("scriptName") instanceof String root && !root.isBlank()) {
+            field.setScriptName(root + suffix);
+        }
+    }
+
+    /** 子分在总分和等级之间，直接使用选中的引用。不能按可能已经过期的展示编码去重或回绑。 */
+    private void addSubScoreOutputs(JSONObject model, List<RuleDefinitionOutputField> fields,
+            Map<RuleDefinitionOutputField, JSONObject> subScores) {
+        JSONArray groups = model.getJSONArray("dimensionGroups");
+        if (groups == null) return;
+        int index = Math.max(0, fields.size() - (ScorecardLevelCompiler.isEnabled(model) ? 1 : 0));
+        for (int g = 0; g < groups.size(); g++) {
+            JSONArray dimensions = groups.getJSONObject(g).getJSONArray("dimensions");
+            if (dimensions == null) continue;
+            for (int d = 0; d < dimensions.size(); d++) {
+                JSONObject target = dimensions.getJSONObject(d).getJSONObject("subScoreOperand");
+                if (target == null) continue;
+                String path = firstNonBlank(target.getString("code"), target.getString("value"));
+                if (path == null) continue;
+                RuleDefinitionOutputField field = new RuleDefinitionOutputField();
+                field.setScriptName(path);
+                field.setFieldName(path);
+                field.setFieldLabel(firstNonBlank(target.getString("label"), path));
+                field.setFieldType(firstNonBlank(target.getString("valueType"), "NUMBER"));
+                field.setVarId(target.getLong("refId"));
+                field.setRefType(normalizeRefType(target.getString("refType")));
+                field.setStatus(1);
+                field.setCreateTime(LocalDateTime.now());
+                fields.add(index++, field);
+                subScores.put(field, target);
+            }
+        }
+        for (int i = 0; i < fields.size(); i++) fields.get(i).setSortOrder(i);
+    }
+
+    /** 收集复杂评分卡的总分和可选等级。 */
     private void extractOutputFromAdvancedScorecard(JSONObject model, Set<String> outputVars) {
         extractConfiguredVar(model.getJSONObject("resultVar"), outputVars);
         if (ScorecardLevelCompiler.isEnabled(model)) {

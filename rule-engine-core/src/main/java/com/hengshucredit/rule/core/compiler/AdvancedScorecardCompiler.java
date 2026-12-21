@@ -68,6 +68,7 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
             script.append(resCode).append(" = ").append(initialScore).append(";\n");
             LinkedHashSet<String> outVars = new LinkedHashSet<>();
             outVars.add(resCode);
+            AdvancedScorecardFields fields = new AdvancedScorecardFields(varContext);
 
             if (dimensionGroups != null) {
                 for (int g = 0; g < dimensionGroups.size(); g++) {
@@ -82,16 +83,23 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
                         JSONObject dim = dimensions.getJSONObject(d);
                         String dimLabel = dim.getString("varLabel");
                         JSONArray rules = dim.getJSONArray("rules");
-                        if (rules == null || rules.isEmpty()) continue;
+                        JSONObject subScoreOperand = dim.getJSONObject("subScoreOperand");
+                        String subScoreCode = null;
+                        if (subScoreOperand != null) {
+                            String path = "$.dimensionGroups[" + g + "].dimensions[" + d + "].subScoreOperand";
+                            try {
+                                subScoreCode = fields.register(subScoreOperand, resCode, path);
+                            } catch (IllegalArgumentException e) {
+                                return AdvancedScorecardFields.error(path, e.getMessage());
+                            }
+                            outVars.add(subScoreCode);
+                        }
+                        if (rules == null || rules.isEmpty()) {
+                            if (subScoreCode != null) script.append(subScoreCode).append(" = 0;\n");
+                            continue;
+                        }
                         double groupWeight = readWeight(group, "groupWeight");
                         double dimensionWeight = readWeight(dim, "dimensionWeight");
-                        JSONObject subScoreOperand = dim.getJSONObject("subScoreOperand");
-                        String subScoreCode = subScoreOperand == null
-                                ? null : OperandCompiler.compile(subScoreOperand, varContext);
-                        if (subScoreCode != null && subScoreCode.trim().isEmpty()) {
-                            throw new IllegalArgumentException("子分赋值字段不能为空");
-                        }
-                        if (subScoreCode != null) outVars.add(subScoreCode);
 
                         String dimScoreVar = "_dim_" + g + "_" + d;
                         script.append(dimScoreVar).append(" = 0;\n");
@@ -124,6 +132,8 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
             }
 
             String levelVar = ScorecardLevelCompiler.append(script, model, resCode, varContext);
+            CompileResult issue = fields.validate(model, levelVar);
+            if (issue != null) return issue;
             if (levelVar != null) outVars.add(levelVar);
             RuleScriptResultCollector.prependOutputNullInits(script, outVars);
             RuleScriptResultCollector.appendResultMapReturn(script, outVars);

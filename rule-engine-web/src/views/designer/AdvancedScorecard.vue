@@ -192,6 +192,8 @@
               :functions="projectFunctions"
               :selected-vars="selectedVarPickerOptions"
               :value="dim.subScoreOperand"
+              expected-type="NUMBER"
+              :data-validation-path="`$.dimensionGroups[${gi}].dimensions[${di}].subScoreOperand`"
               :allowed-kinds="writeOperandKinds"
               writable-only
               placeholder="选择子分赋值字段"
@@ -222,6 +224,9 @@
             />
           </div>
 
+          <p v-if="subScoreErrors.has(dim)" class="subscore-error" role="alert">
+            {{ subScoreErrors.get(dim) }}
+          </p>
           <!-- 规则表格 -->
           <table class="rule-table" v-if="dim.rules && dim.rules.length">
             <thead>
@@ -553,6 +558,7 @@ import {
   compileOperand,
   createLiteralOperand,
   inferOperandType,
+  operandChildren,
   operandFromReferenceFields,
   syncOperandReference,
 } from '@/utils/operand'
@@ -616,6 +622,45 @@ export default {
   name: 'AdvancedScorecard',
   mixins: [varPickerMixin, ruleDraftMixin],
   computed: {
+    // 页面只按稳定引用提醒，服务端编译时再核对解析后的脚本路径与父子路径。
+    subScoreErrors() {
+      const model = this.model
+      const key = op => op?.refId != null && op.refType && op.versionMode !== 'FIXED'
+        ? JSON.stringify([op.refType, String(op.refId), op.relativePath || '']) : null
+      const inputs = new Set()
+      const read = op => {
+        const id = key(op)
+        if (id) inputs.add(id)
+        operandChildren(op).forEach(read)
+      }
+      const total = key(model.resultVar?.operand)
+      const level = model.thresholds?.length ? key(model.levelVar?.operand) : null
+      if (level) model.thresholds.forEach(row => thresholdOperandKeys.forEach(name => read(row[name])))
+      const dimensions = (model.dimensionGroups || []).flatMap(group => group.dimensions || [])
+      for (const dim of dimensions) {
+        read(dim.operand)
+        for (const rule of dim.rules || []) {
+          for (const condition of rule.conditions || []) {
+            read(condition.leftOperand)
+            read(condition.rightOperand)
+          }
+        }
+      }
+      const seen = new Set()
+      const errors = new Map()
+      for (const dim of dimensions) {
+        const target = dim.subScoreOperand
+        if (!target) continue
+        const id = key(target)
+        if (id && id === total) errors.set(dim, '子分不能与总分使用同一字段')
+        else if (id && id === level) errors.set(dim, '子分不能与等级使用同一字段')
+        else if (inputs.has(id)) errors.set(dim, '子分不能覆盖评分卡输入字段')
+        else if (seen.has(id)) errors.set(dim, '子分字段已被其他维度使用')
+        else if (target.valueType && inferOperandType(target) !== 'NUMBER') errors.set(dim, '请选择数值类型的子分字段')
+        if (id) seen.add(id)
+      }
+      return errors
+    },
     totalDimensions() {
       return this.model.dimensionGroups.reduce(
         (sum, g) => sum + (g.dimensions || []).length,
@@ -1268,6 +1313,13 @@ export default {
   justify-content: center;
   flex-shrink: 0;
   font-weight: bold;
+}
+.subscore-error {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--tianshu-danger-text);
+  background: var(--tianshu-danger-bg);
+  font-size: 13px;
 }
 .dim-subscore-label {
   color: var(--tianshu-text-tertiary);

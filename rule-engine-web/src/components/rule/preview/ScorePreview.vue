@@ -68,6 +68,13 @@
         <tfoot v-if="resultRow && !levelRows.length"><tr><th :colspan="advanced ? 9 : 6">{{ resultRow.dimension }}</th><td>{{ resultRow.subtotalDisplay }}</td></tr></tfoot>
       </table>
     </div>
+    <section v-if="subScores.length" class="score-parts" aria-label="各维度原始子分">
+      <strong>未加权子分</strong>
+      <span v-for="part in subScores" :key="part.index">
+        {{ part.label }} → <content-reference :value="part.operand" :mode="running ? 'trace' : 'configuration'" wrap />
+        <b v-if="running">{{ part.value ?? '未记录' }}</b>
+      </span>
+    </section>
     <section v-if="levelRows.length" class="level-summary" aria-label="等级判定">
       <h4>等级判定 <span v-if="!levelCode">未启用</span>
         <span v-else>{{ levelCode }}<template v-if="running"> · {{ output?.[levelCode] ?? resultRow?.subtotalDisplay ?? '未记录' }}</template></span>
@@ -166,6 +173,16 @@ export default {
     resultName() { return this.resultField?.code || this.resultField?.varCode || '总分' },
     terms() { return scoreTerms(this.rows, this.advanced, this.running) },
     visibleTerms() { return this.terms.filter(term => term.dimensions.length) },
+    subScores() {
+      if (!this.advanced) return []
+      return (this.definitionModel.dimensionGroups || []).flatMap((group, gi) =>
+        (group.dimensions || []).flatMap((dim, di) => {
+          const operand = dim.subScoreOperand
+          if (!operand) return []
+          const index = (gi + 1) + '.' + (di + 1)
+          return [{ index, label: dim.varLabel || '维度 ' + index, operand, value: this.output?.[operand.code || operand.value] }]
+        }))
+    },
     levelCode() {
       const field = normalizeScorecardLevelVar(this.definitionModel)
       return field.operand?.code || field.varCode
@@ -290,6 +307,9 @@ export default {
 </script>
 
 <style scoped>
+.score-parts, .score-parts > span { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.score-parts { gap: 12px; padding: 12px; background: var(--tianshu-bg-soft); }
+.score-parts b { color: var(--tianshu-primary-text); }
 .level-summary { margin: 12px 0; border: 1px solid var(--tianshu-border-subtle); border-radius: 6px; }
 .level-summary h4 { margin: 0; padding: 10px 12px; background: var(--tianshu-bg-soft); }
 .level-summary h4 span { margin-left: 12px; color: var(--tianshu-primary-text); }
