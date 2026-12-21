@@ -12,6 +12,17 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url))
 const variablesFile = normalizePath(path.resolve(projectRoot, 'src/styles/variables.scss'))
 const elementOverrideFile = normalizePath(path.resolve(projectRoot, 'src/styles/element-override.scss'))
 
+// DSH 以浏览器 origin 拼接固定回调路径。先于 SPA 回退处理，避免启动第二个控制台。
+function serveDshCallback(server) {
+  server.middlewares.use((req, res, next) => {
+    if (req.url.split('?')[0] === '/oauth/callback') {
+      req.url = '/oauth/callback/index.html'
+      res.setHeader('Cache-Control', 'no-store')
+    }
+    next()
+  })
+}
+
 // 使用现有 /assets/ 长缓存与 JSON gzip。原 public 路径仍供旧版页面使用。
 const publicDir = path.join(projectRoot, 'public')
 function versionedPublicAssets() {
@@ -55,6 +66,11 @@ export default defineConfig(({ mode, command }) => {
     },
     plugins: [
       vue(),
+      {
+        name: 'dsh-login-callback',
+        configureServer: serveDshCallback,
+        configurePreviewServer: serveDshCallback,
+      },
       {
         name: 'dashboard-china-child-maps-dev',
         apply: 'serve',

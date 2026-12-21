@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>DeepSeek 登录 · 天枢</title>
+  <style>
+    body { margin: 0; display: grid; min-height: 100vh; place-items: center; font: 16px/1.7 system-ui, sans-serif; color: #1d2942; background: #f2f5fa; }
+    main { margin: 20px; padding: 24px 32px; background: white; border-radius: 16px; }
+    h1 { margin: 0 0 12px; font-size: 20px; }
+    p { margin: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>DeepSeek 登录</h1>
+    <p role="status">正在确认登录结果…</p>
+  </main>
+  <script type="module">
+    const params = new URLSearchParams(location.search)
+    history.replaceState(null, '', location.pathname)
+    const message = document.querySelector('[role="status"]')
+
+    async function completeLogin() {
+      const code = params.get('code')
+      const state = params.get('state')
+      if (params.has('error') || params.getAll('code').length !== 1 || !code ||
+          params.getAll('state').length !== 1 || !/^[\w-]{43}$/.test(state)) return false
+
+      // 与工作台共用登录会话。只取当前账户的同源代理路径，不转发实例令牌或回调附带的其他参数。
+      const options = { mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(45000) }
+      const response = await fetch('/api/rule/ai/plugins/native', options)
+      if (!response.ok) return false
+      const result = await response.json()
+      if (!result.success || !result.data?.url) return false
+      const native = new URL(result.data.url, location.origin)
+      if (native.origin !== location.origin || !/^\/dsh-native\/\d{4,5}\/$/.test(native.pathname)) return false
+
+      // DSH 自行校验 state 并换取凭据。只有成功才重定向到平台完成页，失败也可能返回 200。
+      const query = new URLSearchParams({ code, state })
+      const callback = await fetch(native.pathname + 'oauth/callback?' + query, { ...options, redirect: 'manual' })
+      return callback.type === 'opaqueredirect'
+    }
+
+    if (await completeLogin().catch(() => false)) {
+      message.textContent = '登录已完成。请关闭此标签页，返回原页面继续使用。'
+      window.close()
+    } else {
+      message.textContent = '未能确认登录结果。请返回原页面查看登录状态，若仍在等待，请取消后重新登录。'
+    }
+  </script>
+</body>
+</html>

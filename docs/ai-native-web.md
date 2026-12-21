@@ -27,6 +27,14 @@
 
 同步发布 `rule-engine-server`、前端和 `rule-engine-ai` 下的 `src/`、`plugins/`、`packages/`、`package.json` 和锁文件。在 AI 运行时目录执行 `npm ci`，使用其声明支持的 Node 版本。启动覆盖层通过禁用原 provider 并插入适配器完成替换，保留用户的 profile 配置。升级 Harness 时用 `--dump-config` 确认原文件、附件和子进程 provider 已被替换，再实测原生工具和前端。
 
+## DeepSeek 账号登录回调
+
+从工作台或业务侧栏发起登录后，保留原标签页，在新标签页完成授权。登录结果会交回原来的 Harness 会话，原页面无需刷新。若使用“复制登录链接”，请在同一浏览器的同一账户下打开。浏览器可能不允许自动关闭手动打开的标签页，看到完成提示后即可关闭。
+
+当前随包的 DSH 0.3.0-rc.3 只接受带端口的本机 HTTP 回调来源（如 `http://localhost:9090`）。远程 HTTPS 访问仍受此限制，可使用 API Key。登录失败或链接过期时，在原页取消等待后重新登录。
+
+**已有 Docker 部署升级**需同时更新前端 `dist/` 和 Web 容器的 `docker/nginx/default.conf` 中两条登录回调规则。日常更新会保留原网关配置，请核对生效配置。根路径 `/oauth/callback` 必须直接返回 `oauth/callback/index.html`，不能跳转到目录或控制台首页。`/dsh-native/<端口>/oauth/callback` 须透传原 Host 和查询参数。自定义代理也应避免在日志中记录这两个地址的查询串。
+
 ## 本地 Docker
 
 本地 Compose 为 server 发布 `18760-18769` 端口。原生页面按账户 ID 选择端口，账户 1 使用 `18761`。`TIANSHU_DSH_NATIVE_BIND_HOST` 留空时会自动选择容器的非回环 IPv4 地址。

@@ -39,5 +39,19 @@ test('所有 Nginx server 入口都保留 Office Viewer WebSocket 升级头', ()
 
 test('dsh 原生页面转发保留外部 Host 端口', () => {
   const nginx = readFileSync(new URL('../../../docker/nginx/default.conf', import.meta.url), 'utf8')
-  assert.match(nginx, /location ~ \^\/dsh-native\/[\s\S]*?proxy_set_header Host \$http_host;/)
+  assert.match(nginx, /location ~ \^\/dsh-native\/[^\n]*\?<dsh_path>[^}]*proxy_set_header Host \$http_host;/)
+})
+
+test('DSH 登录回调直接返回独立页面，授权码转发保留 Host 和查询串且不记访问日志', () => {
+  const nginx = readFileSync(new URL('../../../docker/nginx/default.conf', import.meta.url), 'utf8')
+  const page = nginx.match(/location = \/oauth\/callback \{([^}]+)\}/)?.[1] ?? ''
+  assert.match(page, /try_files \/oauth\/callback\/index\.html =404;/)
+  assert.match(page, /access_log off;/)
+  const routes = nginx.split('location ~ ^/dsh-native/')
+  // Nginx 按顺序选中第一个匹配的正则 location，通用转发不能抢先匹配授权回调。
+  const callback = routes[1]?.split('}')[0] ?? ''
+  assert.ok(callback.startsWith('(?<dsh_port>1876[0-9])/oauth/callback$'))
+  assert.match(callback, /access_log off;/)
+  assert.match(callback, /proxy_set_header Host \$http_host;/)
+  assert.match(callback, /proxy_pass http:\/\/server:\$dsh_port\/oauth\/callback\$is_args\$args;/)
 })

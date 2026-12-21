@@ -169,7 +169,9 @@ function addApiFixtures(target, fixtures) {
 
 function resolveDistFile(pathname) {
   const decoded = decodeURIComponent(pathname)
-  const relativePath = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '')
+  const relativePath = decoded === '/' || decoded === '/oauth/callback'
+    ? path.join(decoded.slice(1), 'index.html')
+    : decoded.replace(/^\/+/, '')
   const absolutePath = path.resolve(distRoot, relativePath)
   const rootPrefix = `${distRoot}${path.sep}`
   if (absolutePath !== distRoot && !absolutePath.startsWith(rootPrefix)) return null
