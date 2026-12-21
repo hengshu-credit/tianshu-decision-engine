@@ -1,6 +1,6 @@
 <template>
   <div class="threshold-list" :class="{ 'is-compact': compact, 'is-readonly': readOnly }">
-    <div v-for="(threshold, index) in thresholds" :key="index" class="threshold-item" :data-validation-path="`$.thresholds[${index}]`">
+    <div v-for="(threshold, index) in thresholds" :key="draftsFor(threshold).key" class="threshold-item" :data-validation-path="`$.thresholds[${index}]`">
       <div class="thresh-color-bar" :style="{ background: thresholdColor(index) }" />
       <div v-if="readOnly" class="thresh-range">{{ thresholdCondition(threshold) }}</div>
       <div v-else class="thresh-range">
@@ -21,7 +21,7 @@
               </el-select>
               <el-input-number v-if="mode(threshold, side.key) === 'number'" :model-value="threshold[side.key]"
                 :aria-label="'等级 ' + (index + 1) + ' ' + side.label" size="small" :controls="false"
-                :min="side.key === 'max' && threshold.min != null ? threshold.min : -Infinity"
+                :min="side.key === 'max' ? minimumForUpperBound(threshold) : -Infinity"
                 @update:model-value="$emit('change-' + side.key, threshold, $event)" />
               <operand-picker v-else-if="mode(threshold, side.key) === 'content'" :value="threshold[side.key + 'Operand']"
                 :vars="vars" :selected-vars="selectedVars" :functions="functions" expected-type="NUMBER"
@@ -61,6 +61,12 @@ const THRESHOLD_COLORS = [
   '#52c41a', 'var(--el-color-primary)', '#fa8c16', '#f5222d', '#722ed1', '#13c2c2', '#eb2f96',
 ]
 
+const boundKeys = side => [side, side + 'Mode', side + 'Operand', side + 'Infinite']
+const conditionKeys = ['operator', 'nullOperand', 'rangeBoundary', ...boundKeys('min'), ...boundKeys('max')]
+
+// 保留原本缺省的属性，切回旧配置时不额外写入默认值，避免误报未保存修改。
+const snapshot = (row, keys) => Object.fromEntries(keys.map(key => [key, row[key]]))
+
 export default {
   name: 'ScoreThresholdEditor',
   components: { OperandPicker },
@@ -70,39 +76,71 @@ export default {
     functions: { type: Array, default: () => [] },
     thresholds: { type: Array, required: true }, compact: Boolean, readOnly: Boolean },
   emits: ['change', 'change-min', 'change-max', 'remove'],
-  data: () => ({ ElIconDelete: markRaw(ElIconDelete), sides: [
-    { key: 'min', name: '下界', label: '最小分数', infinity: '负无穷' },
-    { key: 'max', name: '上界', label: '最大分数', infinity: '正无穷' },
-  ] }),
+  data: () => ({
+    ElIconDelete: markRaw(ElIconDelete),
+    drafts: markRaw(new WeakMap()),
+    sides: [
+      { key: 'min', name: '下界', label: '最小分数', infinity: '负无穷' },
+      { key: 'max', name: '上界', label: '最大分数', infinity: '正无穷' },
+    ],
+  }),
   methods: {
     thresholdCondition,
+    // 临时输入只跟随当前编辑器里的等级对象，不进入 modelJson、引用收集或其他版本。
+    draftsFor(row) {
+      if (!this.drafts.has(row)) {
+        this.drafts.set(row, { key: Symbol(), initialBoundary: row.rangeBoundary, operators: {}, min: {}, max: {} })
+      }
+      return this.drafts.get(row)
+    },
+    minimumForUpperBound(row) {
+      // 切走期间下界可能已调整。重新挂载输入框时不能把旧上界自动改成新下界。
+      if (row.min == null || (row.max != null && row.max < row.min)) return -Infinity
+      return row.min
+    },
+    storedBoundary(row, boundary) {
+      const initial = this.draftsFor(row).initialBoundary
+      return boundary === '[)' && initial == null ? initial : boundary
+    },
     mode(row, side) {
       if (row[side + 'Infinite']) return 'infinite'
       return row[side + 'Operand'] || row[side + 'Mode'] === 'content' ? 'content' : 'number'
     },
     setOperator(row, operator) {
-      if (operator === 'range') {
-        this.$emit('change', row, { operator, nullOperand: null, min: 0, max: 50 })
-      } else {
-        this.$emit('change', row, { operator, min: null, max: null, minOperand: null, maxOperand: null,
-          minMode: null, maxMode: null, minInfinite: false, maxInfinite: false, rangeBoundary: '[)' })
-      }
+      const current = row.operator || 'range'
+      if (current === operator) return
+      const drafts = this.draftsFor(row).operators
+      drafts[current] = snapshot(row, conditionKeys)
+      const next = drafts[operator] || (operator === 'range'
+        ? { operator, min: 0, max: 50 }
+        : { operator, nullOperand: row.nullOperand ?? null })
+      this.$emit('change', row, snapshot(next, conditionKeys))
     },
     setMode(row, side, mode) {
-      const patch = { [side + 'Infinite']: mode === 'infinite', [side + 'Mode']: mode,
-        [side + 'Operand']: null, [side]: null }
-      if (mode === 'infinite') {
-        const boundary = row.rangeBoundary || '[)'
-        patch.rangeBoundary = side === 'min' ? '(' + boundary[1] : boundary[0] + ')'
+      const current = this.mode(row, side)
+      if (current === mode) return
+      const drafts = this.draftsFor(row)[side]
+      const edges = [...(row.rangeBoundary || '[)')]
+      const index = side === 'min' ? 0 : 1
+      drafts[current] = { fields: snapshot(row, boundKeys(side)), edge: edges[index] }
+      const saved = drafts[mode]
+      const fields = saved?.fields || {
+        [side + 'Infinite']: mode === 'infinite', [side + 'Mode']: mode, [side + 'Operand']: null, [side]: null,
       }
-      this.$emit('change', row, patch)
+      // 只恢复正在切换的一侧，保留另一侧在此期间的开闭调整。
+      edges[index] = mode === 'infinite' ? '()'[index] : saved?.edge ?? edges[index]
+      this.$emit('change', row, { ...fields, rangeBoundary: this.storedBoundary(row, edges.join('')) })
     },
     setOperand(row, key, operand) {
       if (operand && inferOperandType(operand) !== 'NUMBER') {
         this.$message.warning('等级条件只能选择数值类型的内容')
         return
       }
-      this.$emit('change', row, { [key]: operand || null })
+      const patch = { [key]: operand || null }
+      // 从上一档继承的端点可能只带 operand。清空字段后仍保持在内容模式。
+      if (!operand && key === 'minOperand') patch.minMode = 'content'
+      if (!operand && key === 'maxOperand') patch.maxMode = 'content'
+      this.$emit('change', row, patch)
     },
     closed(row, side) {
       if (row[side + 'Infinite']) return false
@@ -112,7 +150,7 @@ export default {
     toggle(row, side) {
       const [left, right] = row.rangeBoundary || '[)'
       const rangeBoundary = side === 'min' ? (left === '[' ? '(' : '[') + right : left + (right === ']' ? ')' : ']')
-      this.$emit('change', row, { rangeBoundary })
+      this.$emit('change', row, { rangeBoundary: this.storedBoundary(row, rangeBoundary) })
     },
     thresholdColor(index) { return THRESHOLD_COLORS[index % THRESHOLD_COLORS.length] },
   },

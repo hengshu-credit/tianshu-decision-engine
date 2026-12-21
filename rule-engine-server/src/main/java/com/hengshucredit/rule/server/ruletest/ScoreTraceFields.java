@@ -55,6 +55,10 @@ final class ScoreTraceFields {
         if (spec.isEmpty()) return;
         number(out,"points",spec,"score",0);
         if (!advanced) number(out,"weight",spec,"weight",1);
+        if (advanced && spec.containsKey("conditionRoot")) {
+            TraceNodeFields.describe(out, spec, List.of());
+            return;
+        }
         List<?> clauses = advanced ? (spec.get("conditions") instanceof List<?> c ? c : List.of()) : List.of(spec);
         if (clauses.size() > 64) return;
         List<Map<String,Object>> conditions = new ArrayList<>();

@@ -106,11 +106,19 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
 
                         for (int r = 0; r < rules.size(); r++) {
                             JSONObject rule = rules.getJSONObject(r);
-                            JSONArray conditions = rule.getJSONArray("conditions");
                             double score = rule.getDoubleValue("score");
 
                             script.append(r == 0 ? "if (" : " else if (");
-                            appendConditions(script, conditions, varContext);
+                            if (rule.containsKey("conditionRoot")) {
+                                try {
+                                    script.append(compileScoreCondition(rule.getJSONObject("conditionRoot"), varContext));
+                                } catch (IllegalArgumentException e) {
+                                    String path = "$.dimensionGroups[" + g + "].dimensions[" + d + "].rules[" + r + "].conditionRoot";
+                                    return CompileResult.fail("复杂评分卡编译失败: " + e.getMessage(), path);
+                                }
+                            } else {
+                                appendConditions(script, rule.getJSONArray("conditions"), varContext);
+                            }
                             script.append(") {\n    ");
                             script.append(dimScoreVar).append(" = ").append(score).append(";\n}");
                         }
@@ -145,6 +153,16 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
     }
 
 
+
+    /** 空根组保留旧评分卡的无条件档位语义，非空树和嵌套空组按公共规则严格校验。 */
+    private static String compileScoreCondition(JSONObject root, VarContext context) {
+        if (root != null && "group".equals(root.getString("type"))
+                && root.get("children") instanceof JSONArray children && children.isEmpty()
+                && ("AND".equals(root.getString("op")) || "OR".equals(root.getString("op")))) {
+            return "true";
+        }
+        return ConditionCompiler.compileRequired(root, context);
+    }
 
     /**
      * 将结构化条件数组拼接为 QLExpress 表达式

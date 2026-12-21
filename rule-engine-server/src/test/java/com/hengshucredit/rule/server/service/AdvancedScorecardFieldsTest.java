@@ -20,6 +20,21 @@ public class AdvancedScorecardFieldsTest {
              ]}]}
             """;
 
+    @Test public void nestedGroupsCollectBothOperandsAndIgnoreObsoleteFlatConditions() {
+        var model = JSON.parseObject(MODEL);
+        var first = model.getJSONArray("dimensionGroups").getJSONObject(0).getJSONArray("dimensions")
+                .getJSONObject(0).getJSONArray("rules").getJSONObject(0);
+        first.put("conditionRoot",JSON.parseObject("""
+                {"type":"group","op":"OR","children":[{"type":"group","op":"AND","children":[
+                 {"type":"leaf","operator":">","leftOperand":{"kind":"REFERENCE","refType":"DATA_OBJECT","refId":7,"code":"customer.limit"},
+                  "rightOperand":{"kind":"REFERENCE","refType":"VARIABLE","refId":8,"code":"minimum"}}]}]}
+                """));
+        var json = model.toJSONString();
+        var inputs = new RuleFieldAnalyzer().extractDirectModelInputFields(json,"SCORE_ADV");
+        assertEquals(List.of("DATA_OBJECT:7","VARIABLE:8"),inputs.stream().map(f -> f.getRefType()+":"+f.getVarId()).toList());
+        assertEquals(Set.of("customer.limit","minimum"),new RuleModelVarParser().parse(json,"SCORE_ADV").getInputCodes());
+    }
+
     @Test public void exposesOnlyConfiguredOutputsWithStableIdentityAndType() {
         var analyzer = new RuleFieldAnalyzer();
         var fields = analyzer.extractOutputFields(MODEL,"SCORE_ADV");

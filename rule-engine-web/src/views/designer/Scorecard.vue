@@ -99,13 +99,10 @@
               :allowed-kinds="writeOperandKinds"
               writable-only
               placeholder="选择结果字段或路径"
-              width="200px"
+              width="100%"
               @input="onResultOperandSelect"
             />
           </div>
-          <span v-if="model.resultVar.varLabel" class="result-var-label">{{
-            model.resultVar.varLabel
-          }}</span>
         </div>
         <div class="base-config-item">
           <span class="base-config-label">等级赋值字段（可选）</span>
@@ -117,7 +114,7 @@
             :allowed-kinds="writeOperandKinds"
             writable-only
             placeholder="不选则仅输出分数"
-            width="220px"
+            width="100%"
             @input="setLevelOperand"
           />
         </div>
@@ -986,6 +983,16 @@ export default {
   align-items: center;
   gap: 8px;
 }
+.base-config-item:not(:first-child) {
+  flex: 1 1 430px;
+  min-width: 0;
+  max-width: 680px;
+}
+.base-config-item > .result-var-picker, .base-config-item > .operand-picker {
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 520px;
+}
 .base-config-label {
   font-size: 13px;
   color: var(--tianshu-text-secondary);
@@ -1002,11 +1009,6 @@ export default {
   &:hover {
     color: var(--el-color-primary);
   }
-}
-.result-var-label {
-  font-size: 12px;
-  color: var(--tianshu-text-tertiary);
-  margin-left: 4px;
 }
 .weight-summary {
   display: flex;

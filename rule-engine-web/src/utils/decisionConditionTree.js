@@ -13,6 +13,13 @@ export function createEmptyGroup(op = 'AND') {
   return { type: 'group', op, children: [] }
 }
 
+/** 旧复杂评分卡的条件按原顺序全部满足。只在编辑时归一化，版本预览保持快照原样。 */
+export function scoreConditionRoot(rule) {
+  if (rule.conditionRoot) return rule.conditionRoot.type === 'leaf'
+    ? { ...createEmptyGroup(), children: [rule.conditionRoot] } : rule.conditionRoot
+  return { ...createEmptyGroup(), children: (rule.conditions || []).map(item => ({ ...item, type: 'leaf' })) }
+}
+
 export function createEmptyActionItem() {
   return {
     targetOperand: null,

@@ -2,7 +2,73 @@ const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDesignerApiData } = require('./support/designerFixtures.cjs')
 
+async function selectThresholdOption(page, name, option) {
+  const combo = page.getByRole('combobox', { name, exact: true })
+  await page.locator('.threshold-item .el-select__wrapper').filter({ has: combo }).click()
+  const list = await combo.getAttribute('aria-controls')
+  await page.locator('#' + list).getByRole('option', { name: option, exact: true }).click()
+}
+
 for (const [route, id, prefix] of [['score', 106, 'sc'], ['score-adv', 108, 'asc']]) {
+  test(`${route} 等级选项往返恢复原值，保存只提交当前区间`, async ({ page }, testInfo) => {
+    const apiData = createDesignerApiData()
+    const base = `/api/rule/definition/${id}`
+    const initial = { min: 0, max: 60, result: 'E', resultOperand: { kind: 'LITERAL', value: 'E', valueType: 'STRING' } }
+    const draft = { id: 9004, definitionId: id, revisionNo: 1, state: 'DRAFT', lockVersion: 0,
+      modelJson: JSON.stringify({ resultVar: { varCode: 'score' }, levelVar: { varCode: 'grade' }, thresholds: [initial] }) }
+    apiData.set(`${base}/revisions`, [draft])
+    apiData.set(`${base}/revisions/9004`, draft)
+    apiData.set(`POST ${base}/designer/drafts`, ({ request }) => {
+      draft.modelJson = request.postDataJSON().modelJson
+      draft.lockVersion++
+      return { revision: draft, compileSuccess: true, issues: [] }
+    })
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    const { assertClean } = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+    await page.goto(`${origin}/#/designer/${route}/${id}?sourceType=REVISION&sourceId=9004`)
+    const rows = page.locator('.threshold-item')
+    const select = (field, option) => selectThresholdOption(page, '等级 1 ' + field, option)
+    const upper = page.getByRole('spinbutton', { name: '等级 1 最大分数', exact: true })
+    await expect(upper).toHaveValue('60')
+    await select('上界类型', '内容')
+    await select('上界类型', '数值')
+    await expect(upper).toHaveValue('60')
+    await expect(page.getByTestId('designer-info').getByRole('status')).toContainText('已加载，尚未修改')
+    await upper.fill('62.5')
+    await page.getByRole('button', { name: '等级 1 上界开区间' }).click()
+    await select('上界类型', '内容')
+    await rows.first().getByPlaceholder('选择上界数值').click()
+    const picker = page.getByRole('dialog', { name: '内容选择器', exact: true })
+    await picker.getByRole('textbox', { name: '搜索内容名称或编码' }).fill('income')
+    await picker.getByRole('row', { name: /收入.*income/ }).dblclick()
+    await select('上界类型', '正无穷')
+    await select('下界类型', '负无穷')
+    await select('判断方式', '为空')
+    await select('判断方式', '不为空')
+    await select('判断方式', '区间')
+    await expect(page.getByRole('button', { name: '等级 1 上界开区间' })).toBeDisabled()
+    await select('上界类型', '内容')
+    await expect(rows.first().getByPlaceholder('选择上界数值')).toHaveValue(/income/)
+    await select('上界类型', '数值')
+    await select('下界类型', '数值')
+    await expect(upper).toHaveValue('62.5')
+    await expect(page.getByRole('spinbutton', { name: '等级 1 最小分数' })).toHaveValue('0')
+    await expect(page.getByRole('button', { name: '等级 1 上界闭区间' })).toBeEnabled()
+    await expect(rows.first().locator('.thresh-result input').first()).toHaveValue(/E/)
+    await rows.first().screenshot({ path: testInfo.outputPath('restored-range.png') })
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await page.locator('[data-action="confirm-save"]').click()
+    await expect.poll(() => draft.lockVersion).toBe(1)
+    const saved = JSON.parse(draft.modelJson).thresholds[0]
+    expect(saved).toMatchObject({ min: 0, max: 62.5, rangeBoundary: '[]', resultOperand: initial.resultOperand })
+    expect(draft.modelJson).not.toContain('income')
+    await page.reload()
+    await expect(upper).toHaveValue('62.5')
+    await select('上界类型', '内容')
+    await expect(rows.first().getByPlaceholder('选择上界数值')).toHaveValue('')
+    assertClean()
+  })
+
   test(`${route} 等级区间的编辑、结果转换、保存重载和删除保持一致`, async ({ page }, testInfo) => {
     const apiData = createDesignerApiData()
     const base = `/api/rule/definition/${id}`
@@ -114,11 +180,7 @@ for (const [route, id, prefix] of [['score', 106, 'sc'], ['score-adv', 108, 'asc
     const { assertClean } = await installDistRoutes(page, { apiData })
     await page.goto(`http://tianshu.local/index.html#/designer/${route}/${id}?sourceType=REVISION&sourceId=9003`)
     const rows = page.locator('.threshold-item')
-    const select = async (name, option) => {
-      await rows.locator('.el-select__wrapper').filter({ has: page.getByRole('combobox', { name, exact: true }) }).click()
-      const list = await rows.getByRole('combobox', { name, exact: true }).getAttribute('aria-controls')
-      await page.locator('#' + list).getByRole('option', { name: option, exact: true }).click()
-    }
+    const select = (name, option) => selectThresholdOption(page, name, option)
     await page.getByRole('spinbutton', { name: '等级 1 最小分数' }).fill('-10')
     await select('等级 1 上界类型', '内容')
     await rows.first().getByPlaceholder('选择上界数值').click()

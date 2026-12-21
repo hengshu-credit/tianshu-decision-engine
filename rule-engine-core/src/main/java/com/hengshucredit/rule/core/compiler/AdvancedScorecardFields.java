@@ -57,15 +57,9 @@ final class AdvancedScorecardFields {
                 JSONArray rules = dim.getJSONArray("rules");
                 if (rules == null) continue;
                 for (int r = 0; r < rules.size(); r++) {
-                    JSONArray conditions = rules.getJSONObject(r).getJSONArray("conditions");
-                    if (conditions == null) continue;
-                    for (int i = 0; i < conditions.size(); i++) {
-                        JSONObject condition = conditions.getJSONObject(i);
-                        readField(condition, "leftOperand");
-                        if (!ConditionOperandCompiler.isNoValueOperator(condition.getString("operator"))) {
-                            read(condition.getJSONObject("rightOperand"));
-                        }
-                    }
+                    JSONObject rule = rules.getJSONObject(r);
+                    if (rule.containsKey("conditionRoot")) readCondition(rule.getJSONObject("conditionRoot"));
+                    else readConditions(rule.getJSONArray("conditions"));
                 }
             }
         }
@@ -100,6 +94,27 @@ final class AdvancedScorecardFields {
 
     static CompileResult error(String path, String message) {
         return CompileResult.fail("复杂评分卡编译失败: " + message, path);
+    }
+
+    private void readConditions(JSONArray nodes) {
+        if (nodes == null) return;
+        for (int i = 0; i < nodes.size(); i++) readCondition(nodes.getJSONObject(i));
+    }
+
+    private void readCondition(JSONObject node) {
+        if ("group".equals(node.getString("type"))) {
+            readConditions(node.getJSONArray("children"));
+            return;
+        }
+        readField(node, "leftOperand");
+        if (!ConditionOperandCompiler.isNoValueOperator(node.getString("operator"))) {
+            read(node.getJSONObject("rightOperand"));
+            if (node.getJSONObject("rightOperand") == null && "VAR".equals(node.getString("valueKind"))) {
+                String code = context == null ? node.getString("value")
+                        : context.resolveVar(node.getLong("_rightVarId"), node.getString("_rightRefType"), node.getString("value"));
+                if (code != null) inputs.add(code);
+            }
+        }
     }
 
     private void readField(JSONObject field, String key) {

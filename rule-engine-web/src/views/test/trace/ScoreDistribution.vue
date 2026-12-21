@@ -4,8 +4,8 @@
       <strong>{{ title }}</strong>
       <small>完整计分 {{ fmt(node.scoreCount) }} 次<template v-if="node.kind === 'rule' && node.scoreCount != null"> · 排除 {{ fmt(node.calls - node.scoreCount) }} 次</template></small>
     </div>
-    <div v-if="node.conditions" class="score-predicate">
-      <score-condition :conditions="node.conditions" />
+    <div v-if="node.conditions || node.predicate" class="score-predicate">
+      <score-condition v-if="node.conditions" :conditions="node.conditions" />
       <span v-if="node.points != null">原始分 {{ fmt(node.points) }}</span>
       <span v-if="node.weight != null">权重 {{ fmt(node.weight) }}</span>
     </div>
@@ -41,7 +41,8 @@
               </td>
               <td class="score-condition">
                 <button type="button" :title="label(dim) + ' · ' + label(band)" @click="emit('choose', band)">
-                  <score-condition v-if="band.conditions?.length" :conditions="band.conditions" />
+                  <trace-predicate v-if="band.predicate" :value="band.predicate" />
+                  <score-condition v-else-if="band.conditions?.length" :conditions="band.conditions" />
                   <template v-else>{{ label(dim) }}{{ band.conditions ? ' · 无条件' : dim !== band ? ' · ' + label(band) : '' }}</template>
                 </button>
                 <small v-if="band.unknown">未记录 {{ fmt(band.unknown) }}</small>
@@ -72,6 +73,7 @@
 </template>
 <script setup>
 import { computed } from 'vue'
+import TracePredicate from './TracePredicate.vue'
 import ScoreCondition from './ScoreCondition.vue'
 import { fmt, label } from './format'
 import TraceRate from './TraceRate.vue'
@@ -96,7 +98,7 @@ const rows = computed(() => {
   return out
 })
 const dimensions = computed(() => rows.value.filter(r => r.dimSpan).map(r => r.dim))
-const missing = computed(() => rows.value.some(r => r.band.points == null || !r.band.conditions || r.dim.weight == null || advanced.value && r.group.weight == null))
+const missing = computed(() => rows.value.some(r => r.band.points == null || (!r.band.conditions && !r.band.predicate) || r.dim.weight == null || advanced.value && r.group.weight == null))
 const balanced = computed(() => {
   const root = props.node
   if (!root.scoreCount || root.initialScore == null || root.avgScore == null || dimensions.value.some(d => d.scoreCount !== root.scoreCount || d.avgScore == null)) return false

@@ -36,6 +36,11 @@
               <span class="operand-type-recommendation">{{ manualTypeMode === 'AUTO' ? '自动推荐：' : '按你的选择：' }}{{ manualTypeLabel }}</span>
             </div>
             <template v-if="manualKind === 'PATH'">
+              <label class="operand-content-label">完整路径</label>
+              <el-input ref="manualInput" :model-value="manualInputText" aria-label="完整路径" clearable
+                placeholder="输入字段编码或完整路径，如 customer.profile.age"
+                @update:model-value="updateManualValue" @keydown.enter="onManualEnter" />
+              <p class="operand-manual-help">可直接输入完整路径，也可在下方选择来源。已声明的子字段按完整路径匹配。</p>
               <label class="operand-content-label">取值来源</label>
               <var-picker class="operand-path-source" :value="manualPathSource" :vars="manualReferences" :allowed-kinds="['REFERENCE']" operand-mode
                 :writable-only="writableOnly" :visible-tags="pickerVisibleTags" :selectable-tags="pickerSelectableTags"
@@ -53,7 +58,7 @@
             </template>
             <label class="operand-content-label">{{ manualKind === 'PATH' ? '子路径（可选）' : '阈值内容' }}</label>
             <monaco-editor v-if="manualKind === 'LITERAL'" ref="manualCode" :value="manualInputText" :language="manualJson ? 'json' : 'plaintext'" height="210px" :options="{ ariaLabel: '阈值内容', minimap: { enabled: false }, wordWrap: 'on', autoSurround: 'never', formatOnType: false, formatOnPaste: false }" @input="updateManualValue" @editor-ready="onManualEditorReady" />
-            <el-input v-else ref="manualInput" :model-value="manualSubpathInput" :disabled="!manualPathSource" placeholder="例如 customer.name、items[0].name" aria-label="子路径" clearable @update:model-value="updateSubpath" @keydown.enter="onManualEnter" />
+            <el-input v-else :model-value="manualSubpathInput" :disabled="!manualPathSource" placeholder="例如 customer.name、items[0].name" aria-label="子路径" clearable @update:model-value="updateSubpath" @keydown.enter="onManualEnter" />
             <p class="operand-manual-help">{{ manualKind === 'PATH' ? '留空取整个内容；只填写来源内部的路径，无需重复来源编码，也无需预先声明子字段。' : '手选类型优先；自动模式推荐可保留输入内容的类型，数值支持整数和小数。' }}</p>
             <div v-if="manualKind === 'PATH' && manualSubpathInput" class="operand-type-row">
               <label title="按实际返回值选择类型，用于比较和参数配置">结果类型</label>
@@ -496,12 +501,33 @@ export default {
       }
       this.saveManualDraft()
     },
-    resolveManualPath() {
+    resolveManualPath(options = this.manualReferences) {
       if (this.manualKind !== 'PATH') return
-      const source = this.manualOperand?.refId ? { ...this.manualOperand, value: this.manualInputText } : createPathOperand(this.manualInputText)
-      const result = resolvePathOperand(source, this.manualReferences)
-      this.manualOperand = result.operand
-      this.manualPathCandidates = result.candidates
+      // 每次都从完整输入重新匹配，避免逐字输入时被先匹配到的父对象锁定。
+      const pinned = this.manualOperand?.versionMode === 'FIXED' && this.manualOperand.refId != null
+      const source = pinned ? { ...this.manualOperand, value: this.manualInputText } : createPathOperand(this.manualInputText)
+      try {
+        this.manualError = ''
+        this.applyPathMatch(resolvePathOperand(source, options))
+      } catch (error) {
+        this.manualOperand = createPathOperand(this.manualInputText)
+        this.manualPathSource = null
+        this.manualSubpathInput = ''
+        this.manualPathCandidates = []
+        this.manualError = error.message
+      }
+    },
+    applyPathMatch({ operand, candidates }) {
+      const source = pathOperandSource(operand)
+      const suffix = source ? this.manualInputText.slice(source.code.length) : ''
+      this.manualOperand = operand
+      this.manualPathCandidates = candidates
+      this.manualPathSource = source
+      this.manualSubpathInput = suffix.replace(/^\./, '')
+      if (source && suffix) {
+        this.manualOperand = createRelativePathOperand(source, suffix, operand.pathValueType || this.expectedType || (this.writableOnly ? '' : 'ANY'))
+      }
+      this.loadPathDirectory()
     },
     selectPathSource(reference) {
       const sameSource = reference && this.manualPathSource && String(reference.refId) === String(this.manualPathSource.refId)
@@ -539,6 +565,7 @@ export default {
     },
     canSelectPathField(item) {
       const tags = fieldPickerTags(item)
+      if (this.writableOnly && [item.varSource, item.varObj?.varSource, item._ref?.varSource].includes('ENGINE')) return false
       return !item.disabled && canViewPickerItem(item) && matchesFieldTags(tags, this.pickerVisibleTags)
         && matchesFieldTags(tags, this.pickerSelectableTags) && (!this.writableOnly || tags.includes('write'))
     },
@@ -567,16 +594,14 @@ export default {
       this.updateSubpath(this.manualSubpathInput)
     },
     selectManualPathCandidate(candidate) {
-      const result = resolvePathOperand(createPathOperand(this.manualInputText), [candidate])
-      this.manualOperand = result.operand
-      this.manualPathCandidates = []
-      this.manualError = ''
+      this.resolveManualPath([candidate])
       this.saveManualDraft()
     },
     emitPathResolve(result) {
       $emit(this, 'path-resolve', { operand: cloneOperand(result.operand), candidates: result.candidates.slice() })
     },
     emitManualOperand() {
+      if (this.manualKind === 'PATH' && this.manualError && !this.manualOperand?.resolved) return false
       if (this.manualKind === 'PATH' && this.manualPathSource) {
         this.updateSubpath(this.manualSubpathInput)
         if (this.manualError) return false

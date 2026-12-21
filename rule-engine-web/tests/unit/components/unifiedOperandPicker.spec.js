@@ -219,6 +219,28 @@ describe('统一 OperandPicker', () => {
       expect(wrapper.emitted().input).toBeUndefined()
     } finally { wrapper.unmount() }
   })
+  test('完整路径可逐字输入，优先绑定已声明的对象子字段，限制类型和非法后缀', async () => {
+    const wrapper = mountPicker({ expectedType: 'NUMBER', writableOnly: true, vars: [
+      { _varId: 1, _refType: 'DATA_OBJECT_ROOT', varCode: 'client', varType: 'OBJECT', _ref: { category: 'object' } },
+      { _varId: '9007199254740993', _refType: 'DATA_OBJECT', varCode: 'client.age', varType: 'NUMBER', _ref: { category: 'object' } },
+      { _varId: 3, _refType: 'DATA_OBJECT', varCode: 'client.name', varType: 'STRING', _ref: { category: 'object' } },
+    ] })
+    try {
+      wrapper.vm.openManualInput('PATH')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[aria-label="完整路径"]').exists()).toBe(true)
+      for (const path of ['client.name','client.age.extra','client.items[']) {
+        wrapper.vm.updateManualValue(path)
+        wrapper.vm.finishManualInput()
+        expect(wrapper.emitted().input).toBeUndefined()
+        expect(wrapper.vm.manualError).toBeTruthy()
+      }
+      for (const path of ['client', 'client.', 'client.a', 'client.age']) wrapper.vm.updateManualValue(path)
+      wrapper.vm.finishManualInput()
+      expect(wrapper.emitted().input.at(-1)[0]).toMatchObject({ refId: '9007199254740993', refType: 'DATA_OBJECT', relativePath: '', code: 'client.age', valueType: 'NUMBER' })
+    } finally { wrapper.unmount() }
+  })
+
   test('写入路径遵循当前位置的分类限制，不能引用只读模型', () => {
     const wrapper = mountPicker({ writableOnly: true, vars: [{ _varId: 1, _refType: 'MODEL', varCode: 'model', varType: 'OBJECT', _ref: { category: 'model' } }] })
     wrapper.vm.openManualInput('PATH')

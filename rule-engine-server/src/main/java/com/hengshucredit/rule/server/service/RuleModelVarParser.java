@@ -416,6 +416,10 @@ public class RuleModelVarParser {
                         if (rules != null) {
                             for (int k = 0; k < rules.size(); k++) {
                                 JSONObject rule = rules.getJSONObject(k);
+                                if (rule.containsKey("conditionRoot")) {
+                                    extractFromConditionRoot(rule.getJSONObject("conditionRoot"), result.getInputCodes());
+                                    continue;
+                                }
                                 JSONArray conditions = rule.getJSONArray("conditions");
                                 if (conditions != null) for (int n = 0; n < conditions.size(); n++) {
                                     JSONObject condition = conditions.getJSONObject(n);
@@ -426,7 +430,6 @@ public class RuleModelVarParser {
                                     result.getInputCodes().add(rule.getString("condVar"));
                                 }
                                 extractFromExpr(rule.getString("condition"), result.getInputCodes());
-                                extractFromConditionRoot(rule.getJSONObject("conditionRoot"), result.getInputCodes());
                             }
                         }
                     }

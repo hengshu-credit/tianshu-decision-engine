@@ -147,6 +147,23 @@ public class BatchTraceSummaryTest {
         assertEquals("3",((Map<?,?>)level.get(2)).get("value"));
     }
 
+    @Test public void scoreBandReportsNestedPredicateInsteadOfUnconditionalOrFlattenedAnd() {
+        String design = """
+                {"resultVar":{"varCode":"score"},"dimensionGroups":[{"dimensions":[{"rules":[
+                 {"score":8,"conditionRoot":{"type":"group","op":"OR","children":[
+                   {"type":"leaf","varCode":"amount","operator":"<","value":"5"},
+                   {"type":"group","op":"AND","children":[
+                     {"type":"leaf","varCode":"amount","operator":">=","value":"10"},
+                     {"type":"leaf","varCode":"amount","operator":"<","value":"15"}]}]}}]}]}]}
+                """;
+        var root = compiled(new AdvancedScorecardCompiler(),"SCORE_ADV",design,3,8,12,16);
+        var band = child(child(child(root,0),0),0);
+        assertEquals(2,count(band,"hit"));
+        var tree = (Map<?,?>)band.get("predicate");
+        assertEquals("OR",tree.get("op"));
+        assertEquals("AND",((Map<?,?>)((List<?>)tree.get("children")).get(1)).get("op"));
+    }
+
     @Test public void gradeSummaryUsesRealBranchesAndConfiguredNumericBounds() {
         String model = """
                 {"initialScore":-5,"resultVar":{"varCode":"score"},"levelVar":{"varCode":"grade"},

@@ -18,10 +18,10 @@ for (const advanced of [false, true]) {
     if (advanced) {
       await page.getByRole('button', { name: '添加维度组', exact: true }).click()
       await page.getByRole('button', { name: '添加维度', exact: true }).click()
-      await ui.literal(page, page.getByPlaceholder('选择维度字段或路径'), 18)
+      await page.getByPlaceholder('维度名称（仅用于展示）').fill('年龄评分')
       await page.getByRole('button', { name: '添加规则', exact: true }).click()
-      await ui.literal(page, page.getByPlaceholder('选择左操作数', { exact: true }), 18)
-      await ui.literal(page, page.getByPlaceholder('选择值或字段', { exact: true }), 18)
+      await ui.literal(page, page.getByPlaceholder('选择左操作数...', { exact: true }), 18)
+      await ui.literal(page, page.getByPlaceholder('选择右操作数...', { exact: true }), 18)
       await page.locator('.score-input').getByRole('spinbutton').fill('5')
       await page.locator('.dim-weight-area').getByRole('spinbutton').fill('2')
     } else {
@@ -34,7 +34,7 @@ for (const advanced of [false, true]) {
     }
     await ui.save(page)
     expect((await ui.execute(page)).result[fixture.outputCode]).toBe(12)
-    await ui.literal(page, page.getByPlaceholder(advanced ? '选择值或字段' : '选择阈值、路径或字段', { exact: true }), 19)
+    await ui.literal(page, page.getByPlaceholder(advanced ? '选择右操作数...' : '选择阈值、路径或字段', { exact: true }), 19)
     await ui.save(page, true); await page.reload()
     await expect(base).toBeVisible()
     expect((await ui.execute(page)).result[fixture.outputCode]).toBe(2)

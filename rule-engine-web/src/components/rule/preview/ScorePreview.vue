@@ -132,6 +132,7 @@
 </template>
 
 <script>
+import { scoreConditionRoot } from '@/utils/decisionConditionTree'
 import ContentReference from '@/components/common/ContentReference.vue'
 import { formatConditionTreeDescription } from '@/utils/expressionDisplay'
 import { findConditionOperator } from '@/constants/conditionOperators'
@@ -218,7 +219,9 @@ export default {
             const details = lookup(dimension?.children)
             rules.forEach((rule, i) => {
               const lane = details.get(i)
-              const conditions = rule.conditions || []
+              const root = scoreConditionRoot(rule)
+              const conditions = root.children || []
+              const compound = root.op === 'OR' || conditions.some(child => child.type === 'group')
               const condition = conditions[0] || {}
               const field = fieldOf(dim)
               const left = fieldOf(condition)
@@ -226,12 +229,12 @@ export default {
                 String(field.refId ?? field._varId) === String(left.refId ?? left._varId) &&
                 (field.refType ?? field._refType) === (left.refType ?? left._refType)
               const formulaText = !conditions.length ? '无条件' : conditions.length === 1 && same ? ''
-                : formatConditionTreeDescription({ type: 'group', op: 'AND', children: conditions })
+                : formatConditionTreeDescription(root)
               list.push({ group, weight: dim.weight ?? 1, field, fieldSpan: i ? 0 : rules.length, label: dim.varLabel,
-                order: i + 1, key: [gi, di, i].join('/'), score: rule.score ?? 0, condition, conditions, formulaText, unconditional: !conditions.length, compound: conditions.length > 1,
+                order: i + 1, key: [gi, di, i].join('/'), score: rule.score ?? 0, condition, conditions: compound ? [] : conditions, formulaText, unconditional: !conditions.length, compound: compound || conditions.length > 1,
                 groupChanged: changed(header, 'weight'), labelChanged: changed(header, 'label'), fieldChanged: changed(dimension, 'operand'),
                 pointsChanged: changed(lane, 'score'), weightChanged: changed(dimension, 'weight'),
-                conditionChanged: lane?.children.some(c => c.status !== 'unchanged') })
+                conditionChanged: changed(lane, 'op') || lane?.children.some(c => c.status !== 'unchanged') })
             })
           }
           if (list.length > first) list[first].groupSpan = list.length - first

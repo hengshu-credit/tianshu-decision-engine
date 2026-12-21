@@ -3834,7 +3834,12 @@ public class RuleFieldAnalyzer {
                         }
                         JSONArray rules = dim.getJSONArray("rules");
                         if (rules != null) for (int k = 0; k < rules.size(); k++) {
-                            JSONArray conditions = rules.getJSONObject(k).getJSONArray("conditions");
+                            JSONObject rule = rules.getJSONObject(k);
+                            if (rule.containsKey("conditionRoot")) {
+                                collectVarCodesFromConditionTree(rule.getJSONObject("conditionRoot"), inputVars);
+                                continue;
+                            }
+                            JSONArray conditions = rule.getJSONArray("conditions");
                             if (conditions != null) for (int n = 0; n < conditions.size(); n++) {
                                 JSONObject conditionItem = conditions.getJSONObject(n);
                                 OperandDependencyCollector.collect(conditionItem.getJSONObject("leftOperand"), inputVars);

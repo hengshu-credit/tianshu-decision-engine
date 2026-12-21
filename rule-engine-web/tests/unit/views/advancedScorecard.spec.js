@@ -1,3 +1,4 @@
+import ConditionGroupEditor from '@/components/decision/ConditionGroupEditor.vue'
 import AdvancedScorecard from '@/views/designer/AdvancedScorecard.vue'
 
 describe('AdvancedScorecard', () => {
@@ -49,7 +50,10 @@ describe('AdvancedScorecard', () => {
 
     AdvancedScorecard.methods.normalizeModel.call(context)
 
-    const condition = context.model.dimensionGroups[0].dimensions[0].rules[0].conditions[0]
+    const rule = context.model.dimensionGroups[0].dimensions[0].rules[0]
+    expect(rule.conditionRoot).toMatchObject({ type: 'group', op: 'AND' })
+    expect(rule.conditions).toBeUndefined()
+    const condition = rule.conditionRoot.children[0]
     expect(context.model.resultVar.operand).toMatchObject({ kind: 'REFERENCE', refId: 1 })
     expect(context.model.dimensionGroups[0].dimensions[0].operand).toMatchObject({ kind: 'REFERENCE', refId: 2 })
     expect(condition.leftOperand).toMatchObject({ kind: 'REFERENCE', refId: 2 })
@@ -84,15 +88,12 @@ describe('AdvancedScorecard', () => {
       operator: 'source_output_missing',
       rightOperand: { kind: 'LITERAL', value: '0', valueType: 'NUMBER' }
     }
-    const context = {
-      $set(target, key, value) { target[key] = value }
-    }
-
-    expect(AdvancedScorecard.methods.conditionOperatorGroups.call(context, condition).map(group => group.label)).toEqual(['值判断', '来源状态'])
-    AdvancedScorecard.methods.onConditionOperatorChange.call(context, condition)
-
+    expect(AdvancedScorecard.components.ConditionGroupEditor).toBe(ConditionGroupEditor)
+    const context = { ...ConditionGroupEditor.methods, notifyChanged: vi.fn() }
+    expect(context.operatorGroups(condition).map(group => group.label)).toEqual(['值判断', '来源状态'])
+    context.onOpChange(condition)
     expect(condition.rightOperand).toBeNull()
-    expect(AdvancedScorecard.methods.conditionRequiresValue.call(context, condition)).toBe(false)
+    expect(context.operatorRequiresValue(condition)).toBe(false)
   })
 
   test('没有结果变量时阻止保存并提示配置', () => {

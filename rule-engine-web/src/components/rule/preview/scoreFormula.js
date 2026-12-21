@@ -61,7 +61,7 @@ function predicate(parts, row) {
     return
   }
   if (row.formulaText) {
-    parts.push({ text: row.formulaText, actual: reading(row) })
+    parts.push({ text: row.formulaText, actual: row.compound ? null : reading(row) })
     return
   }
   parts.push({ text: fieldName(row), actual: reading(row) })

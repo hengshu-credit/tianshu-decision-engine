@@ -3,11 +3,124 @@ import { toRaw } from 'vue'
 import ScoreThresholdEditor from '@/components/decision/ScoreThresholdEditor.vue'
 import Scorecard from '@/views/designer/Scorecard.vue'
 import AdvancedScorecard from '@/views/designer/AdvancedScorecard.vue'
+import { changeThreshold } from '@/utils/scorecardLevel'
 
 const RangeInput = {
   name: 'RangeInput', props: ['modelValue', 'min'], emits: ['update:modelValue'],
   template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', Number($event.target.value))" />',
 }
+
+function mountLevels(thresholds) {
+  return shallowMount(ScoreThresholdEditor, {
+    props: { thresholds, onChange: changeThreshold },
+    stubs: { 'el-input-number': RangeInput },
+  })
+}
+
+test('两侧分别记住数值、字段和开闭，经过无穷和空值判断后仍能回到原区间', () => {
+  const original = { min: -12.5, max: 0, rangeBoundary: '(]', result: 'E' }
+  const row = { ...original }
+  const lower = { kind: 'REFERENCE', refId: '9007199254740993', refType: 'VARIABLE', code: 'lower', valueType: 'NUMBER' }
+  const upper = { ...lower, refId: '8', code: 'upper', versionMode: 'FIXED', versionId: '19' }
+  const wrapper = mountLevels([row])
+  const editor = wrapper.vm
+  try {
+    editor.setMode(row, 'min', 'content')
+    editor.setOperand(row, 'minOperand', lower)
+    editor.setMode(row, 'max', 'content')
+    editor.setOperand(row, 'maxOperand', upper)
+    editor.setMode(row, 'max', 'infinite')
+    expect(row.rangeBoundary).toBe('()')
+    expect(JSON.stringify(row)).not.toContain('upper')
+    editor.setOperator(row, 'is_null')
+    expect(JSON.stringify(row)).not.toContain('lower')
+    editor.setOperand(row, 'nullOperand', upper)
+    editor.setOperator(row, 'not_null')
+    editor.setOperand(row, 'nullOperand', lower)
+    editor.setOperator(row, 'range')
+    expect(row).toMatchObject({ minOperand: lower, maxInfinite: true, rangeBoundary: '()' })
+    expect(row.nullOperand).toBeFalsy()
+    editor.setMode(row, 'min', 'infinite')
+    editor.setMode(row, 'max', 'content')
+    expect(row).toMatchObject({ minInfinite: true, maxOperand: upper, rangeBoundary: '(]' })
+    editor.setMode(row, 'min', 'content')
+    expect(row.minOperand).toEqual(lower)
+    editor.setOperator(row, 'is_null')
+    expect(row.nullOperand).toEqual(upper)
+    editor.setOperator(row, 'not_null')
+    expect(row.nullOperand).toEqual(lower)
+    editor.setOperator(row, 'range')
+    editor.setMode(row, 'min', 'number')
+    editor.setMode(row, 'max', 'number')
+    expect(JSON.parse(JSON.stringify(row))).toEqual(original)
+  } finally { wrapper.unmount() }
+})
+
+test('同一行使用最近一次输入，明确清空不恢复旧值，其他行和新载入的配置不共用记录', () => {
+  const row = { min: 0, max: 60 }
+  const another = { min: 60, max: 70 }
+  const wrapper = mountLevels([row, another])
+  const editor = wrapper.vm
+  try {
+    editor.setMode(row, 'max', 'content')
+    editor.setOperand(row, 'maxOperand', { kind: 'LITERAL', value: '123.50', valueType: 'NUMBER' })
+    editor.setMode(another, 'max', 'content')
+    editor.setMode(row, 'max', 'number')
+    expect(row.max).toBe(60)
+    row.max = 63
+    editor.setMode(row, 'max', 'content')
+    expect(row.maxOperand.value).toBe('123.50')
+    editor.setOperand(row, 'maxOperand', null)
+    editor.setMode(row, 'max', 'number')
+    expect(row.max).toBe(63)
+    row.max = null
+    editor.setMode(row, 'max', 'content')
+    expect(row.maxOperand).toBeNull()
+    editor.setMode(row, 'max', 'number')
+    expect(row.max).toBeNull()
+    editor.setMode(another, 'max', 'number')
+    expect(another.max).toBe(70)
+    const replacement = { maxMode: 'content', maxOperand: null }
+    editor.setMode(replacement, 'max', 'number')
+    expect(replacement.max).toBeNull()
+  } finally { wrapper.unmount() }
+})
+
+test('旧区间两端交替切换后保持缺省边界，恢复单侧时不会撤销对侧调整', () => {
+  const row = { min: 0, max: 60, result: 'E' }
+  const before = JSON.stringify(row)
+  const wrapper = mountLevels([row])
+  const editor = wrapper.vm
+  try {
+    editor.setMode(row, 'min', 'infinite')
+    editor.setMode(row, 'max', 'infinite')
+    editor.setMode(row, 'min', 'number')
+    editor.setMode(row, 'max', 'number')
+    expect(JSON.stringify(row)).toBe(before)
+
+    editor.setMode(row, 'min', 'infinite')
+    editor.toggle(row, 'max')
+    editor.setMode(row, 'min', 'number')
+    expect(row.rangeBoundary).toBe('[]')
+  } finally { wrapper.unmount() }
+})
+
+test('继承上一档的内容边界被手动清空后，切换类型不再带回原字段', () => {
+  const row = { minOperand: { kind: 'REFERENCE', refType: 'VARIABLE', refId: 4, code: 'scoreLimit', valueType: 'NUMBER' }, max: 80 }
+  const wrapper = mountLevels([row])
+  const editor = wrapper.vm
+  try {
+    editor.setMode(row, 'min', 'number')
+    row.min = 60
+    editor.setMode(row, 'min', 'content')
+    editor.setOperand(row, 'minOperand', null)
+    expect(editor.mode(row, 'min')).toBe('content')
+    editor.setMode(row, 'min', 'number')
+    expect(row.min).toBe(60)
+    editor.setMode(row, 'min', 'content')
+    expect(row.minOperand).toBeNull()
+  } finally { wrapper.unmount() }
+})
 
 test('区间输入保持原对象并上报范围变化，删除准确指向所选行', async () => {
   const thresholds = [{ min: 0, max: 50, result: 'A' }, { min: 50, max: 100, result: 'B' }]

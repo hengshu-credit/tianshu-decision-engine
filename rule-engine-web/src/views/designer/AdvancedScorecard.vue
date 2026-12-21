@@ -97,15 +97,12 @@
               :allowed-kinds="writeOperandKinds"
               writable-only
               placeholder="选择结果字段或手输路径"
-              width="200px"
+              width="100%"
               @input="
                 (value) => setFieldOperand(model.resultVar, 'operand', value)
               "
             />
           </div>
-          <span v-if="model.resultVar.varLabel" class="result-var-label">{{
-            model.resultVar.varLabel
-          }}</span>
         </div>
         <div class="base-config-item">
           <span class="base-config-label">等级赋值字段（可选）</span>
@@ -117,7 +114,7 @@
             :allowed-kinds="writeOperandKinds"
             writable-only
             placeholder="不选则仅输出分数"
-            width="220px"
+            width="100%"
             @input="setLevelOperand"
           />
         </div>
@@ -185,20 +182,23 @@
               placeholder="维度名称（仅用于展示）"
               style="width: 160px"
             />
-            <span class="dim-subscore-label" title="命中规则产生的未加权子分，可选写入字段">子分赋值字段（可选）</span>
-            <operand-picker
-              :vars="varPickerOptions"
-              :functions="projectFunctions"
-              :selected-vars="selectedVarPickerOptions"
-              :value="dim.subScoreOperand"
-              expected-type="NUMBER"
-              :data-validation-path="`$.dimensionGroups[${gi}].dimensions[${di}].subScoreOperand`"
-              :allowed-kinds="writeOperandKinds"
-              writable-only
-              placeholder="选择子分赋值字段"
-              width="180px"
-              @input="(value) => setSubScoreOperand(dim, value)"
-            />
+          </div>
+          <div class="dim-actions">
+            <div class="subscore-picker">
+              <operand-picker
+                :vars="varPickerOptions"
+                :functions="projectFunctions"
+                :selected-vars="selectedVarPickerOptions"
+                :value="dim.subScoreOperand"
+                expected-type="NUMBER"
+                :data-validation-path="`$.dimensionGroups[${gi}].dimensions[${di}].subScoreOperand`"
+                :allowed-kinds="writeOperandKinds"
+                writable-only
+                placeholder="选择子分赋值字段"
+                width="100%"
+                @input="(value) => setSubScoreOperand(dim, value)"
+              />
+            </div>
             <div class="dim-weight-area">
               <span class="item-field-label">权重</span>
               <el-input-number
@@ -240,84 +240,17 @@
               <tr v-for="(rule, ri) in dim.rules" :key="ri" :data-validation-path="`$.dimensionGroups[${gi}].dimensions[${di}].rules[${ri}]`">
                 <td class="col-idx">{{ ri + 1 }}</td>
                 <td class="col-conditions">
-                  <div
-                    v-for="(cond, ci) in rule.conditions"
-                    :key="ci"
-                    class="condition-row"
-                  >
-                    <operand-picker
-                      :vars="varPickerOptions"
-                      :functions="projectFunctions"
-                      :selected-vars="selectedVarPickerOptions"
-                      :value="cond.leftOperand"
-                      :allowed-kinds="readOperandKinds"
-                      placeholder="选择左操作数"
-                      width="100%"
-                      class="cond-var"
-                      @input="
-                        (value) =>
-                          setConditionOperand(cond, 'leftOperand', value)
-                      "
-                    />
-                    <el-select
-                      v-model="cond.operator"
-                      size="small"
-                      class="cond-op"
-                      @change="onConditionOperatorChange(cond)"
-                    >
-                      <el-option-group
-                        v-for="operatorGroup in conditionOperatorGroups(cond)"
-                        :key="operatorGroup.label"
-                        :label="operatorGroup.label"
-                      >
-                        <el-option
-                          v-for="option in operatorGroup.options"
-                          :key="option.value"
-                          :label="option.label"
-                          :value="option.value"
-                        />
-                      </el-option-group>
-                    </el-select>
-                    <operand-picker
-                      v-if="conditionRequiresValue(cond)"
-                      :value="cond.rightOperand"
-                      :condition-operator="cond.operator"
-                      :vars="varPickerOptions"
-                      :functions="projectFunctions"
-                      :selected-vars="selectedVarPickerOptions"
-                      :allowed-kinds="conditionRightAllowedKinds(cond)"
-                      :context="conditionRightContext(cond)"
-                      :expected-type="conditionRightExpectedType(cond)"
-                      :enum-options="enumOptionsForOperand(cond.leftOperand)"
-                      placeholder="选择值或字段"
-                      width="100%"
-                      class="cond-val"
-                      @input="
-                        (value) =>
-                          setConditionOperand(cond, 'rightOperand', value)
-                      "
-                    />
-                    <el-button
-                      v-if="rule.conditions.length > 1"
-                      link
-                      size="small"
-                      :icon="ElIconClose"
-                      style="color: #ccc"
-                      @click="rule.conditions.splice(ci, 1)"
-                    />
-                    <span
-                      v-if="ci < rule.conditions.length - 1"
-                      class="cond-and"
-                      >且</span
-                    >
-                  </div>
-                  <el-button
-                    link
-                    size="small"
-                    :icon="ElIconPlus"
-                    @click="addCondition(rule)"
-                    >添加条件</el-button
-                  >
+                  <condition-group-editor
+                    v-if="rule.conditionRoot"
+                    :group="rule.conditionRoot"
+                    :validation-path="`$.dimensionGroups[${gi}].dimensions[${di}].rules[${ri}].conditionRoot`"
+                    :vars="varPickerOptions"
+                    :functions="projectFunctions"
+                    :list-options="projectLists"
+                    :selected-vars="selectedVarPickerOptions"
+                    :get-var-options-fn="getVarOptions"
+                  />
+                  <span v-if="rule.conditionRoot?.children?.length === 0" class="item-field-label">无条件，执行到该档时直接命中</span>
                 </td>
                 <td class="col-score">
                   <el-input-number
@@ -521,6 +454,8 @@
 </template>
 
 <script>
+import ConditionGroupEditor from '@/components/decision/ConditionGroupEditor.vue'
+import { createEmptyLeaf, normalizeConditionTreeOperands, scoreConditionRoot, walkConditionLeaves } from '@/utils/decisionConditionTree'
 import ScoreThresholdEditor from '@/components/decision/ScoreThresholdEditor.vue'
 import { parseDesignerModelJson } from '@/utils/designerModelJson'
 import { markRaw } from 'vue'
@@ -536,7 +471,6 @@ import {
   Cpu as ElIconCpu,
   VideoPlay as ElIconVideoPlay,
   Delete as ElIconDelete,
-  Close as ElIconClose,
 } from '@element-plus/icons-vue'
 import varPickerMixin from '@/mixins/varPickerMixin'
 import ruleDraftMixin from '@/mixins/ruleDraftMixin'
@@ -562,17 +496,11 @@ import {
 } from '@/utils/operand'
 import { getExpressionContext } from '@/constants/expressionContexts'
 import { resolveEnumOption } from '@/utils/enumOption'
-import {
-  conditionOperatorAllowsVarValue,
-  conditionLiteralOperandKinds,
-  conditionOperatorRequiresValue,
-  findConditionOperator,
-  getConditionOperatorGroups,
-  normalizeConditionOperator,
-} from '@/constants/conditionOperators'
-
-function conditionOperandType(condition) {
-  return inferOperandType(condition && condition.leftOperand) || 'STRING'
+function scoreLeaves(rule) {
+  if (!rule.conditionRoot) return rule.conditions || []
+  const leaves = []
+  walkConditionLeaves(rule.conditionRoot, leaf => leaves.push(leaf))
+  return leaves
 }
 
 export default {
@@ -591,7 +519,6 @@ export default {
       testParamsTemplate: {},
       testParamsJson: '{}',
       testResult: null,
-      readOperandKinds: getExpressionContext('READ_EXPRESSION').allowedKinds,
       writeOperandKinds: getExpressionContext('WRITE_TARGET').allowedKinds,
       valueOperandKinds: getExpressionContext('READ_EXPRESSION').allowedKinds,
       ElIconBack: markRaw(ElIconBack),
@@ -600,10 +527,10 @@ export default {
       ElIconCpu: markRaw(ElIconCpu),
       ElIconVideoPlay: markRaw(ElIconVideoPlay),
       ElIconDelete: markRaw(ElIconDelete),
-      ElIconClose: markRaw(ElIconClose),
     }
   },
   components: {
+    ConditionGroupEditor,
     ScoreThresholdEditor,
     RuleDesignerActionBar,
     RuleDraftReadOnly,
@@ -637,7 +564,7 @@ export default {
       for (const dim of dimensions) {
         read(dim.operand)
         for (const rule of dim.rules || []) {
-          for (const condition of rule.conditions || []) {
+          for (const condition of scoreLeaves(rule)) {
             read(condition.leftOperand)
             read(condition.rightOperand)
           }
@@ -703,12 +630,12 @@ export default {
     changeThreshold,
     normalizeEnumConditions() {
       ;(this.model.dimensionGroups || []).forEach(group => (group.dimensions || []).forEach(dim =>
-        (dim.rules || []).forEach(rule => (rule.conditions || []).forEach(condition => {
+        (dim.rules || []).forEach(rule => scoreLeaves(rule).forEach(condition => {
           if (String(condition.leftOperand?.valueType || '').toUpperCase() !== 'ENUM' || condition.rightOperand?.kind !== 'LITERAL') return
           const match = resolveEnumOption(condition.rightOperand.value, this.enumOptionsForOperand(condition.leftOperand))
           if (!match) return
           condition.rightOperand = { ...condition.rightOperand, value: match.optionValue, valueType: 'ENUM', optionValue: match.optionValue, optionLabel: match.optionLabel }
-          condition.value = match.optionValue
+          if (Object.hasOwn(condition, 'value')) condition.value = match.optionValue
         }))))
     },
     collectSelectedVarItems() {
@@ -732,7 +659,7 @@ export default {
           add(dim.subScoreOperand)
           const rules = dim.rules || []
           rules.forEach((rule) => {
-            const conditions = rule.conditions || []
+            const conditions = scoreLeaves(rule)
             conditions.forEach((cond) => {
               add(cond.leftOperand)
               add(cond.rightOperand)
@@ -777,17 +704,10 @@ export default {
         ;(g.dimensions || []).forEach((d) => {
           if (d.weight == null) d['weight'] = 1
           if (!d.operand) d['operand'] = operandFromReferenceFields(d)
-          ;(d.rules || []).forEach((rule) =>
-            (rule.conditions || []).forEach((cond) => {
-              if (!cond.leftOperand)
-                cond['leftOperand'] = operandFromReferenceFields(cond)
-              if (!cond.rightOperand)
-                cond['rightOperand'] = createLiteralOperand(
-                  cond.value,
-                  cond.varType || 'STRING'
-                )
-            })
-          )
+          ;(d.rules || []).forEach(rule => {
+            rule.conditionRoot = normalizeConditionTreeOperands(scoreConditionRoot(rule))
+            delete rule.conditions
+          })
         })
       })
       this.model.thresholds.forEach((threshold) => {
@@ -840,85 +760,6 @@ export default {
     setSubScoreOperand(dimension, value) {
       dimension.subScoreOperand = value || null
     },
-    setConditionOperand(condition, field, value) {
-      condition[field] = value
-      if (field === 'leftOperand') {
-        condition.varCode = compileOperand(value)
-        condition.varLabel =
-          (value && (value.label || value.code || value.value)) || ''
-        condition._varId = value && value.refId != null ? value.refId : null
-        condition._refType = (value && value.refType) || null
-        condition['operator'] = normalizeConditionOperator(
-          condition.operator || '==',
-          conditionOperandType(condition),
-          value
-        )
-        this.onConditionOperatorChange(condition)
-      } else {
-        condition.value = compileOperand(value)
-      }
-    },
-    conditionOperandType(condition) {
-      return conditionOperandType(condition)
-    },
-    conditionOperatorGroups(condition) {
-      return getConditionOperatorGroups(
-        conditionOperandType(condition),
-        condition && condition.leftOperand
-      )
-    },
-    conditionRequiresValue(condition) {
-      return conditionOperatorRequiresValue(
-        condition && condition.operator,
-        conditionOperandType(condition),
-        condition && condition.leftOperand
-      )
-    },
-    conditionRightContext(condition) {
-      const option = findConditionOperator(
-        condition && condition.operator,
-        conditionOperandType(condition),
-        condition && condition.leftOperand
-      )
-      return (option && option.rightContext) || 'READ_EXPRESSION'
-    },
-    conditionRightExpectedType(condition) {
-      const option = findConditionOperator(
-        condition && condition.operator,
-        conditionOperandType(condition),
-        condition && condition.leftOperand
-      )
-      return (
-        (option && option.rightValueType) || conditionOperandType(condition)
-      )
-    },
-    conditionRightAllowedKinds(condition) {
-      const context = this.conditionRightContext(condition)
-      if (context === 'LIST_QUERY_CONFIG')
-        return getExpressionContext(context).allowedKinds
-      return conditionOperatorAllowsVarValue(
-        condition && condition.operator,
-        conditionOperandType(condition),
-        condition && condition.leftOperand
-      )
-        ? getExpressionContext(context).allowedKinds
-        : conditionLiteralOperandKinds(condition && condition.operator)
-    },
-    onConditionOperatorChange(condition) {
-      const type = conditionOperandType(condition)
-      const operator = normalizeConditionOperator(
-        condition.operator || '==',
-        type,
-        condition.leftOperand
-      )
-      condition['operator'] = operator
-      if (
-        !conditionOperatorRequiresValue(operator, type, condition.leftOperand)
-      ) {
-        condition['rightOperand'] = null
-        condition.value = ''
-      }
-    },
     setLevelOperand(operand) {
       this.model['levelVar'] = levelVarFromOperand(operand)
     },
@@ -956,14 +797,13 @@ export default {
           }
           const rules = dim.rules || []
           rules.forEach((rule) =>
-            (rule.conditions || []).forEach((condition) => {
+            scoreLeaves(rule).forEach((condition) => {
               ['leftOperand', 'rightOperand'].forEach((field) => {
                 const result = syncOperandReference(
                   condition[field],
                   this.varPickerOptions
                 )
-                if (result.changed)
-                  this.setConditionOperand(condition, field, result.operand)
+                if (result.changed) condition[field] = result.operand
               })
             })
           )
@@ -1001,25 +841,8 @@ export default {
     },
     addRule(gi, di) {
       this.model.dimensionGroups[gi].dimensions[di].rules.push({
-        conditions: [
-          {
-            leftOperand: null,
-            operator: '==',
-            rightOperand: createLiteralOperand('', 'STRING'),
-            varCode: '',
-            value: '',
-          },
-        ],
+        conditionRoot: { type: 'group', op: 'AND', children: [createEmptyLeaf()] },
         score: 0,
-      })
-    },
-    addCondition(rule) {
-      rule.conditions.push({
-        leftOperand: null,
-        operator: '==',
-        rightOperand: createLiteralOperand('', 'STRING'),
-        varCode: '',
-        value: '',
       })
     },
     addThreshold() {
@@ -1094,7 +917,7 @@ export default {
           )
           const rules = dim.rules || []
           rules.forEach((rule) => {
-            const conditions = rule.conditions || []
+            const conditions = scoreLeaves(rule)
             conditions.forEach((cond) => {
               addCode(codes, cond.varCode)
               collectOperandReferences(cond.leftOperand).forEach((reference) =>
@@ -1115,19 +938,17 @@ export default {
         const dimensions = group.dimensions || []
         dimensions.forEach((dim) => {
           const firstRule = (dim.rules || []).find(
-            (rule) => rule && rule.conditions && rule.conditions.length
+            (rule) => rule && scoreLeaves(rule).length
           )
           if (!firstRule) return
-          firstRule.conditions.forEach((cond) => {
+          scoreLeaves(firstRule).forEach((cond) => {
             if (cond.rightOperand && cond.rightOperand.kind !== 'LITERAL')
               return
-            if (!cond.varCode || cond.value === undefined || cond.value === '')
-              return
-            const ref = this.projectRefs.find((r) => r.refCode === cond.varCode)
-            const sampleValue = cond.rightOperand
-              ? cond.rightOperand.value
-              : cond.value
-            params[cond.varCode] = coerceSampleValue(sampleValue, ref)
+            const code = cond.leftOperand ? cond.leftOperand.code : cond.varCode
+            const sampleValue = cond.rightOperand ? cond.rightOperand.value : cond.value
+            if (!code || sampleValue == null || sampleValue === '' || ['between','not_between'].includes(cond.operator)) return
+            const ref = this.projectRefs.find(r => r.refCode === code)
+            params[code] = coerceSampleValue(sampleValue, ref)
           })
         })
       })
@@ -1204,6 +1025,16 @@ export default {
   align-items: center;
   gap: 10px;
 }
+.base-config-item:not(:first-child) {
+  flex: 1 1 430px;
+  min-width: 0;
+  max-width: 680px;
+}
+.base-config-item > .result-var-picker, .base-config-item > .operand-picker {
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 520px;
+}
 .base-config-label {
   font-size: 13px;
   color: var(--tianshu-text-secondary);
@@ -1220,11 +1051,6 @@ export default {
   &:hover {
     color: var(--el-color-primary);
   }
-}
-.result-var-label {
-  font-size: 12px;
-  color: var(--tianshu-text-tertiary);
-  margin-left: 4px;
 }
 .asc-group {
   padding: 0;
@@ -1280,7 +1106,7 @@ export default {
     border-color: var(--tianshu-designer-accent-border);
   }
 }
-.dim-header {
+.dim-header, .dim-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1309,11 +1135,8 @@ export default {
   background: var(--tianshu-danger-bg);
   font-size: 13px;
 }
-.dim-subscore-label {
-  color: var(--tianshu-text-tertiary);
-  font-size: 12px;
-  white-space: nowrap;
-}
+.dim-header { border-bottom: 0; padding-bottom: 0; }
+.subscore-picker { flex: 1 1 300px; min-width: 0; max-width: 540px; }
 .dim-weight-area {
   display: flex;
   align-items: center;
@@ -1328,6 +1151,7 @@ export default {
 .rule-table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
   th,
   td {
     border: 1px solid var(--tianshu-border-subtle);
@@ -1356,36 +1180,19 @@ export default {
     text-align: center;
   }
 }
-.condition-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-  &:last-child {
-    margin-bottom: 2px;
-  }
-}
-.cond-var {
-  flex: 3;
-  min-width: 0;
-}
-.cond-op {
-  flex: 0 0 108px;
-  width: 108px;
-}
-.cond-val {
-  flex: 2;
-  min-width: 0;
-}
 .score-input {
   width: 100%;
 }
-.cond-and {
-  font-size: 11px;
-  color: var(--el-color-primary);
-  font-weight: bold;
-  margin: 0 2px;
-  flex-shrink: 0;
+.asc-dimension { container-type: inline-size; }
+@container (max-width: 620px) {
+  .subscore-picker { flex-basis: 100%; max-width: none; }
+  .rule-table, .rule-table tbody { display: block; }
+  .rule-table thead { display: none; }
+  .rule-table tr { display: grid; grid-template-columns: 36px minmax(0, 1fr) 48px; }
+  .rule-table .col-conditions { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+  .rule-table .col-score, .rule-table .col-idx, .rule-table .col-action { width: auto; }
+  .rule-table .col-score { display: flex; align-items: center; gap: 6px; }
+  .rule-table .col-score::before { content: '分值'; white-space: nowrap; }
 }
 .dim-empty,
 .group-empty,

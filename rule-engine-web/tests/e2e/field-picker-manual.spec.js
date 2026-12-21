@@ -270,3 +270,74 @@ test('Monaco 阈值支持多行草稿、撤销重做，应用时保留大数和 
   await expect(panel).toHaveCount(0)
   assertClean()
 })
+
+test('复杂评分卡旧条件转为多层且或，子分可直接填写完整路径并选择对象子字段', async ({ page }) => {
+  const data = createDesignerApiData()
+  const fields = data.get('/api/rule/dataobject/tree/1')[0].variables
+  fields.push({ id: 7, varCode: 'profile', varType: 'OBJECT' },
+    { id: '9007199254740993', parentFieldId: 7, varCode: 'profile.part', varLabel: '年龄子分', varType: 'NUMBER' })
+  const revision = data.get('/api/rule/definition/108/revisions')[0]
+  const number = value => ({ kind: 'LITERAL', value, valueType: 'NUMBER' })
+  const original = { operator: '>=', leftOperand: { kind: 'REFERENCE', refType: 'VARIABLE', refId: 1, code: 'age', valueType: 'INTEGER' }, rightOperand: number(18) }
+  revision.modelJson = JSON.stringify({ resultVar: { varCode: 'score' }, dimensionGroups: [
+    { dimensions: [{ varLabel: '收入', rules: [{ conditions: [original], score: 20 }] }] },
+  ] })
+  let saved
+  data.set('/api/rule/definition/108/revisions/2108', () => revision)
+  data.set('POST /api/rule/definition/108/designer/drafts', ({ request }) => {
+    saved = JSON.parse(request.postDataJSON().modelJson)
+    Object.assign(revision, { modelJson: JSON.stringify(saved), lockVersion: revision.lockVersion + 1 })
+    return { revision, compileSuccess: true, issues: [] }
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData: data })
+  await page.setViewportSize({ width: 1760, height: 1100 })
+  await page.goto(testOrigin + '/#/designer/score-adv/108?sourceType=REVISION&sourceId=2108')
+  const sub = page.getByPlaceholder('选择子分赋值字段')
+  await expect(page.locator('.cg-leaf')).toHaveCount(1)
+  const actions = page.locator('.dim-actions')
+  const positions = await actions.evaluate(el => ['.subscore-picker input', '.dim-weight-area', '.el-button'].map(s => {
+    const box = el.querySelector(s).getBoundingClientRect()
+    return [box.x, box.y + box.height / 2]
+  }))
+  expect(positions[0][0]).toBeLessThan(positions[1][0])
+  expect(Math.abs(positions[0][1] - positions[1][1])).toBeLessThan(3)
+  expect(Math.abs(positions[0][1] - positions[2][1])).toBeLessThan(3)
+  expect((await page.getByPlaceholder('选择结果字段或手输路径').boundingBox()).width).toBeGreaterThan(300)
+  expect((await page.getByPlaceholder('不选则仅输出分数').boundingBox()).width).toBeGreaterThan(300)
+  await sub.click()
+  const panel = page.locator('.fp-panel:visible')
+  await panel.getByRole('button', { name: '写入路径', exact: true }).click()
+  const path = panel.getByRole('textbox', { name: '完整路径', exact: true })
+  await path.pressSequentially('TaxRequest.profile.part')
+  await expect(panel.locator('.operand-path-match')).toContainText('年龄子分')
+  await panel.getByRole('button', { name: '使用路径' }).click()
+  await expect(sub).toHaveValue(/profile.part/)
+  await page.getByRole('button', { name: '加条件组', exact: true }).click()
+  const group = page.locator('.cg--nested')
+  await group.getByRole('button', { name: '或', exact: true }).click()
+  await group.getByRole('button', { name: '加条件', exact: true }).click()
+  await group.getByPlaceholder('选择左操作数...').first().click()
+  await panel.getByRole('button', { name: /^数据对象/ }).first().click()
+  await panel.locator('.fp-row[aria-level="1"]').filter({ hasText: 'TaxRequest' }).locator('.fp-cell--name').click()
+  await panel.locator('.fp-row').filter({ hasText: 'TaxRequest.amount' }).locator('.fp-cell--name').dblclick()
+  const { literal, field } = require('./support/optimizationLive.cjs')
+  await literal(page, group.getByPlaceholder('选择右操作数...').first(), 10)
+  await field(page, group.getByPlaceholder('选择左操作数...').last(), 'income')
+  await literal(page, group.getByPlaceholder('选择右操作数...').last(), 5000)
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await page.locator('[data-action="confirm-save"]').click()
+  await expect.poll(() => revision.lockVersion).toBe(1)
+  const dim = saved.dimensionGroups[0].dimensions[0]
+  expect(dim.subScoreOperand).toMatchObject({ kind: 'PATH', refId: '9007199254740993', refType: 'DATA_OBJECT', relativePath: '' })
+  expect(dim.rules[0].conditions).toBeUndefined()
+  expect(dim.rules[0].conditionRoot).toMatchObject({ op: 'AND', children: [
+    { type: 'leaf', leftOperand: { refId: 1 }, operator: '>=', rightOperand: number(18) },
+    { op: 'OR', children: [{ leftOperand: { refId: 4, refType: 'DATA_OBJECT' } }, { leftOperand: { refId: 2 } }] },
+  ] })
+  await page.reload()
+  await expect(group.locator('.cg-leaf')).toHaveCount(2)
+  await expect(sub).toHaveValue(/profile.part/)
+  await page.setViewportSize({ width: 390, height: 900 })
+  await expect.poll(() => page.locator('.asc-dimension').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  assertClean()
+})

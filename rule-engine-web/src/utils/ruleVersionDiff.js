@@ -1,4 +1,5 @@
 import { cartesianProduct, segmentSummary, flattenCells } from './advancedCrossTable'
+import { scoreConditionRoot } from './decisionConditionTree'
 import { thresholdCondition } from './scorecardLevel'
 import { LIST_ITEM_TYPES } from '@/constants/listMatchModes'
 import { parseMetadataResponse } from './metadataResponse'
@@ -662,11 +663,13 @@ function advancedScoreGroupNode(item, index) {
     dim.kind = 'score-dimension'
     if (dimension.subScoreOperand) dim.fields.push(referenceField('subScoreOperand', '子分赋值字段', dimension.subScoreOperand))
     dim.children = (dimension.rules || []).map((rule, ruleIndex) => {
-      const conditions = (rule.conditions || []).map((condition, conditionIndex) => conditionNode(condition, conditionIndex, 'score.' + index + '.' + dimensionIndex + '.' + ruleIndex + '.' + conditionIndex))
+      const root = scoreConditionRoot(rule)
+      const path = 'score.' + index + '.' + dimensionIndex + '.' + ruleIndex
+      const conditions = (root.children || []).map((child, i) => conditionNode(child, i, path + '.' + i))
       return semanticNode('score-rule', '评分规则 ' + (ruleIndex + 1), {
         identity: rule.id != null ? 'score-rule:' + rule.id : '',
         matchKey: 'score-rule:' + ruleIndex,
-        fields: [field('score', '分值', rule.score)],
+        fields: [field('score', '分值', rule.score), field('op', '条件关系', root.op || 'AND')],
         children: conditions
       })
     })
