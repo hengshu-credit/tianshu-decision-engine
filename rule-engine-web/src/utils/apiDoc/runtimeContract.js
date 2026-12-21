@@ -1,14 +1,22 @@
 import { responseCodes } from './responseCodes'
 import { fieldsSchema } from './fieldSchema'
+import { EXAMPLE_CREDENTIALS } from './codeSamples'
 
 const runtimePath = '/api/rule/runtime'
 export const tokenEndpoint = { id: 'issueProjectToken', title: '认证鉴权', method: 'POST', path: '/api/rule/auth/token' }
 export const healthEndpoint = { id: 'checkReadiness', title: '健康检查', method: 'GET', path: '/actuator/health/readiness' }
 export const projectEndpoints = [healthEndpoint, tokenEndpoint]
-export const recoveryParameter = {
-  name: 'externalRecoveryMode', in: 'query', required: false,
-  schema: { type: 'string', enum: ['ORIGINAL_ONLY', 'CACHE_THEN_CALL'] },
-  description: '省略时沿用生效的恢复策略。默认 ORIGINAL_ONLY 优先复用原调用和异步回执，原调用失败或确认无结果时才可能重新取数。CACHE_THEN_CALL 先查可用缓存，未命中可重新查询并计费。'
+export function tokenExample(doc) {
+  const auth = doc.authentications.find(item => item.authType !== 'BEARER_TOKEN')
+  const expiresInSeconds = Number(auth?.tokenTtlSeconds ?? 7200)
+  return {
+    accessToken: EXAMPLE_CREDENTIALS.BEARER_TOKEN, tokenType: 'Bearer', projectCode: doc.project.projectCode,
+    expiresInSeconds, graceExpiresInSeconds: expiresInSeconds + Number(auth?.tokenGraceSeconds ?? 600)
+  }
+}
+export const recoveryMode = {
+  type: 'string', enum: ['ORIGINAL_ONLY', 'CACHE_THEN_CALL'], default: 'ORIGINAL_ONLY',
+  description: '可选，默认 ORIGINAL_ONLY。优先复用原调用和异步回执，原调用失败或确认无结果时才可能重新取数。CACHE_THEN_CALL 先查可用缓存，未命中可重新查询并计费。'
 }
 export const executionStates = {
   QUEUED: '已受理并排队，等待服务端执行。',
@@ -61,15 +69,21 @@ export const runtimeSchemas = {
   ProjectToken: object({ accessToken: str, tokenType: str, tokenCode: str, projectCode: str, authCode: str, authType: str, issuedAt: str, expiresAt: str, graceExpiresAt: str, expiresInSeconds: integer, graceExpiresInSeconds: integer })
 }
 
-export function runtimeResponses(mapping, schema, codes) {
+export function runtimeResponses(mapping, schema, codes, successData) {
   const responses = {}
   for (const item of responseCodes(mapping)) {
     if (codes && !codes.includes(item.systemCode)) continue
+    const success = item.systemCode === '000000'
     const response = responses[item.httpStatus] ||= {
-      description: '', headers: apiResponseHeaders(mapping, item.httpStatus), content: json(object({ code: { type: 'string', enum: [] }, message: str, detail: nullableText,
-        traceId: nullableText, success: { type: 'boolean', example: item.httpStatus === 200 }, data: item.httpStatus === 200 ? ref(schema) : {} }))
+      description: '', headers: apiResponseHeaders(mapping, item.httpStatus), content: json(object({
+        code: { type: 'string', enum: [], pattern: mapping?.enabled ? '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$' : '^[0-9]{6}$', example: item.code },
+        message: { ...str, example: item.message }, detail: nullableText, traceId: nullableText,
+        success: { type: 'boolean', example: success }, data: success ? (typeof schema === 'string' ? ref(schema) : schema) : {}
+      }))
     }
-    const values = response.content['application/json'].schema.properties.code.enum
+    const media = response.content['application/json']
+    media.example ||= { success, code: item.code, message: item.message, traceId: 'trace-example', data: success ? successData : null }
+    const values = media.schema.properties.code.enum
     if (!values.includes(item.code)) values.push(item.code)
     response.description += (response.description ? '。' : '') + item.code + ' ' + item.message
   }
@@ -78,6 +92,7 @@ export function runtimeResponses(mapping, schema, codes) {
 
 export function experimentPath(code) { return runtimePath + '/experiment/execute/' + encodeURIComponent(code) }
 export const experimentParameters = {
+  externalRecoveryMode: recoveryMode,
   requestKey: { type: 'string', description: '每笔进件唯一。相同请求重试沿用原值及原请求内容。省略时再次提交会创建独立执行。' },
   clientAppName: { type: 'string', description: '调用方应用名' },
   requestTime: { type: 'string', description: '可选的本地日期时间，例如 2026-01-15T09:30:00。重试沿用原值。' },
@@ -85,6 +100,12 @@ export const experimentParameters = {
   versionId: { type: 'integer', format: 'int64', description: 'FIXED 时必须提供本实验的版本记录 ID' }
 }
 export function addRuntimePaths(paths, doc, security) {
+  const traceId = 'trace-example'
+  const runtimeExamples = {
+    ExecutionStatus: { traceId, status: 'SUCCEEDED', attemptNo: 1 },
+    ExecutionResult: { traceId, success: true, attemptNo: 1, result: {}, traces: [], executeTimeMs: 12 },
+    ExternalCall: { traceId, rootTraceId: traceId, callId: 'call-example', requestBody: {}, responseBody: {}, rawRequestAvailable: true, rawResponseAvailable: true }
+  }
   for (const experiment of doc.experiments) {
     const params = fieldsSchema(experiment.requestFields, 'params')
     const body = json({ ...object({ ...experimentParameters, params }), allOf: [{
@@ -94,15 +115,20 @@ export function addRuntimePaths(paths, doc, security) {
     paths[experimentPath(experiment.experimentCode)] = { post: {
       operationId: 'experiment_' + experiment.experimentCode, summary: experiment.experimentName || experiment.experimentCode,
       description: [experiment.description, '生产组决策位于 data.productionGroup.result。', experiment.routingMode === 'CONDITION' && '分流条件异常策略 ' + experiment.routingErrorPolicy + '。', !experiment.inputFieldsAvailable && '当前输入字段快照不可用。'].filter(Boolean).join('\n'),
-      tags: ['分流实验'], security: security.alternatives, parameters: [recoveryParameter], requestBody: { required: false, content: body },
-      responses: runtimeResponses(doc.codeMapping, 'ExperimentResult')
+      tags: ['分流实验'], security: security.alternatives, requestBody: { required: false, content: body },
+      responses: runtimeResponses(doc.codeMapping, 'ExperimentResult', null, {
+        experimentTraceId: traceId, experimentCode: experiment.experimentCode, success: true, executeTimeMs: 12,
+        productionGroup: { success: true, result: {} }
+      })
     } }
   }
   for (const item of runtimeOperations) {
     const operation = { operationId: item.id, summary: item.title, description: item.description, tags: ['执行与恢复'], security: security.alternatives,
-      parameters: [{ in: 'path', name: item.idName, required: true, schema: str }], responses: runtimeResponses(doc.codeMapping, item.schema, item.codes) }
+      parameters: [{ in: 'path', name: item.idName, required: true, schema: str, example: item.idName === 'callId' ? 'call-example' : traceId }],
+      responses: runtimeResponses(doc.codeMapping, item.schema, item.codes, runtimeExamples[item.schema]) }
     if (item.id === 'resumeExecution') {
-      operation.parameters.push(recoveryParameter)
+      operation.parameters.push({ name: 'externalRecoveryMode', in: 'query', required: false,
+        schema: { type: 'string', enum: recoveryMode.enum }, description: '仅覆盖本次断点恢复的外数策略，省略时沿用生效配置。' })
       operation.requestBody = { required: false, description: '可省略。提供时为原业务参数对象。', content: json({ type: 'object' }) }
     }
     paths[item.path] = { [item.method]: operation }
@@ -110,15 +136,15 @@ export function addRuntimePaths(paths, doc, security) {
   if (security.base.length) paths[tokenEndpoint.path] = { post: {
     operationId: tokenEndpoint.id, summary: '项目基础凭据换取临时令牌', tags: [tokenEndpoint.title],
     description: '使用启用的项目基础凭据，无需 Body。后续以 Authorization: Bearer <accessToken> 调用项目接口。有效期取决于凭据配置。',
-    security: security.base, responses: runtimeResponses(doc.codeMapping, 'ProjectToken', ['000000','300001','300002','400002'])
+    security: security.base, responses: runtimeResponses(doc.codeMapping, 'ProjectToken', ['000000','300001','300002','400002'], tokenExample(doc))
   } }
-  const healthStatus = json(object({ status: str }))
+  const healthStatus = status => ({ 'application/json': { schema: object({ status: str }), example: { status } } })
   paths[healthEndpoint.path] = { get: {
     operationId: healthEndpoint.id, summary: '检查决策服务是否就绪', tags: [healthEndpoint.title], security: [],
     description: '使用允许访问健康探针的内网服务地址，无需项目凭据。HTTP 200 且 status 为 UP 表示服务已就绪。',
     responses: {
-      '200': { description: '服务就绪', content: healthStatus },
-      '503': { description: '服务暂未就绪', content: healthStatus }
+      '200': { description: '服务就绪', content: healthStatus('UP') },
+      '503': { description: '服务暂未就绪', content: healthStatus('DOWN') }
     }
   } }
 }

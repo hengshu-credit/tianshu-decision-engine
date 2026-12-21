@@ -1,5 +1,6 @@
 import { fieldsSchema, templateSchema } from './fieldSchema'
-import { addRuntimePaths, apiResponseHeaders, projectEndpoints, recoveryParameter, runtimeSchemas } from './runtimeContract'
+import { addRuntimePaths, projectEndpoints, recoveryMode, runtimeResponses, runtimeSchemas } from './runtimeContract'
+import { addBusinessExamples, contractExample, responseCodeTable } from './openApiExamples'
 import { responseCodes } from './responseCodes'
 import { escapeHtml, serializeForScript } from './escape'
 import { buildExampleBody, normalizeApiDoc } from './model'
@@ -78,6 +79,7 @@ function renderGuide(doc) {
         <li><strong>调用并核对结果</strong><span>保存根追踪号，按<a href="#response-contract">响应码表</a>核对结果。收到 HTTP 202 时，<a href="#execution-recovery">查询原执行状态</a>。</span></li>
       </ol>
       <div class="overview-actions"><button class="button primary" type="button" data-export-openapi>导出 OpenAPI 3.1</button><span class="muted">可直接导入 Postman 或 Apifox 进行接口管理</span></div>
+      <p class="muted">导出使用调试台填写的服务地址及网关路径，未设置时使用相对路径。展开「离线 Mock 示例」可预览请求与响应。</p>
     </section>
     ${renderAuthentication(doc)}
     ${renderResponseContract(doc.codeMapping)}
@@ -134,7 +136,9 @@ function renderInteractionScript() {
     if (exportOpenApi) {
       var openApi = window.__OPEN_API__;
       if (!openApi) return;
-      var objectUrl = URL.createObjectURL(new Blob([JSON.stringify(openApi, null, 2)], { type: 'application/json;charset=utf-8' }));
+      var server = window.ApiDocServerUrl();
+      var exported = server ? Object.assign({}, openApi, { servers: [{ url: server }] }) : openApi;
+      var objectUrl = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json;charset=utf-8' }));
       var anchor = document.createElement('a');
       var project = window.__API_DOC__ && window.__API_DOC__.project || {};
       var projectCode = String(project.projectCode || 'api').replace(/[\\/:*?"<>|]/g, '_');
@@ -266,39 +270,19 @@ export function generateOpenApiDocument(doc) {
       'x-open-api-contract-enabled': false,
       'x-open-api-contract': undefined,
       security: security.alternatives,
-      parameters: [recoveryParameter],
-      requestBody: { required: true, content: { 'application/json': { example: { clientAppName: 'api-doc-example', params: buildExampleBody(rule.requestFields).params || {} }, schema: { type: 'object', properties: {
-            clientAppName: { type: 'string', description: '调用方应用名' }, traceEnabled: { type: 'boolean', default: true, description: '是否采集表达式追踪；false 不关闭服务端基础日志与审计' }, params: fieldsSchema(rule.requestFields, 'params')
-          }, required: ['params'] }
+      requestBody: { required: true, content: { 'application/json': {
+        example: rule.exampleBody,
+        schema: { type: 'object', required: ['params'], properties: {
+          clientAppName: { type: 'string', description: '调用方应用名' },
+          traceEnabled: { type: 'boolean', default: true, description: '是否采集表达式追踪，false 不关闭服务端基础日志与审计' },
+          externalRecoveryMode: recoveryMode,
+          params: fieldsSchema(rule.requestFields, 'params')
+        } }
       } } },
-      responses: {
-        '200': { description: '规则执行完成', content: { 'application/json': { schema: {
-          type: 'object', properties: { code: { type: 'string', pattern: '^[0-9]{6}$', example: '000000' }, message: { type: 'string', example: '成功' }, detail: { type: ['string', 'null'] }, success: { type: 'boolean' }, traceId: { type: ['string', 'null'] }, data: { type: 'object', properties: {
-            ...runtimeSchemas.RuleResult.properties, result: rule.responseFields.length ? fieldsSchema(rule.responseFields, 'data.result') : {}
-          } } }
-        } } } },
-        '400': { description: '请求参数或规则执行失败' }, '401': { description: '鉴权失败' }, '404': { description: '规则不存在' }, '409': { description: '幂等请求冲突或执行中' }, '429': { description: '限流或并发超过限制' }
-      }
+      responses: runtimeResponses(normalized.codeMapping, { type: 'object', properties: {
+        ...runtimeSchemas.RuleResult.properties, result: rule.responseFields.length ? fieldsSchema(rule.responseFields, 'data.result') : {}
+      } })
     } }
-    const schema = paths[path].post.responses['200'].content['application/json'].schema
-    for (const httpStatus of new Set(responseCodes(normalized.codeMapping).map(item => item.httpStatus))) {
-      const codes = responseCodes(normalized.codeMapping).filter(item => item.httpStatus === httpStatus)
-      const responseSchema = {
-        ...schema,
-        properties: {
-          ...schema.properties,
-          code: { type: 'string', pattern: normalized.codeMapping?.enabled ? '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$' : '^[0-9]{6}$', enum: [...new Set(codes.map(item => item.code))], example: codes[0].code },
-          message: { type: 'string', example: codes[0].message },
-          success: { type: 'boolean', example: httpStatus === 200 },
-          data: httpStatus === 200 ? schema.properties.data : {},
-        },
-      }
-      paths[path].post.responses[httpStatus] = {
-        description: codes.map(item => item.code + ' ' + item.message).join('；'),
-        headers: apiResponseHeaders(normalized.codeMapping, httpStatus),
-        content: { 'application/json': { schema: responseSchema } },
-      }
-    }
     buildEndpointScenarios(rule).filter(item => item.kind === 'PLATFORM').forEach(item => {
       const response = paths[path].post.responses[item.title.split(' / ')[0]]
       if (response) response.content['application/json'].example = JSON.parse(item.responseJson)
@@ -307,6 +291,7 @@ export function generateOpenApiDocument(doc) {
       const openPath = `/api/rule/openapi/${encodeURIComponent(rule.ruleCode)}`
       const openOperation = JSON.parse(JSON.stringify(paths[path].post))
       openOperation.operationId = `execute_openapi_${rule.ruleCode}`
+      openOperation.description = '按发布契约映射请求和响应，外数恢复方式沿用契约配置。'
       openOperation['x-open-api-contract-enabled'] = true
       openOperation['x-open-api-contract'] = rule.openApiContract
       openOperation.parameters = rule.openApiHeaderFields.filter(header => !['authorization','content-type','accept'].includes(header.name.toLowerCase())).map(header => ({
@@ -319,17 +304,27 @@ export function generateOpenApiDocument(doc) {
       for (const [status, response] of Object.entries(openOperation.responses)) {
         const template = status === '200' ? rule.openApiContract.successDataTemplate : rule.openApiContract.errorDataTemplate
         response.content['application/json'].schema.properties.data = template == null ? {} : templateSchema(template, rule.mappedResponseFields)
-        delete response.content['application/json'].example
+        const media = response.content['application/json']
+        const value = contractExample(rule, template, status, media.example)
+        delete media.example
+        media.examples = { contract: { summary: '开放契约示例', value } }
         response.headers = { ...response.headers, ...Object.fromEntries(['X-Trace-Id', ...(rule.openApiContract.responseHeaderNames || [])].map(name => [name, { schema: { type: 'string' } }])) }
       }
       paths[openPath] = { post: openOperation }
     }
+    addBusinessExamples(paths[path].post, rule)
   })
   addRuntimePaths(paths, normalized, security)
+  const codes = responseCodes(normalized.codeMapping)
   return {
     openapi: '3.1.0',
-    info: { title: normalized.project.projectName || normalized.project.projectCode || '天枢决策 API', description: normalized.project.description || '天枢决策引擎已发布规则接口', version: 'published' },
-    servers: [{ url: 'https://api.example.com' }], paths,
+    info: {
+      title: normalized.project.projectName || normalized.project.projectCode || '天枢决策 API',
+      description: [responseCodeTable(codes), normalized.project.description || '天枢决策引擎已发布规则接口'].join('\n\n'),
+      version: 'published'
+    },
+    'x-response-codes': codes.map(({ httpStatus, systemCode, code, message }) => ({ httpStatus, systemCode, code, message })),
+    servers: [{ url: '/' }], paths,
     components: { securitySchemes: security.schemes, schemas: runtimeSchemas }
   }
 }

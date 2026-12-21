@@ -3,7 +3,7 @@ import { escapeAttribute, escapeHtml } from './escape'
 import { buildExampleBody } from './model'
 import { EXAMPLE_CREDENTIALS, generateCodeSamples } from './codeSamples'
 import { renderFieldTable, renderRequiredCell } from './fieldTree'
-import { executionStates, experimentParameters, experimentPath, healthEndpoint, recoveryParameter, runtimeOperations, tokenEndpoint } from './runtimeContract'
+import { executionStates, experimentParameters, experimentPath, healthEndpoint, recoveryMode, runtimeOperations, tokenEndpoint, tokenExample } from './runtimeContract'
 import { responseCodes } from './responseCodes'
 
 function prettyJson(value) {
@@ -100,7 +100,7 @@ export function renderResponseContract(mapping) {
 }
 
 function platformScenarios(rule) {
-  const request = prettyJson({ clientAppName: 'api-doc-example', params: buildExampleBody(rule.requestFields || []).params || {} })
+  const request = prettyJson(rule.exampleBody || { clientAppName: 'api-doc-example', params: buildExampleBody(rule.requestFields || []).params || {} })
   return [{
     kind: 'PLATFORM',
     title: '200 / 执行成功',
@@ -166,10 +166,7 @@ function renderEndpointBar(method, path, entry) {
 export function renderProjectEndpoints(doc) {
   const base = doc.authentications.filter(auth => auth.authType !== 'BEARER_TOKEN')
   const success = responseCodes(doc.codeMapping).find(row => row.systemCode === PLATFORM_CODES.SUCCESS.code)
-  const example = { success: true, code: success.code, message: success.message, data: {
-    accessToken: EXAMPLE_CREDENTIALS.BEARER_TOKEN, tokenType: 'Bearer', projectCode: doc.project.projectCode,
-    expiresInSeconds: 3600, graceExpiresInSeconds: 3900
-  } }
+  const example = { success: true, code: success.code, message: success.message, data: tokenExample(doc) }
   return `<section id="${tokenEndpoint.id}" class="panel endpoint-panel" data-endpoint-value="${tokenEndpoint.id}">
     ${renderEndpointHeading('项目接入 / 临时令牌', tokenEndpoint.title)}
     ${renderEndpointBar(tokenEndpoint.method, tokenEndpoint.path, tokenEndpoint.id)}
@@ -216,8 +213,14 @@ function renderCodeTabs(rule, authentications, endpoint) {
 
 export function renderRuleEndpoint(rule, authentications, active = false) {
   const path = '/api/rule/sync/execute/' + encodeURIComponent(rule.ruleCode)
-  const normalFields = [{ path: 'clientAppName', type: 'STRING', required: false, label: '调用方应用名', exampleValue: 'api-doc-example' }, { path: 'traceEnabled', type: 'BOOLEAN', required: false, label: '是否采集表达式追踪，默认 true；false 不关闭服务端基础日志与审计', exampleValue: false }, { path: 'params', type: 'OBJECT', required: true, label: '规则入参，无入参时传空对象 {}', exampleValue: {} }, ...(rule.requestFields || [])]
-  const body = prettyJson({ clientAppName: 'api-doc-example', params: buildExampleBody(rule.requestFields || []).params || {} })
+  const normalFields = [
+    { path: 'clientAppName', type: 'STRING', required: false, label: '调用方应用名', exampleValue: 'api-doc-example' },
+    { path: 'traceEnabled', type: 'BOOLEAN', required: false, label: '是否采集表达式追踪，默认 true，false 不关闭服务端基础日志与审计', exampleValue: false },
+    { path: 'externalRecoveryMode', type: 'STRING', required: false, label: recoveryMode.description, exampleValue: recoveryMode.default },
+    { path: 'params', type: 'OBJECT', required: true, label: '规则入参，无入参时传空对象 {}', exampleValue: {} },
+    ...(rule.requestFields || [])
+  ]
+  const body = prettyJson(rule.exampleBody || { clientAppName: 'api-doc-example', params: buildExampleBody(rule.requestFields || []).params || {} })
   const successMapping = rule.codeMapping?.enabled ? rule.codeMapping.mappings?.[PLATFORM_CODES.SUCCESS.code] : null
   const responseFields = [{ path: 'code', type: 'STRING', required: true, label: '对外结果码，使用 success 判断是否成功', exampleValue: successMapping?.code || PLATFORM_CODES.SUCCESS.code }, { path: 'message', type: 'STRING', required: true, label: '对外结果描述', exampleValue: successMapping?.message || PLATFORM_CODES.SUCCESS.message }, { path: 'success', type: 'BOOLEAN', required: true, label: '接口执行是否成功', exampleValue: true }, { path: 'data.success', type: 'BOOLEAN', required: true, label: '规则执行状态', exampleValue: true }, { path: 'data.revisionId', type: 'INTEGER', required: false, label: '实际执行修订 ID', exampleValue: 12 }, { path: 'data.artifactDigest', type: 'STRING', required: false, label: '实际执行制品摘要', exampleValue: 'sha256-example' }, { path: 'data.errorMessage', type: 'STRING', required: false, label: '规则执行失败原因', exampleValue: null }, ...(rule.responseFields || [])]
   const endpoint = { method: 'POST', path, baseUrl: 'https://api.example.com', body }
@@ -294,7 +297,7 @@ export function idempotencyDescription(rule) {
   const fieldNames = keys.filter(item => item?.kind === 'REFERENCE').map(item => item.code || item.value).filter(name => typeof name === 'string' && name.length)
   const keyText = fieldNames.length ? '已发布幂等键引用 ' + fieldNames.join('、') + '。' : ''
   const reuse = config?.enabled ? '幂等已启用。同一业务键与相同参数可在保留期内复用执行，保留期为 ' + (config.ttlSeconds ?? 86400) + ' 秒。' : '当前规则未配置跨请求幂等键，再次提交可创建独立执行。'
-  return reuse + (config?.enabled ? keyText : '') + '外数恢复策略为 ' + (config?.externalRecoveryMode || 'ORIGINAL_ONLY') + '。'
+  return reuse + (config?.enabled ? keyText : '') + '标准执行默认使用 ORIGINAL_ONLY。'
 }
 
 export function renderExperimentEndpoint(experiment, auths, active) {
@@ -331,7 +334,8 @@ export function renderRecovery(mapping) {
       <tr><td>HTTP 429 / 504 或客户端断线</td><td>有追踪号先查状态。限流按 Retry-After（若返回）退避。若没有追踪号，仅在已配置幂等的保留期内用相同键和原请求重试。</td></tr>
     </tbody></table></div>
     ${runtimeOperations.map(item => '<h3>' + escapeHtml(item.title) + '</h3>' + renderEndpointBar(item.method.toUpperCase(), item.path, item.id) + '<p>' + escapeHtml(item.description) + '</p>').join('')}
-    <p><code>externalRecoveryMode</code> 是标准规则执行、实验执行和断点恢复的可选 Query 参数。${escapeHtml(recoveryParameter.description)}</p>
+    <p>标准规则执行和分流实验在请求体顶层填写 <code>externalRecoveryMode</code>，与 <code>params</code> 同级。${escapeHtml(recoveryMode.description)}</p>
+    <p>断点恢复接口的 Body 直接接收原业务参数。仅需覆盖本次恢复策略时，在该接口的 Query 中传入 <code>externalRecoveryMode</code>。</p>
     <div class="table-wrap"><table><thead><tr><th>data.status</th><th>含义与下一步</th></tr></thead><tbody>${statusRows}</tbody></table></div>
   </section>`
 }

@@ -16,6 +16,8 @@ public class RuleExperimentExecuteRequest {
     private LocalDateTime requestTime;
     /** 用于标记实验调用来源的应用名。 */
     private String clientAppName;
+    /** HTTP 执行选项，缺省为 ORIGINAL_ONLY，独立于 params 和实验业务键。 */
+    private String externalRecoveryMode;
     /** 实验配置选择方式，LATEST 使用最新配置，FIXED 指定历史版本。 */
     private String versionMode;
     /** FIXED 模式下指定的实验配置版本主键。 */

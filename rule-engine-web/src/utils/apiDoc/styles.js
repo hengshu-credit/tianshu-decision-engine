@@ -16,6 +16,31 @@ ${scrollbarStyles}
 .code-editor-action:hover{text-decoration:underline}
 .nav-method.get,.method.get{color:var(--brand-text);background:var(--brand-soft)}
 .runner-config-grid input,.runner-config-grid select{display:block;height:38px;margin-top:var(--s1);padding-block:0}
+.runner select{cursor:pointer;accent-color:var(--brand);text-overflow:ellipsis}
+.runner select:hover,.runner select:focus{border-color:var(--brand-text)}
+.runner select option{font:inherit;background:var(--surface);color:var(--text)}
+.runner select option:checked{color:var(--brand-text);background:var(--brand-soft);font-weight:600}
+.runner select option:disabled{color:var(--muted);cursor:not-allowed}
+.runner .form-data-table select{min-width:96px}
+@supports (appearance:base-select){
+  .runner select,.runner select::picker(select){appearance:base-select}
+  .runner select{display:flex;align-items:center;gap:var(--s2);white-space:nowrap;overflow:hidden}
+  .runner select selectedcontent{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .runner .runner-config-grid select{display:flex}
+  .runner select::picker-icon{flex:none;margin-left:auto;color:var(--muted)}
+  .runner select:open::picker-icon{transform:rotate(180deg);color:var(--brand-text)}
+  .runner select::picker(select){
+    width:anchor-size(width);min-width:0;max-height:min(320px,45dvh);overflow:auto;
+    margin-block:var(--s1);padding:var(--s1) 0;border:1px solid var(--border);
+    color:var(--text);background:var(--surface);box-shadow:0 6px 20px rgb(0 0 0 / 16%);
+    font:inherit;font-variation-settings:inherit;overscroll-behavior:contain
+  }
+  .runner select option{padding:var(--s2) var(--s3);line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+  .runner select option:checked{box-shadow:inset 3px 0 var(--brand-text)}
+  .runner select option:focus-visible{outline:1px solid var(--brand-text);outline-offset:-1px}
+  .runner select option:enabled:is(:hover,:focus-visible){background:color-mix(in srgb,var(--brand-text) 12%,var(--surface));color:var(--brand-text)}
+  .runner select option::checkmark{order:1;margin-left:auto}
+}
 
 body{overflow:hidden}
 .app{height:100vh;overflow:hidden;grid-template-columns:min(var(--nav-width),20vw) var(--resize-width) minmax(280px,1fr) var(--resize-width) min(var(--runner-width),40vw)}
@@ -124,6 +149,10 @@ pre code{word-break:normal}
 .field-toggle[aria-expanded="false"] svg{transform:rotate(-90deg)}
 .runner-heading{padding:24px 20px 16px}.runner-heading h2{font-size:20px;line-height:1.4}.runner-config-grid{padding:0 20px 16px;gap:12px}.runner-config-grid label:nth-child(2){grid-column:1/-1}.runner input,.runner select{min-width:0;font-size:12px}.runner label{line-height:1.8}.runner-connection-state{white-space:nowrap}.runner-connection-bar{margin:0 20px 16px}.runner-connection-dot{background:var(--muted);box-shadow:none}.runner-request-bar{padding:12px 20px}.runner-request-bar code{font-size:12px}.runner-actions{padding:0 20px;margin:16px 0}.runner-auth-details{margin:16px 20px}.runner-tabs{margin:0 20px}.runner>.tab-panel{margin:0 20px}.runner-response{padding:20px}.runner-response-title{flex-wrap:wrap}.runner-response-actions{flex-wrap:wrap}.runner-response-title h3{font-size:16px}.runner-empty{font-size:12px}.runner-heading-actions .button,.runner-connection-state{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 10px;font-size:12px;line-height:1}.runner-auth-details .muted{font-size:12px}.code-editor-language{font-size:11px}.code-editor-action{font-size:12px}.runner textarea.code-editor-input{padding:12px;border:0;font:13px/22px var(--doc-code-font);min-height:0;resize:none}
 .runner-collapsed .runner,.runner-collapsed .resize-handle-runner{display:none}.runner-collapsed .runner-toggle{display:block}.runner-expanded .runner-toggle{display:none}
+#runner-mock{margin:0 0 var(--s4);padding:var(--s2) var(--s3);border:1px solid var(--border);background:var(--surface-soft)}
+#runner-mock>summary{color:var(--brand-text);font-weight:600}
+#runner-mock select{margin-top:var(--s1)}
+#runner-mock .muted{font-size:12px}
 @media(min-width:1001px){.runner-collapsed .app{grid-template-columns:min(var(--nav-width),20vw) var(--resize-width) minmax(280px,1fr)}}
 @media(max-width:1000px){.app{grid-template-columns:220px minmax(0,1fr)}.nav{max-width:none}.resize-handle{display:none}.runner{position:fixed;top:0;right:0;z-index:30;width:min(480px,100%);max-width:100%;transform:translateX(100%);visibility:hidden;box-shadow:-12px 0 40px rgba(0,0,0,.15)}.runner.open{transform:none;visibility:visible}.runner-toggle{display:block}}
 @media(max-width:760px){

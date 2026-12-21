@@ -72,6 +72,72 @@ describe('完整 API 文档生成器', () => {
     expect(html).toContain('data:image/png;base64,aGVsbG8=')
     expect(html).toContain('处理完成')
   })
+  test('规则和分流使用可选的顶层恢复策略，开放契约与断点恢复保留原报文', () => {
+    const input = { rules: [{ ruleCode: 'R', openApiEnabled: true,
+      inputVariables: [{ varCode: 'externalRecoveryMode', exampleValue: '业务值' }] }],
+    experiments: [{ experimentCode: 'E' }] }
+    const { paths } = generateOpenApiDocument(input)
+    for (const path of ['/api/rule/sync/execute/R', '/api/rule/runtime/experiment/execute/E']) {
+      const { parameters = [], requestBody } = paths[path].post
+      expect(parameters.some(item => item.name === 'externalRecoveryMode')).toBe(false)
+      const { schema, example } = requestBody.content['application/json']
+      expect(schema.properties.externalRecoveryMode).toMatchObject({
+        default: 'ORIGINAL_ONLY', enum: ['ORIGINAL_ONLY', 'CACHE_THEN_CALL']
+      })
+      expect(schema.required || []).not.toContain('externalRecoveryMode')
+      expect(example.externalRecoveryMode).toBe('ORIGINAL_ONLY')
+    }
+    expect(paths['/api/rule/sync/execute/R'].post.requestBody.content['application/json'].example.params.externalRecoveryMode).toBe('业务值')
+    expect(paths['/api/rule/openapi/R'].post.requestBody.content['application/json'].example).toEqual({})
+    expect(paths['/api/rule/runtime/executions/{traceId}/resume'].post.parameters).toContainEqual(
+      expect.objectContaining({ name: 'externalRecoveryMode', in: 'query', required: false }))
+    const html = new DOMParser().parseFromString(generateApiDocHtml(input, { logoSvg: '<svg></svg>' }), 'text/html')
+    for (const panel of ['endpoint-R', 'experiment-E']) {
+      const field = html.getElementById(panel).querySelector('[data-field-row="externalRecoveryMode"]')
+      expect(field.cells[2].textContent).toBe('否')
+      expect(field.textContent).toContain('ORIGINAL_ONLY')
+    }
+  })
+
+  test('码表在项目说明前，Mock 同时保留映射结果、业务场景和开放契约模板', () => {
+    const input = {
+      project: { description: '说明正文' },
+      codeMapping: { enabled: true, mappings: { '000000': { code: 'OK', message: '已|完成' } } },
+      authentications: [{ authType: 'BASIC', tokenTtlSeconds: 900, tokenGraceSeconds: 60 }], experiments: [{ experimentCode: 'E' }],
+      rules: [{
+        ruleCode: 'R', openApiEnabled: true, outputVariables: [{ id: 17, varCode: 'score', varType: 'INTEGER', exampleValue: 92 }],
+        openApiContract: { successDataTemplate: { payload: '${response}', id: '${traceId}' }, errorDataTemplate: '${status.message}',
+          responseMappings: [{ sourceRefType: 'VARIABLE', sourceVarId: 17, targetField: 'points' }] },
+        scenarios: [
+          { scenarioName: '通过', outerCode: 0, requestJson: '{"params":{"age":26}}', responseJson: '{"code":"OK","data":{"result":{"score":85}}}' },
+          { scenarioName: '参数异常', outerCode: 100001, requestJson: '{"params":false}', responseJson: '{"code":"100001","success":false}' }
+        ]
+      }]
+    }
+    const api = JSON.parse(JSON.stringify(generateOpenApiDocument(input)))
+    expect(api.info.description.startsWith('## 响应状态码表')).toBe(true)
+    expect(api.paths['/api/rule/auth/token'].post.responses[200].content['application/json'].example.data)
+      .toMatchObject({ accessToken: '<ACCESS_TOKEN>', expiresInSeconds: 900, graceExpiresInSeconds: 960 })
+    expect(api.info.description).toContain('| 200 | OK | 已\\|完成 | 000000 |')
+    expect(api.info.description.indexOf('入参校验失败')).toBeLessThan(api.info.description.indexOf('说明正文'))
+    expect(api['x-response-codes']).toContainEqual({ httpStatus: 200, systemCode: '000000', code: 'OK', message: '已|完成' })
+    const sync = api.paths['/api/rule/sync/execute/R'].post
+    const sample = (operation, status) => operation.responses[status].content['application/json'].examples
+    expect(sync.requestBody.content['application/json'].examples.scenario1.value.params).toEqual({ age: 26 })
+    expect(sample(sync, 200).platform.value.code).toBe('OK')
+    expect(sample(sync, 200).scenario1.value.data.result.score).toBe(85)
+    expect(sample(sync, 400).scenario2.value.code).toBe('100001')
+    const open = api.paths['/api/rule/openapi/R'].post
+    expect(sample(open, 200).contract.value.data).toEqual({ payload: { points: 92 }, id: 'trace-example' })
+    expect(sample(open, 400).contract.value.data).toBe('入参校验失败')
+    for (const path of Object.values(api.paths)) {
+      const operation = path.get || path.post
+      for (const response of Object.values(operation.responses)) {
+        const media = response.content['application/json']
+        expect([media.example, media.examples].filter(Boolean)).toHaveLength(1)
+      }
+    }
+  })
   test('成功、等待和鉴权失败的示例使用对应的平台码及描述', () => {
     const document = generateOpenApiDocument({ project: {}, rules: [{ ruleCode: 'RISK', openApiEnabled: true }] })
     for (const path of ['/api/rule/sync/execute/RISK', '/api/rule/openapi/RISK']) {

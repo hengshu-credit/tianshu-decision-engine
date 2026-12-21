@@ -111,8 +111,10 @@ public class RuleRuntimeController {
         String acceptedTrace = null;
         ProjectAuthContext admissionCaller = auth;
         try {
-            String recoveryMode = com.hengshucredit.rule.server.openapi.OpenApiContract.IdempotencyConfig.requireRecoveryMode(
-                    httpRequest.getParameter("externalRecoveryMode"));
+            String recoveryMode = resumeTrace == null
+                    ? ExecutionRecoveryMode.resolve(request.getExternalRecoveryMode(), httpRequest)
+                    : com.hengshucredit.rule.server.openapi.OpenApiContract.IdempotencyConfig.requireRecoveryMode(
+                            httpRequest.getParameter(ExecutionRecoveryMode.FIELD));
             boolean submit = executionQueue != null && resumeTrace == null;
             String key = resumeTrace == null ? HttpExecutionReceipts.key(httpRequest.getHeader(HttpExecutionReceipts.HEADER),
                     auth, "EXPERIMENT", experimentCode) : null;
@@ -129,7 +131,9 @@ public class RuleRuntimeController {
                     });
                 } catch (HttpExecutionReceipts.Replay replay) {
                     acceptedTrace = replay.receipt().trace();
-                    if (!requestDigest.equals(replay.receipt().digest())) {
+                    String savedDigest = replay.receipt().digest();
+                    if (!requestDigest.equals(savedDigest) && !(ExecutionRecoveryMode.DEFAULT.equals(recoveryMode)
+                            && HttpExecutionReceipts.requestDigest(java.util.Arrays.asList(request, null)).equals(savedDigest))) {
                         var conflict = ApiResponse.<RuleExperimentExecuteResult>fail(PlatformCode.IDEMPOTENCY_CONFLICT, null);
                         conflict.setTraceId(acceptedTrace);
                         return conflict;

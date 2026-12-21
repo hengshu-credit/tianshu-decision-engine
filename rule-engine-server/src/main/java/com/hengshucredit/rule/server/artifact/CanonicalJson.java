@@ -12,7 +12,12 @@ import java.util.Map;
 
 /** 为制品清单和冻结快照统一 JSON 编解码。写入时排序对象属性与映射键，Java 时间使用稳定文本表示。 */
 public final class CanonicalJson {
+    // 恢复选项单独保存在 ExecutionDispatch，避免改变历史实验的请求快照及业务摘要。
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(value = "externalRecoveryMode", allowSetters = true)
+    private interface ExperimentSnapshot {}
+
     private static final JsonMapper MAPPER = JsonMapper.builder()
+            .addMixIn(com.hengshucredit.rule.model.dto.RuleExperimentExecuteRequest.class, ExperimentSnapshot.class)
             .addModule(new JavaTimeModule())
             .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)

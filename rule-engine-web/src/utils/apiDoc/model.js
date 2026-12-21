@@ -1,6 +1,7 @@
 import { parseRestrictedJsonPath } from '../restrictedJsonPath'
 import { managedHeaderNames } from './codeSamples'
 import { buildExampleBody, typeSchema } from './fieldSchema'
+import { recoveryMode } from './runtimeContract'
 
 export { buildExampleBody } from './fieldSchema'
 
@@ -218,7 +219,7 @@ function normalizeRule(rule) {
       const field = outputs.get(item.sourceRefType + ':' + item.sourceVarId)
       const schema = field?.varType ? typeSchema(field.varType) : {}
       if (schema.type) schema.type = [schema.type, 'null']
-      return { name: item.targetField, schema }
+      return { name: item.targetField, schema, exampleValue: field ? sampleValue(field) : null }
     }),
     openApiHeaderFields: openApiEnabled ? openApiHeaders(openApiContract) : [],
     openApiContract,
@@ -229,7 +230,7 @@ function normalizeRule(rule) {
     status: rule && rule.status,
     statusLabel: text(rule && rule.statusLabel),
     requestFields,
-    exampleBody: { clientAppName: 'api-doc-example', params: buildExampleBody(requestFields).params || {} },
+    exampleBody: { clientAppName: 'api-doc-example', externalRecoveryMode: recoveryMode.default, params: buildExampleBody(requestFields).params || {} },
     openApiRequestFields: bodyFields,
     openApiExample: openApiEnabled ? buildExampleBody(bodyFields) : undefined,
     responseFields: flattenResponseFields(rule),
@@ -256,7 +257,7 @@ export function normalizeApiDoc(doc) {
         id: 'experiment:' + experimentCode, experimentCode, experimentName: text(item.experimentName),
         description: text(item.description), routingMode: text(item.routingMode), routingErrorPolicy: item.routingErrorPolicy || 'FALLBACK',
         requestFields, inputFieldsAvailable: item.inputFieldsAvailable === true,
-        exampleBody: { requestKey: '<UNIQUE_ORDER_ID>', clientAppName: 'api-doc-example', params: buildExampleBody(requestFields).params || {} }
+        exampleBody: { requestKey: '<UNIQUE_ORDER_ID>', clientAppName: 'api-doc-example', externalRecoveryMode: recoveryMode.default, params: buildExampleBody(requestFields).params || {} }
       }
     }),
     rules: arrayOf(doc && doc.rules).map(rule => ({ ...normalizeRule(rule), codeMapping: doc?.codeMapping }))

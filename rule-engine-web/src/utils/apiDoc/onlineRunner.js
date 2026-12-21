@@ -37,6 +37,13 @@ export function renderOnlineRunner() {
       <div class="body-type-panel active" data-body-panel="json">${renderCodeEditor({ id: 'runner-body', mode: 'json', value: '{}', rows: 10 })}</div>
     </div>
     <section class="runner-response">
+      <details id="runner-mock" hidden>
+        <summary>离线 Mock 示例</summary>
+        <label>响应场景<select id="runner-mock-scenario"></select></label>
+        <p class="muted">使用导出文档中的样例，不发送请求。</p>
+        <div id="runner-mock-request"><strong>请求 Body</strong><pre><code></code></pre></div>
+        <strong>响应 Body</strong><pre><code id="runner-mock-response"></code></pre>
+      </details>
       <div class="runner-response-title"><h3>返回结果</h3><div class="runner-response-actions"><div id="runner-response-meta" class="response-meta"></div><button id="runner-copy-response" class="button secondary" type="button">复制响应</button></div></div>
       <div id="runner-status" class="runner-empty">填写鉴权与 Body 后，点击“发送请求”查看响应</div>
       <details open><summary>响应 Body</summary><pre><code id="runner-response-body">—</code></pre></details>
@@ -53,6 +60,13 @@ export function renderOnlineRunnerScript() {
   var elements = {};
 
   function byId(id) { return document.getElementById(id); }
+  function styleSelect(select) {
+    if (!window.CSS?.supports('appearance: base-select')) return;
+    var trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.appendChild(document.createElement('selectedcontent'));
+    select.prepend(trigger);
+  }
   function text(value) { return value == null ? '' : String(value); }
   function normalizeBaseUrl(value) {
     var raw = text(value).trim();
@@ -71,6 +85,47 @@ export function renderOnlineRunnerScript() {
     base.search = '';
     base.hash = '';
     return base;
+  }
+  window.ApiDocServerUrl = function () {
+    try {
+      var base = normalizeBaseUrl(elements.baseUrl.value);
+      if (base.hostname === 'api.example.com' || base.username || base.password) return '';
+      return base.origin + base.pathname.replace(/\\/+$/, '');
+    } catch { return ''; }
+  };
+  function renderMockExamples(path, method) {
+    var operation = window.__OPEN_API__?.paths[path]?.[method.toLowerCase()];
+    var picker = byId('runner-mock-scenario');
+    var request = operation?.requestBody?.content['application/json'];
+    var samples = [];
+    picker.replaceChildren();
+    styleSelect(picker);
+    Object.entries(operation?.responses || {}).forEach(function (pair) {
+      var media = pair[1].content?.['application/json'];
+      if (!media) return;
+      var examples = media.examples || { platform: { value: media.example } };
+      Object.entries(examples).forEach(function (entry) {
+        var example = entry[1];
+        if (example.value === undefined) return;
+        var title = example.value?.message && (!example.summary || entry[0] === 'platform' || entry[0] === 'contract')
+          ? example.value.message : example.summary || pair[1].description;
+        picker.add(new Option((pair[0] === 'default' ? '其他' : 'HTTP ' + pair[0]) + ' · ' + title, String(samples.length)));
+        samples.push({
+          request: request?.examples?.[entry[0]]?.value ?? request?.example ?? request?.examples?.platform?.value,
+          response: example.value
+        });
+      });
+    });
+    byId('runner-mock').hidden = !samples.length;
+    picker.onchange = function () {
+      var sample = samples[picker.selectedIndex];
+      if (!sample) return;
+      var input = byId('runner-mock-request');
+      input.hidden = sample.request === undefined;
+      input.querySelector('code').textContent = JSON.stringify(sample.request, null, 2) || '';
+      byId('runner-mock-response').textContent = JSON.stringify(sample.response, null, 2);
+    };
+    picker.onchange();
   }
   var services = ${JSON.stringify(projectEndpoints)};
   var business = doc.rules.concat(doc.experiments || []);
@@ -130,6 +185,7 @@ export function renderOnlineRunnerScript() {
         : '<input value="' + escapeMarkup(typeof row.value === 'object' ? JSON.stringify(row.value) : row.value) + '" data-form-field="value" autocomplete="off">';
       return '<tr data-form-row="' + row.id + '"><td><input type="checkbox" data-form-field="enabled" ' + (row.enabled ? 'checked' : '') + ' aria-label="启用参数"></td><td><input value="' + escapeMarkup(row.name) + '" data-form-field="name" placeholder="参数名" autocomplete="off"></td><td><select data-form-field="type"><option value="TEXT"' + (row.type === 'TEXT' ? ' selected' : '') + '>Text</option><option value="FILE"' + (row.type === 'FILE' ? ' selected' : '') + '>File</option></select></td><td>' + valueControl + '</td><td><input value="' + escapeMarkup(row.description) + '" data-form-field="description" placeholder="说明" autocomplete="off"></td><td><button class="form-row-delete" type="button" data-form-row-delete="' + row.id + '" aria-label="删除参数">×</button></td></tr>';
     }).join('');
+    elements.formRows.querySelectorAll('select').forEach(styleSelect);
   }
   function defaultEntry(rule) {
     return rule.path ? rule.id : rule.experimentCode ? 'experiment' : 'sync';
@@ -166,6 +222,7 @@ export function renderOnlineRunnerScript() {
     byId('runner-method').textContent = op ? op.method : 'POST';
     byId('runner-method').classList.toggle('get', op?.method === 'GET');
     elements.path.textContent = endpointPath(rule);
+    renderMockExamples(op?.path || elements.path.textContent, byId('runner-method').textContent);
     elements.entry.parentElement.hidden = service;
     elements.auth.parentElement.hidden = health;
     elements.credentials.closest('details').hidden = health;
@@ -184,7 +241,7 @@ export function renderOnlineRunnerScript() {
       op ? '填写调用标识与鉴权凭据后发送请求' : '填写鉴权与 Body 后，点击“发送请求”查看响应';
     showState(prompt);
     connectionHelp(health ? '请使用内网服务地址。健康检查不会发送项目凭据。' :
-      location.protocol === 'file:' ? '当前文档通过 file:// 打开，目标服务需要允许 Origin: null；也可以复制 cURL。' :
+      location.protocol === 'file:' ? '本地联调可使用开发服务器地址。其他部署需允许当前文档来源。' :
       '浏览器会直接请求目标地址，目标服务需要允许当前文档来源的 CORS。');
     document.querySelectorAll('.runner-tabs, .runner > .tab-panel').forEach(function (element) { element.hidden = service; });
     window.ApiDocEditors.set('runner-query', '', true);
@@ -490,13 +547,15 @@ export function renderOnlineRunnerScript() {
       return '<option value="' + escapeMarkup(rule.id || rule.ruleCode) + '">' + escapeMarkup(title) + '</option>';
     }).join('');
     elements.auth.innerHTML = runnerAuths.length ? runnerAuths.map(function (auth, index) { return '<option value="' + index + '">' + escapeMarkup(auth.authName || auth.authType) + '</option>'; }).join('') : '<option value="-1">未配置鉴权</option>';
+    [elements.endpoint, elements.entry, elements.auth].forEach(styleSelect);
     var first = business[0] || services[0];
     elements.endpoint.value = first.id || first.ruleCode;
     state.endpointId = elements.endpoint.value;
     elements.entry.value = defaultEntry(first);
     renderEndpoint();
     var canUsePageOrigin = location.protocol === 'http:' || location.protocol === 'https:';
-    elements.usePageOrigin.hidden = !canUsePageOrigin;
+    elements.usePageOrigin.hidden = !canUsePageOrigin && location.protocol !== 'file:';
+    if (location.protocol === 'file:') elements.usePageOrigin.textContent = '本地联调';
     elements.endpoint.addEventListener('change', function () {
       state.endpointId = elements.endpoint.value;
       elements.entry.value = defaultEntry(currentEndpoint());
@@ -512,9 +571,8 @@ export function renderOnlineRunnerScript() {
     elements.copyCurl.addEventListener('click', copyCurl);
     elements.copyResponse.addEventListener('click', copyResponse);
     elements.usePageOrigin.addEventListener('click', function () {
-      if (!canUsePageOrigin) return;
-      elements.baseUrl.value = location.origin;
-      connectionHelp('已填入当前页面域名；如果接口挂在网关前缀下，请手动补充路径。');
+      elements.baseUrl.value = canUsePageOrigin ? location.origin : 'http://localhost:9090';
+      connectionHelp(canUsePageOrigin ? '已填入当前页面域名，如有网关前缀请补充路径。' : '已填入本地开发地址。请确认前端已启动并核对端口。');
     });
     elements.cancel.addEventListener('click', function () { if (state.controller) { state.abortReason = 'manual'; state.controller.abort(); } });
     elements.formAdd.addEventListener('click', function () { state.formRows.push(newFormRow()); renderFormRows(); });

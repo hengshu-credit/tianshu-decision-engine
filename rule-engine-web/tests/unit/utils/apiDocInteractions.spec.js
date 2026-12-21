@@ -438,6 +438,26 @@ describe('导出 API 文档真实脚本交互', () => {
     expect(page.getElementById('runner-cancel').disabled).toBe(true)
   })
 
+  test('离线 Mock 按场景切换成对请求与响应，保留编辑中的正文且不发送请求', async () => {
+    dom.window.close()
+    await openDoc({ ...doc, rules: [{ ...doc.rules[0], scenarios: [
+      { scenarioName: '拒绝', requestJson: '{"params":{"age":15}}', responseJson: '{"code":"000000","data":{"result":"拒绝"}}' }
+    ] }] })
+    const page = dom.window.document
+    const picker = page.getElementById('runner-mock-scenario')
+    page.querySelector('#runner-mock summary').click()
+    picker.selectedIndex = [...picker.options].findIndex(option => option.text.includes('拒绝'))
+    picker.dispatchEvent(new dom.window.Event('change'))
+    expect(JSON.parse(page.querySelector('#runner-mock-request code').textContent).params.age).toBe(15)
+    expect(JSON.parse(page.getElementById('runner-mock-response').textContent).data.result).toBe('拒绝')
+    expect(JSON.parse(page.getElementById('runner-body').value).params.customer.age).toBe(17)
+    page.querySelector('[data-endpoint-nav="checkReadiness"]').click()
+    expect(page.getElementById('runner-mock-request').hidden).toBe(true)
+    expect(JSON.parse(page.getElementById('runner-mock-response').textContent)).toEqual({ status: 'UP' })
+    expect(dom.window.fetch).not.toHaveBeenCalled()
+    expect(errors).toEqual([])
+  })
+
   test('OpenAPI 按钮下载当前项目的 JSON 文件', async () => {
     const page = dom.window.document
     const createUrl = vi.fn().mockReturnValue('blob:api-doc')
@@ -450,6 +470,7 @@ describe('导出 API 文档真实脚本交互', () => {
         event.preventDefault()
       }
     }, true)
+    page.getElementById('runner-base-url').value = 'localhost:9090/risk/?token=private-key#secret'
     page.querySelector('[data-export-openapi]').click()
     expect(download).toEqual({ name: 'credit-openapi.json', href: 'blob:api-doc' })
     const reader = new dom.window.FileReader()
@@ -457,6 +478,8 @@ describe('导出 API 文档真实脚本交互', () => {
     reader.readAsText(createUrl.mock.calls[0][0])
     const exported = JSON.parse(await content)
     expect(exported.openapi).toBe('3.1.0')
+    expect(exported.servers).toEqual([{ url: 'http://localhost:9090/risk' }])
+    expect(await content).not.toContain('private-key')
     expect(Object.keys(exported.paths)).toEqual([
       '/api/rule/sync/execute/RISK', '/api/rule/openapi/RISK', '/api/rule/sync/execute/SECOND',
       '/api/rule/runtime/experiment/execute/EXP', '/api/rule/runtime/executions/{traceId}', '/api/rule/runtime/executions/{traceId}/result',

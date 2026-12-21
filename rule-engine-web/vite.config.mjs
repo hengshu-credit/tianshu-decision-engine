@@ -2,7 +2,7 @@ import path from 'node:path'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { defineConfig, normalizePath } from 'vite'
+import { defaultAllowedOrigins, defineConfig, normalizePath } from 'vite'
 import { loadSourceEnvironment } from '../scripts/lib/source-environment.mjs'
 import { chinaChildAssets } from './scripts/dashboard-china-child-assets.mjs'
 import vue from '@vitejs/plugin-vue'
@@ -137,7 +137,26 @@ export default defineConfig(({ mode, command }) => {
     server: {
       port: Number(env.VITE_PORT || 9090),
       strictPort: true,
+      // file:// 文档的来源为 null。跳过 Vite 的空 204，让代理把预检交给服务端的 CORS 白名单。
+      cors(request, callback) {
+        const pathname = request.url.split('?')[0]
+        const projectApi = /^\/api\/rule\/(?:auth\/token$|sync\/execute\/[^/]+$|openapi\/[^/]+$|runtime\/(?:experiment\/execute\/|executions\/|external-calls\/))/.test(pathname)
+        callback(null, { origin: projectApi && request.headers.origin === 'null' ? false : defaultAllowedOrigins })
+      },
       proxy: {
+        '^/actuator/health/readiness$': {
+          target: env.VITE_DEV_PROXY || `http://localhost:${env.SERVER_PORT || 8080}`,
+          changeOrigin: true,
+          configure(proxy) {
+            // 仅开发环境的无凭据就绪探针，避免返回 SPA 首页或暴露其他 actuator 路径。
+            proxy.on('proxyRes', (response, request) => {
+              if (request.method === 'GET' && request.headers.origin === 'null') {
+                response.headers['access-control-allow-origin'] = 'null'
+                response.headers.vary = 'Origin'
+              }
+            })
+          },
+        },
         ...Object.fromEntries(nativePrefixes.map((prefix, index) => {
           const port = nativePortBase + index
           return [prefix, {

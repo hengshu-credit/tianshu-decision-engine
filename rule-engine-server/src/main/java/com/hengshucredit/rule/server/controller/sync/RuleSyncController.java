@@ -266,20 +266,28 @@ public class RuleSyncController {
         Prepared submission;
         try {
             input = com.hengshucredit.rule.model.RuleExecutionRequest.fromBody(body);
-            mode = OpenApiContract.IdempotencyConfig.requireRecoveryMode(request.getParameter("externalRecoveryMode"));
+            mode = ExecutionRecoveryMode.resolve(body.get(ExecutionRecoveryMode.FIELD), request);
             String key = HttpExecutionReceipts.key(request.getHeader(HttpExecutionReceipts.HEADER), auth, "SYNC", ruleCode);
             if (key == null) submission = prepare(ruleCode, auth, scope, input, mode);
-            else submission = receipts.accept(key, auth, () -> {
-                var prepared = prepare(ruleCode, auth, scope, input, mode);
-                var decision = prepared.decision();
-                Long stateId = decision.getStatus() == RuleIdempotencyService.Status.CONFLICT ? null : decision.state().id();
-                return new HttpExecutionReceipts.Registration<>(prepared, HttpExecutionReceipts.ruleDigest(body, mode), stateId, null, null);
-            });
-        } catch (HttpExecutionReceipts.Replay replay) {
-            var receipt = replay.receipt();
-            if (!receipt.digest().equals(HttpExecutionReceipts.ruleDigest(body, request.getParameter("externalRecoveryMode"))))
-                return withTrace(ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null), receipt.trace());
-            return replayTrace(receipt.trace());
+            else {
+                var payload = new LinkedHashMap<>(body);
+                payload.remove(ExecutionRecoveryMode.FIELD);
+                String digest = HttpExecutionReceipts.ruleDigest(payload, mode);
+                try {
+                    submission = receipts.accept(key, auth, () -> {
+                        var prepared = prepare(ruleCode, auth, scope, input, mode);
+                        var decision = prepared.decision();
+                        Long stateId = decision.getStatus() == RuleIdempotencyService.Status.CONFLICT ? null : decision.state().id();
+                        return new HttpExecutionReceipts.Registration<>(prepared, digest, stateId, null, null);
+                    });
+                } catch (HttpExecutionReceipts.Replay replay) {
+                    var receipt = replay.receipt();
+                    if (!receipt.digest().equals(digest) && !(ExecutionRecoveryMode.DEFAULT.equals(mode)
+                            && receipt.digest().equals(HttpExecutionReceipts.ruleDigest(payload, null))))
+                        return withTrace(ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null), receipt.trace());
+                    return replayTrace(receipt.trace());
+                }
+            }
         } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException outage) {
             return ApiResponse.fail(PlatformCode.SERVICE_UNAVAILABLE, "数据库暂不可用，接单尚未确认；请保留原请求并按原幂等键重查");
         } catch (PlatformException | IllegalArgumentException invalid) { return ApiResponse.fail(invalid); }

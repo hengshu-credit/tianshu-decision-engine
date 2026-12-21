@@ -155,6 +155,30 @@ test('项目 API 导出目录的说明、规则和实验等高，类型标识等
   const state = page.locator('#runner-connection-state')
   await expect(state).toBeVisible()
   expect((await state.boundingBox()).height).toBe((await close.boundingBox()).height)
+  await runner.getByRole('button', { name: '本地联调' }).click()
+  await expect(page.locator('#runner-base-url')).toHaveValue('http://localhost:9090')
+  const endpoint = page.locator('#runner-endpoint')
+  await endpoint.click()
+  await expect(endpoint.locator('option:checked')).toBeVisible()
+  const layout = await endpoint.evaluate(select => {
+    const selected = select.selectedOptions[0]
+    return {
+      overflow: select.scrollWidth - select.clientWidth,
+      menuWidth: selected.getBoundingClientRect().width,
+      width: select.getBoundingClientRect().width,
+      color: getComputedStyle(selected).color,
+      accent: getComputedStyle(document.querySelector('.nav-link.active')).color,
+    }
+  })
+  expect(layout.overflow).toBeLessThanOrEqual(1)
+  expect(layout.menuWidth).toBeGreaterThan(0)
+  expect(layout.menuWidth).toBeLessThanOrEqual(layout.width)
+  expect(layout.color).toBe(layout.accent)
+  await page.keyboard.press('Escape')
+  await runner.locator('#runner-mock summary').click()
+  await expect(runner.locator('#runner-mock-response')).toContainText('"success": true')
+  await runner.locator('#runner-mock-scenario').selectOption({ label: 'HTTP 401 · Token 已过期或失效' })
+  await expect(runner.locator('#runner-mock-response')).toContainText('"code": "300001"')
   await close.click()
   await expect(runner).toBeHidden()
   const debug = page.locator('.endpoint-panel.active .endpoint-head [data-debug-entry="open"]')
