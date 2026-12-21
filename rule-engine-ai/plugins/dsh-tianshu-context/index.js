@@ -1,11 +1,12 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 const bridgeUrl = String(process.env.TIANSHU_AI_NATIVE_SFTP_URL || '').replace(/\/+$/u, '')
+const engineBridgeUrl = String(process.env.TIANSHU_AI_NATIVE_ENGINE_URL || bridgeUrl.replace(/\/native-sftp$/u, '/native-engine')).replace(/\/+$/u, '')
 const bridgeToken = String(process.env.TIANSHU_AI_NATIVE_SFTP_TOKEN || '')
 
-async function bridge(operation, payload, signal) {
-  if (!bridgeUrl || !bridgeToken) throw Error('天枢 SFTP 桥接未就绪')
-  const response = await fetch(`${bridgeUrl}/${operation}`, {
+async function bridge(operation, payload, signal, endpoint = bridgeUrl) {
+  if (!endpoint || !bridgeToken) throw Error('天枢桥接未就绪')
+  const response = await fetch(`${endpoint}/${operation}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-tianshu-ai-bridge-token': bridgeToken },
     body: JSON.stringify(payload),
@@ -94,7 +95,7 @@ const engineCatalogTool = defineTool({
     render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
   },
   async execute(_args, exec) {
-    return bridge('engine/catalog', {}, exec.signal)
+    return bridge('catalog', {}, exec.signal, engineBridgeUrl)
   },
 })
 
@@ -120,7 +121,7 @@ const engineTool = defineTool({
     render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
   },
   async execute(args, exec) {
-    return bridge('engine/query', { tool: args.tool, arguments: args.arguments || {} }, exec.signal)
+    return bridge('query', { tool: args.tool, arguments: args.arguments || {} }, exec.signal, engineBridgeUrl)
   },
 })
 

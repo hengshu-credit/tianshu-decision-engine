@@ -185,7 +185,7 @@ public final class AiNativeMarket {
         Path installed = home.resolve("profiles/" + NATIVE_PROFILE + "/node_modules/dsh-tianshu-context/package.json");
         if (Files.isRegularFile(installed)
                 && Files.readString(installed, StandardCharsets.UTF_8).contains("\"name\": \"dsh-tianshu-context\"")
-                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"version\": \"0.2.0\"")) return;
+                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"version\": \"0.2.1\"")) return;
         ProcessResult result = runCommand(home,
                 List.of("plugin", "--profile", NATIVE_PROFILE, "add", source.toAbsolutePath().normalize().toString()), INSTALL_TIMEOUT);
         if (result.exitCode() != 0)
@@ -216,6 +216,8 @@ public final class AiNativeMarket {
         builder.environment().put("TIANSHU_AI_NATIVE_SFTP_TOKEN", bridgeToken);
         builder.environment().put("TIANSHU_AI_NATIVE_SFTP_URL",
                 "http://127.0.0.1:" + serverPort + "/api/ai/native-sftp");
+        builder.environment().put("TIANSHU_AI_NATIVE_ENGINE_URL",
+                "http://127.0.0.1:" + serverPort + "/api/ai/native-engine");
         Process process = builder.start();
         CompletableFuture<String> ready = new CompletableFuture<>();
         Thread outputReader = new Thread(() -> readOutput(process, ready), "ai-native-market-output");
