@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
       '--dsw-alias-bg-layer-3', '--dsw-alias-bg-module-platform', '--dsw-alias-label-tertiary',
       '--dsw-alias-border-l3', '--dsw-alias-border-l4', '--dsw-alias-label-disabled',
       '--tianshu-primary-text', '--tianshu-button-primary-bg', '--tianshu-button-primary-text',
+      '--tianshu-bg-elevated', '--tianshu-shadow-medium',
       '--tianshu-scrollbar-size', '--tianshu-scrollbar-thumb', '--tianshu-scrollbar-thumb-vertical',
       '--tianshu-scrollbar-thumb-solid', '--tianshu-scrollbar-track',
       '--tianshu-scrollbar-hover-shadow', '--tianshu-scrollbar-active-shadow',
@@ -117,8 +118,6 @@ window.__ModuleLoader__.load({
           --dsw-specific-sidebar-fill: var(--dsw-alias-bg-layer-1);
           --dsw-specific-input-major: var(--dsw-alias-bg-layer-1);
           --dsw-specific-selector: var(--dsw-alias-bg-layer-2);
-          --dsw-specific-menu: var(--dsw-alias-bg-layer-1);
-          --dsw-menu-surface-fill: var(--dsw-alias-bg-layer-1);
           --dsw-alias-button-elevated-fill: var(--dsw-alias-bg-layer-2);
           --dsw-alias-button-floating-hover: var(--dsw-alias-interactive-bg-hover);
           --dsw-alias-interactive-bg-hover-solid: var(--dsw-alias-interactive-bg-hover);
@@ -228,42 +227,94 @@ window.__ModuleLoader__.load({
         html.tianshu-dsh-context.tianshu-dsh-dark [data-dockkit-strip] {
           --dsw-alias-markdown-tag: var(--dsw-alias-interactive-bg-selected);
         }
-        html.tianshu-dsh-context :where(
-          select, option, [role='listbox'], [role='menu'], [role='option'], [role='menuitem'],
-          [data-u-comp*='select' i], [data-u-comp*='option' i], [class*='-select'],
-          [class*='-option'], [class*='-menu-item'], [class*='dropdown-item']
-        ) {
-          font-family: var(--dsw-alias-font-family, system-ui, sans-serif) !important;
-          font-variation-settings: var(--dsw-alias-font-variation, normal) !important;
+        /* 原生表单及渲染到 body 的菜单共享同一套背景。保留危险操作和校验错误的语义色。 */
+        html.tianshu-dsh-context body {
+          --ts-picker-surface: var(--tianshu-bg-elevated, var(--dsw-alias-bg-layer-1));
+          --ts-picker-text: var(--tianshu-primary-text, var(--dsw-alias-brand-primary));
+          --dsw-specific-menu: var(--ts-picker-surface);
+          --dsw-menu-surface-fill: var(--ts-picker-surface);
         }
         html.tianshu-dsh-context :where(
-          select, [role='listbox'], [role='menu'], [data-u-comp*='select' i],
+          [role='listbox'], [role='menu'], [data-menu-popup], [data-u-comp*='select' i],
           [class*='dropdown-menu'], [class*='select-menu']
         ) {
           color: var(--dsw-alias-label-primary) !important;
-          background-color: var(--dsw-alias-bg-layer-1) !important;
+          background-color: var(--ts-picker-surface) !important;
           border-color: var(--dsw-alias-border-l1) !important;
         }
-        html.tianshu-dsh-context :where(option, [role='option'], [role='menuitem'], [data-u-comp*='option' i], [class*='-option'], [class*='-menu-item'], [class*='dropdown-item']) {
+        html.tianshu-dsh-context select {
+          accent-color: var(--dsw-alias-brand-primary);
           color: var(--dsw-alias-label-primary) !important;
-          background-color: transparent !important;
+          background-color: var(--dsw-alias-bg-layer-1) !important;
         }
-        html.tianshu-dsh-context :where(
-          option:checked, [role='option'][aria-selected='true'], [role='option'][data-state='checked'],
-          [role='menuitem'][aria-checked='true'], [data-u-comp*='option' i][data-selected='true'],
-          [class*='-option'].is-selected, [class*='-option'].selected,
-          [class*='-option'][aria-selected='true'], [class*='dropdown-item'].active
-        ) {
-          color: var(--dsw-alias-label-on-brand) !important;
-          background-color: var(--dsw-alias-brand-primary) !important;
+        html.tianshu-dsh-context select[aria-invalid='true'] { border-color: var(--dsw-alias-state-error-primary) !important; }
+        html.tianshu-dsh-context select:enabled:not([aria-invalid='true']):is(:hover, :focus-visible, :open) {
+          border-color: var(--dsw-alias-brand-primary) !important;
         }
+        html.tianshu-dsh-context select :is(option, optgroup) {
+          font: inherit;
+          background-color: var(--ts-picker-surface);
+          color: var(--dsw-alias-label-primary);
+        }
+        /* 只改 option 的颜色仍会弹出操作系统菜单。单选框和其顶层弹层须同时启用 base-select。 */
+        @supports (appearance: base-select) and selector(select::picker(select)) {
+          html.tianshu-dsh-context select:not([multiple], [size]:not([size='1'], [size='0'])) {
+            &, &::picker(select) { appearance: base-select !important; }
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            &:enabled { cursor: pointer; }
+            /* 模型设置原有的固定灰色 SVG 与原生 picker-icon 不能同时显示。 */
+            &[class*="_selectInput"] { background-image: none; padding-inline-end: 12px; }
+            &::picker-icon {
+              content: ''; flex: none; width: 6px; height: 6px; margin-inline: auto 2px;
+              border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+              transform: translateY(-1px) rotate(45deg); color: var(--dsw-alias-label-secondary);
+            }
+            &:open::picker-icon { transform: translateY(1px) rotate(225deg); color: var(--ts-picker-text); }
+            &:disabled::picker-icon { color: var(--dsw-alias-label-disabled); }
+            &::picker(select) {
+              width: anchor-size(width); min-width: min(8em, 94vw); max-width: 94vw;
+              max-height: min(320px, 45dvh); overflow: auto; overscroll-behavior: contain;
+              margin-block: 4px; padding: 4px;
+              font: inherit; font-variation-settings: inherit;
+              color: var(--dsw-alias-label-primary); background: var(--ts-picker-surface);
+              border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px;
+              box-shadow: var(--tianshu-shadow-medium, var(--dsw-shadow-md));
+            }
+            option {
+              padding: 6px 10px; border-radius: 4px; line-height: 1.5;
+              white-space: normal; overflow-wrap: anywhere;
+            }
+            option::checkmark { order: 1; margin-inline-start: auto; }
+            option:focus-visible, &:focus-visible {
+              outline: 1px solid var(--ts-picker-text); outline-offset: -1px;
+            }
+          }
+        }
+        /* 同时覆盖命令候选、模型/思考强度单选、普通菜单和插件自定义选项。 */
         html.tianshu-dsh-context :where(
-          option:hover, [role='option']:hover, [role='option'][data-highlighted='true'],
-          [role='menuitem']:hover, [data-u-comp*='option' i][data-highlighted='true'],
-          [class*='-option']:hover, [class*='-menu-item']:hover, [class*='dropdown-item']:hover
-        ) {
-          color: var(--dsw-alias-label-primary) !important;
-          background-color: var(--dsw-alias-interactive-bg-hover) !important;
+          option, [role='option'], [role='menuitem'], [role='menuitemradio'], [role='menuitemcheckbox'],
+          [data-u-comp*='option' i], [class$='-option'], [class*='-option '], [class*='-menu-item'], [class*='dropdown-item']
+        ):not([class*='_danger']) {
+          color: var(--dsw-alias-label-primary);
+          &:is(:checked, [aria-selected='true'], [aria-checked='true'], [aria-current='page'],
+            [data-state='checked'], [data-selected='true'], .is-selected, .selected, .active, [role='menuitem'][class*='_selected']) {
+            color: var(--ts-picker-text) !important;
+            background-color: var(--dsw-alias-interactive-bg-selected) !important;
+          }
+          &:not(:disabled, [aria-disabled='true'], .is-disabled):is(:hover, :focus-visible, [data-highlighted]:not([data-highlighted='false'])) {
+            color: var(--ts-picker-text) !important;
+            background-color: var(--dsw-alias-interactive-bg-hover) !important;
+          }
+          &:is(:disabled, [aria-disabled='true'], .is-disabled) {
+            color: var(--dsw-alias-label-disabled) !important;
+            cursor: not-allowed;
+          }
+        }
+        html.tianshu-dsh-context :is(select, optgroup):disabled {
+          color: var(--dsw-alias-label-disabled) !important;
+          cursor: not-allowed;
         }
         html.tianshu-dsh-context button.tianshu-dsh-send,
         html.tianshu-dsh-context button.tianshu-dsh-send:disabled {
@@ -1612,6 +1663,16 @@ window.__ModuleLoader__.load({
         runtime = ctx
         registerMessageTags(ctx)
         installUiCustomization()
+        // 原生下拉展开后由 option 接收按键。保留浏览器的取消动作，避免同时关闭设置弹窗。
+        ctx.effect(() => {
+          const keepPickerEscape = event => {
+            if (event.key === 'Escape' && event.target instanceof HTMLOptionElement && event.target.closest('select:open')) {
+              event.stopPropagation()
+            }
+          }
+          window.addEventListener('keydown', keepPickerEscape, true)
+          return () => window.removeEventListener('keydown', keepPickerEscape, true)
+        }, 'tianshu: native select escape')
         if (window.parent !== window) {
           // 等原生 ThemePresenter 应用字号和基础色板后，再同步天枢的语义色。
           ctx.on('theme/change', () => queueMicrotask(applyThemeSnapshot))

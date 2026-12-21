@@ -3,6 +3,7 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { platformResponse } = require('./support/platformResponse.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const { wordFile, slidesFile } = require('./support/officePreviewFixtures.cjs')
+const { checkNativeDropdown } = require('./support/dropdownTheme.cjs')
 
 // Chromium 会限制模拟站点访问本机服务，联调时用 E2E_DEV_BASE_URL 指向本机 Vite dev 或 preview。
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
@@ -46,6 +47,28 @@ async function switchTheme(page, label, accent) {
   await button(drawer, '保存设置').click()
   await expect(drawer).toBeHidden()
 }
+
+test('模型重试策略的展开选项跟随天枢主题，保留键盘选择和取消', async ({ page }) => {
+  const f = frameOf(page)
+  for (const [scheme, accent] of [['白天模式', 'PEACH_PINK_GRADIENT'], ['夜间模式', 'THEME_BLUE']]) {
+    await switchTheme(page, scheme, accent)
+    await button(f, '账号菜单').click()
+    await f.getByRole('menuitem').filter({ hasText: '设置' }).click()
+    const dialog = f.getByRole('dialog', { name: '设置' })
+    await button(dialog, '模型').click()
+    await button(dialog, '添加模型提供商').click()
+    await button(dialog, '高级设置').click()
+    const retry = dialog.getByRole('combobox', { name: '重试策略' })
+    await checkNativeDropdown(page, retry)
+    await expect(retry).toHaveValue('')
+    await retry.click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await expect(retry).toHaveValue('always')
+    await button(dialog, '取消').click()
+    await button(dialog, '关闭').click()
+  }
+})
 
 test('DSH 保留原生插件入口，账号菜单跳过反馈，输入区和文件及终端页签跟随明暗主题', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 960 })

@@ -55,6 +55,14 @@ router.beforeEach(to => {
 app.use(router)
 app.use(ElementTabFocusGuard)
 app.onUnmount(enablePlaceholderSelection())
+// base-select 将键盘焦点交给 option。第一次 Esc 只收起列表，保留外层字段选择器或试算弹窗。
+function keepPickerEscape(event) {
+  if (event.key === 'Escape' && event.target instanceof HTMLOptionElement && event.target.closest('select:open')) {
+    event.stopPropagation()
+  }
+}
+window.addEventListener('keydown', keepPickerEscape, true)
+app.onUnmount(() => window.removeEventListener('keydown', keepPickerEscape, true))
 app.mount('#app')
 // 先绘制可操作的首屏，再启用完整品牌字体。慢网下载期间沿用系统字体。
 router.isReady().then(() => {

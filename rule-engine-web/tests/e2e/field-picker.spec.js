@@ -1,6 +1,7 @@
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDesignerApiData } = require('./support/designerFixtures.cjs')
+const { checkNativeDropdown } = require('./support/dropdownTheme.cjs')
 
 for (const scheme of ['LIGHT', 'DARK']) test(`${scheme} 函数选入后逐个配置参数，LIST 参数仅提供兼容字段`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -14,6 +15,7 @@ for (const scheme of ['LIGHT', 'DARK']) test(`${scheme} 函数选入后逐个配
   await page.getByRole('button', { name: '添加行', exact: true }).click()
   await page.getByPlaceholder('选择左操作数...').click()
   const panel = page.locator('.fp-panel:visible')
+  await checkNativeDropdown(page, panel.getByRole('combobox', { name: '每页字段数' }))
   await panel.getByRole('button', { name: /^函数 \/ 方法/ }).click()
   await expect(panel.locator('.fp-row').filter({ hasText: '列表求和' })).toContainText('最新 · v3')
   await panel.locator('.fp-row').filter({ hasText: '列表求和' }).locator('.content-ref__name').dblclick()

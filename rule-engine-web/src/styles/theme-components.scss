@@ -59,8 +59,9 @@ body,
 }
 
 // 自动补全和普通下拉分别使用 highlighted、is-hovering 标记键盘当前项。
-.remote-filter-suggestions [role='option']:is(:hover, .highlighted),
+.el-autocomplete-suggestion__list li:not(.is-disabled, [aria-disabled='true']):is(:hover, :focus-visible, .highlighted),
 .el-select-dropdown__item:not(.is-disabled):is(:hover, .is-hovering),
+.el-cascader__suggestion-item:not(.is-disabled):is(:hover, :focus-visible, .is-hovering),
 .execution-version-menu :is(.execution-rule-option, .execution-version-option):is(:hover, :focus-visible, .is-active) {
   color: var(--tianshu-primary-text) !important;
   background: var(--tianshu-primary-soft-hover-bg) !important;
@@ -72,8 +73,10 @@ body,
 }
 
 // 所有可见的下拉备选项共用天枢的文字、背景和悬停层级。
+.el-select-dropdown__item,
 .el-dropdown-menu__item,
 .el-cascader-node,
+.el-cascader__suggestion-item,
 .el-autocomplete-suggestion__list li,
 .el-select-group__title {
   color: var(--tianshu-text-primary);
@@ -81,35 +84,139 @@ body,
   font-variation-settings: var(--tianshu-font-variation);
 }
 
-.el-dropdown-menu__item:not(.is-disabled):is(:hover, :focus),
-.el-cascader-node:not(.is-disabled):is(:hover, .in-active-path),
-.el-autocomplete-suggestion__list li:hover {
+.el-dropdown-menu__item:not(.is-disabled):is(:hover, :focus, :focus-within),
+.el-cascader-node:not(.is-disabled):is(:hover, :focus-visible, .in-active-path) {
   color: var(--tianshu-primary-text) !important;
   background: var(--tianshu-primary-soft-hover-bg) !important;
 }
 
+.el-cascader__suggestion-item.is-checked,
+.el-dropdown-menu__item[aria-checked='true'] {
+  color: var(--tianshu-primary-text) !important;
+  background: var(--tianshu-bg-active) !important;
+}
+
 .el-select-dropdown__empty,
+.el-select-dropdown__item.is-disabled,
 .el-dropdown-menu__item.is-disabled,
 .el-cascader-node.is-disabled,
-.el-autocomplete-suggestion__list li.is-disabled {
+.el-cascader__suggestion-item.is-disabled,
+.el-autocomplete-suggestion__list li:is(.is-disabled, [aria-disabled='true']) {
   color: var(--tianshu-text-disabled) !important;
 }
 
-// 未迁移的原生选择器也必须跟随当前主题，避免出现浏览器默认蓝色选项。
+// 试算输入、字段分页保留原生表单语义。支持自定义选择器时同时接管触发器和顶层弹窗。
 select {
+  font: inherit;
+  font-variation-settings: inherit;
+  accent-color: var(--el-color-primary);
   color: var(--tianshu-text-primary);
   background: var(--tianshu-bg-surface);
   border-color: var(--tianshu-border);
   color-scheme: light;
 }
 
-select option {
+select option,
+select optgroup {
+  font: inherit;
   color: var(--tianshu-text-primary);
   background: var(--tianshu-bg-elevated);
 }
 
+select option:checked {
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-bg-active);
+}
+
+select:disabled,
+select option:disabled,
+select optgroup:disabled {
+  color: var(--tianshu-text-disabled);
+  cursor: not-allowed;
+}
+
 [data-theme='dark'] select {
   color-scheme: dark;
+}
+
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  select:not([multiple], [size]:not([size='1'], [size='0'])) {
+    &,
+    &::picker(select) {
+      appearance: base-select;
+    }
+
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+
+    &:enabled { cursor: pointer; }
+
+    &:enabled:is(:hover, :open, :focus-visible) {
+      border-color: var(--el-color-primary);
+    }
+
+    &::picker-icon {
+      content: '';
+      flex: none;
+      width: 6px;
+      height: 6px;
+      margin-inline: auto 2px;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      transform: translateY(-1px) rotate(45deg);
+      color: var(--tianshu-text-secondary);
+    }
+
+    &:open::picker-icon {
+      transform: translateY(1px) rotate(225deg);
+      color: var(--tianshu-primary-text);
+    }
+
+    &:disabled::picker-icon { color: var(--tianshu-text-disabled); }
+
+    &::picker(select) {
+      width: anchor-size(width);
+      min-width: min(8em, 94vw);
+      max-width: 94vw;
+      max-height: min(320px, 45dvh);
+      overflow: auto;
+      overscroll-behavior: contain;
+      margin-block: 4px;
+      padding: 4px;
+      font: inherit;
+      font-variation-settings: inherit;
+      color: var(--tianshu-text-primary);
+      background: var(--tianshu-bg-elevated);
+      border: 1px solid var(--tianshu-border);
+      border-radius: 8px;
+      box-shadow: var(--tianshu-shadow-medium);
+    }
+
+    option {
+      padding: 6px 10px;
+      border-radius: 4px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.5;
+    }
+
+    option::checkmark {
+      order: 1;
+      margin-inline-start: auto;
+    }
+
+    option:enabled:is(:hover, :focus-visible) {
+      color: var(--tianshu-primary-text);
+      background: var(--tianshu-primary-soft-hover-bg);
+    }
+
+    option:focus-visible,
+    &:focus-visible {
+      outline: 1px solid var(--tianshu-primary-text);
+      outline-offset: -1px;
+    }
+  }
 }
 
 .el-tabs__item.is-active,
