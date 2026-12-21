@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
       '--dsw-alias-font-family', '--dsw-alias-font-variation',
       '--dsw-alias-bg-layer-3', '--dsw-alias-bg-module-platform', '--dsw-alias-label-tertiary',
       '--dsw-alias-border-l3', '--dsw-alias-border-l4', '--dsw-alias-label-disabled',
+      '--tianshu-primary-text', '--tianshu-button-primary-bg', '--tianshu-button-primary-text',
       '--tianshu-scrollbar-size', '--tianshu-scrollbar-thumb', '--tianshu-scrollbar-thumb-vertical',
       '--tianshu-scrollbar-thumb-solid', '--tianshu-scrollbar-track',
       '--tianshu-scrollbar-hover-shadow', '--tianshu-scrollbar-active-shadow',
@@ -182,6 +183,36 @@ window.__ModuleLoader__.load({
         }
         html[data-tianshu-dsh-theme] ::-webkit-scrollbar-thumb:active {
           box-shadow: var(--tianshu-scrollbar-active-shadow);
+        }
+        /* 仅插件页的分段页签使用主按钮配色，保留 Harness 原生的滑动指示器。 */
+        html[data-tianshu-dsh-theme] [role="tablist"]:has(> [id$="-dsh-market"]) {
+          --dsw-alias-bg-layer-3: var(--tianshu-button-primary-bg, var(--dsw-alias-brand-primary));
+          --dsw-alias-border-l3: transparent;
+          --dsw-alias-label-primary: var(--tianshu-button-primary-text, var(--dsw-alias-label-on-brand));
+        }
+        html[data-tianshu-dsh-theme] [data-dsh-market-root] :is(
+          button[data-chip][class*="_active"], button[class*="_viewOn"], button[class*="_setSegOn"]
+        ) {
+          background: var(--tianshu-button-primary-bg, var(--dsw-alias-brand-primary));
+          color: var(--tianshu-button-primary-text, var(--dsw-alias-label-on-brand));
+          box-shadow: none;
+        }
+        html[data-tianshu-dsh-theme] [data-dsh-market-root] button[class*="_tab"][class*="_on"] {
+          color: var(--tianshu-primary-text, var(--dsw-alias-brand-primary));
+        }
+        html[data-tianshu-dsh-theme] [data-dsh-market-root] button[class*="_tab"][class*="_on"]::after {
+          background: var(--tianshu-button-primary-bg, var(--dsw-alias-brand-primary));
+        }
+        /* 市场的最近收录和截图条指定了 thin，Chromium 会因此忽略上面的渐变滑块。 */
+        @supports selector(::-webkit-scrollbar) {
+          html[data-tianshu-dsh-theme] :is([data-dsh-market-root], [data-dsh-market-portal])
+          :is([class*="_recentRow"], [class*="_cardShots"], [class*="_shots"]) {
+            scrollbar-width: auto;
+            scrollbar-color: auto;
+          }
+          html[data-tianshu-dsh-theme] :is([data-dsh-market-root], [data-dsh-market-portal]) ::-webkit-scrollbar {
+            height: var(--dsh-scrollbar-width);
+          }
         }
         /* DockKit 用 Markdown 标签色绘制选中页签，限制在页签栏内，保留正文的代码标记颜色。 */
         html.tianshu-dsh-context.tianshu-dsh-dark [data-dockkit-strip] {

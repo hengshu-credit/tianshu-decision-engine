@@ -69,6 +69,9 @@ const themeVariableMap = {
   '--dsw-alias-interactive-bg-hover': '--tianshu-primary-soft-hover-bg',
   '--dsw-alias-interactive-bg-selected': '--tianshu-bg-active',
   '--dsw-alias-label-on-brand': '--tianshu-brand-foreground',
+  '--tianshu-primary-text': '--tianshu-primary-text',
+  '--tianshu-button-primary-bg': '--tianshu-button-primary-bg',
+  '--tianshu-button-primary-text': '--tianshu-button-primary-text',
   '--dsw-alias-font-family': '--tianshu-font-family',
   '--dsw-alias-font-variation': '--tianshu-font-variation',
   ...Object.fromEntries(['size', 'thumb', 'thumb-vertical', 'thumb-solid', 'track', 'hover-shadow', 'active-shadow']

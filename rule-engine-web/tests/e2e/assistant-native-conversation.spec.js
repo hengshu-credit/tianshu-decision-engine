@@ -131,6 +131,68 @@ test('DSH 保留一个插件入口，在已安装和插件市场间切换', asyn
   await expect(button(f, '添加插件')).toBeVisible()
 })
 
+const marketTest = test.extend({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+marketTest('插件市场的选中项和横向滚动条跟随天枢纯色、渐变及日夜模式', async ({ page }) => {
+  test.setTimeout(60000)
+  const f = frameOf(page)
+  await button(f, '插件').click()
+  const tab = f.getByRole('tab', { name: '插件市场', exact: true })
+  await tab.click()
+  const market = f.locator('[data-dsh-market-root]')
+  const chips = market.locator('button[data-chip]')
+  const all = chips.first()
+  await expect(all).toBeVisible({ timeout: 25000 })
+  const recent = market.locator('[class*="_recentRow"]').first()
+  const shots = market.locator('[class*="_cardShots"]').first()
+  const fill = control => control.evaluate(el => {
+    const css = getComputedStyle(el)
+    return [css.backgroundColor, css.backgroundImage, css.color]
+  })
+  async function checkTheme() {
+    const expected = await page.evaluate(() => {
+      const probe = document.createElement('span')
+      probe.style.cssText = 'background:var(--tianshu-button-primary-bg);color:var(--tianshu-button-primary-text)'
+      document.body.append(probe)
+      const style = getComputedStyle(probe)
+      const selected = [style.backgroundColor, style.backgroundImage, style.color]
+      probe.style.color = 'var(--tianshu-primary-text)'
+      const accent = style.color
+      probe.remove()
+      const bar = part => getComputedStyle(document.body, '::-webkit-scrollbar' + part)
+      return { selected, accent, height: bar('').height, track: bar('-track').backgroundColor,
+        thumb: [bar('-thumb').backgroundColor, bar('-thumb').backgroundImage] }
+    })
+    await expect.poll(() => fill(all)).toEqual(expected.selected)
+    await expect(tab).toHaveCSS('color', expected.selected[2])
+    await expect(button(market, '发现')).toHaveCSS('color', expected.accent)
+    for (const row of [recent, shots]) {
+      await expect(row).toBeVisible()
+      await expect(row).toHaveCSS('scrollbar-width', 'auto')
+      await expect(row).toHaveCSS('scrollbar-color', 'auto')
+      await expect.poll(() => row.evaluate(el => {
+        const bar = part => getComputedStyle(el, '::-webkit-scrollbar' + part)
+        return [bar('').height, bar('-track').backgroundColor, bar('-thumb').backgroundColor, bar('-thumb').backgroundImage]
+      })).toEqual([expected.height, expected.track, ...expected.thumb])
+    }
+    return expected.selected
+  }
+  await switchTheme(page, '白天模式', 'THEME_BLUE')
+  const solid = await checkTheme()
+  expect(solid[1]).toBe('none')
+  await chips.nth(1).click()
+  await expect.poll(() => fill(chips.nth(1))).toEqual(solid)
+  expect(await fill(all)).not.toEqual(solid)
+  await all.click()
+  await switchTheme(page, '夜间模式', 'PEACH_PINK_GRADIENT')
+  const gradient = await checkTheme()
+  expect(gradient[1]).toContain('linear-gradient(')
+  for (const row of [recent, shots]) {
+    await row.hover()
+    await page.mouse.wheel(460, 0)
+    await expect.poll(() => row.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+  }
+})
+
 async function ask(frame, text, turn) {
   await editor(frame).fill(text)
   // 图片和文件异步上传，等待原生提交按钮就绪再发送。
