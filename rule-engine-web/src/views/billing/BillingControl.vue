@@ -100,7 +100,16 @@
             <el-button v-if="canAuthorize(byId(catalog.accounts,row.authId))" link @click="authorize(row)">授权</el-button>
             <el-button v-if="canFund(row)" link :disabled="row.settlement === 'postpaid'" @click="fund(row.authId)">充值</el-button>
             <el-button v-if="canReport" link @click="emit('navigate','orders',{ authId:row.authId, projectId:row.projectId, product:productKey(row) })">明细</el-button>
-            <el-button v-if="row.policyId || row.planId" link @click="history = row">版本</el-button>
+            <el-dropdown v-if="row.policyId && row.planId && hasPermission('billing:view')" trigger="click" @command="openPricingVersions">
+              <el-button link type="primary" data-action="version" size="small">版本</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item :command="row.policyId">调用策略 · {{ row.name }}</el-dropdown-item>
+                  <el-dropdown-item :command="row.planId">计价方案 · {{ row.planName }}</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <ResourceVersionManager v-else-if="row.policyId || row.planId" resource-type="BILLING_POLICY" :resource-id="row.policyId || row.planId" />
           </template>
           <template v-else-if="section === 'accounts'">
             <el-button v-if="canAuthorize(row)" link type="primary" @click="authorize(row)">授权</el-button>
@@ -148,17 +157,15 @@
         <el-button @click="detail = null">关闭</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-if="history" title="定价版本" :model-value="true" append-to-body width="min(500px, 96vw)" @close="history = null">
-      <p v-if="history.policyId">调用策略 · {{ history.name }} <ResourceVersionManager resource-type="BILLING_POLICY" :resource-id="history.policyId" /></p>
-      <p v-if="history.planId">计价方案 · {{ history.planName }} <ResourceVersionManager resource-type="BILLING_POLICY" :resource-id="history.planId" /></p>
-    </el-dialog>
+    <ResourceVersionManager v-if="pricingVersionId" ref="pricingVersions" :key="pricingVersionId"
+      resource-type="BILLING_POLICY" :resource-id="pricingVersionId" :show-trigger="false" />
     <BillEmail ref="mail" />
     <ChargeTrial ref="trial" :can-fund="canFund" @fund="fund" @configure="configure" />
   </div>
   <BillingEditor v-if="session" :session="session" @edit-state="emit('edit-state',$event)" :catalog="catalog" @close="session = null" @saved="session = null; reload()" />
 </template>
 <script setup>
-import { computed, ref, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, nextTick, ref, onBeforeUnmount, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
@@ -216,7 +223,13 @@ const products = computed(() => {
 const loading = ref(false)
 const error = ref('')
 const session = ref(null)
-const history = ref(null)
+const pricingVersions = ref(null)
+const pricingVersionId = ref(null)
+async function openPricingVersions(id) {
+  pricingVersionId.value = id
+  await nextTick()
+  if (pricingVersionId.value === id) await pricingVersions.value?.open()
+}
 const detail = ref(null)
 const mail = ref()
 const trial = ref()

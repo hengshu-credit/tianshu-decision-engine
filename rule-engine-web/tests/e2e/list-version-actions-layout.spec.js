@@ -75,15 +75,29 @@ for (const [type, route, listUrl, snapshot, expected] of [
   })
 }
 
-test('文章版本左右呈现排版后的正文，底部可展开原始 JSON', async ({ page }) => {
+test('文章详情和编辑页不显示版本按钮，文章列表可对比正文和原始 JSON', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const data = new Map()
   const history = [1, 2].map(versionNo => ({ id: String(versionNo), versionNo, revisionNo: 1, snapshotJson: JSON.stringify({ title: '授信策略调整', body: `## 调整说明\n\n最低年龄 **${versionNo === 1 ? 18 : 21} 岁**。`, scope: 'GLOBAL' }) }))
   data.set('/api/rule/ledger/articles/71/versions', { latestVersionId: '2', versions: history.map(item => ({ versionId: item.id, version: item.versionNo, revision: 1, latest: item.id === '2' })), history, drafts: [], canEdit: false })
   data.set('/api/rule/ledger/articles/71/version-events', [])
-  data.set('/api/rule/ledger/revisions/2', { articleId: '71', title: '授信策略调整', body: '最低年龄 21 岁。', scope: 'GLOBAL' })
+  const article = { title: '授信策略调整', body: '最低年龄 21 岁。', scope: 'GLOBAL', category: '6' }
+  data.set('/api/rule/ledger/articles', { records: [{ ...article, id: '71', canEdit: true, publishedRevisionId: '2', publishedVersion: 2 }], total: 1 })
+  data.set('/api/rule/ledger/revisions/2', { ...article, id: '2', articleId: '71', versionNo: 2 })
+  data.set('/api/rule/ledger/articles/71/edit', { version: 2, publishedVersion: 2, content: article })
+  data.set('/api/rule/ledger/events', [])
   const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: data })
-  await page.goto(`${origin}/#/ledger/articles/71`)
+  const list = origin + '/#/ledger?tab=articles'
+  await page.goto(list)
+  const row = page.getByRole('row').filter({ hasText: article.title })
+  await row.getByText(article.title, { exact: true }).click()
+  await expect(page.locator('.ledger-reader')).toContainText(article.body)
+  await expect(page.getByRole('button', { name: '版本', exact: true })).toHaveCount(0)
+  await page.goto(list)
+  await row.getByText('编辑', { exact: true }).click()
+  await expect(page.locator('.uiue-detail-header')).toContainText('当前发布 v2')
+  await expect(page.getByRole('button', { name: '版本', exact: true })).toHaveCount(0)
+  await page.goto(list)
   await page.getByRole('button', { name: '版本', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: '版本管理', exact: true })
   await expect(drawer.locator('.ledger-version-preview strong')).toHaveText('21 岁')

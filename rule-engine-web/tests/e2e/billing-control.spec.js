@@ -17,6 +17,39 @@ function setup() {
 const tab = (page,name) => page.getByRole('tab',{ name, exact: true }).click()
 const button = (page,name) => page.getByRole('button',{ name, exact: true }).click()
 
+test('账户定价只在列表显示版本按钮，分别打开调用策略和计价方案', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const data = setup()
+  const policy = { ...target, id: '9007199254740993', scope: 0, planId: 11, name: '项目策略', kind: 'POLICY' }
+  const plan = { id: 11, projectId: 1, name: '专属计价', kind: 'PLAN', method: 'fixed', tiers: [{ price: '0.25', end: null }] }
+  data.set(base + 'catalog', { ...catalog, plans: [plan], policies: [policy] })
+  const opened = []
+  for (const item of [policy, plan]) {
+    const path = '/api/rule/resource-versions/BILLING_POLICY/' + item.id
+    data.set(path, () => {
+      opened.push(item.id)
+      return { latestVersionId: 1, history: [{ id: 1, versionNo: 1, revisionNo: 1, snapshotJson: JSON.stringify(item) }] }
+    })
+    data.set(path + '/events', [])
+  }
+  const { assertClean } = await installDistRoutes(page, { apiData: data, origin, liveStatic: !!process.env.E2E_DEV_BASE_URL })
+  await page.goto(origin + '/#/billing')
+  await tab(page, '账户定价')
+  const panel = page.getByRole('tabpanel', { name: '账户定价' })
+  for (const name of [/调用策略.*项目策略/, /计价方案.*专属计价/]) {
+    await button(panel, '版本')
+    await expect(page.getByRole('dialog', { name: '定价版本' })).toHaveCount(0)
+    await page.getByRole('menuitem', { name }).click()
+    const drawer = page.getByRole('dialog', { name: '版本管理', exact: true })
+    await expect(drawer.locator('.resource-version-manager')).toHaveAttribute('aria-busy', 'false')
+    await expect(drawer.getByRole('button', { name: '版本', exact: true })).toHaveCount(0)
+    await drawer.locator('.el-drawer__close-btn').click()
+    await expect(drawer).toBeHidden()
+  }
+  expect(opened).toEqual([policy.id, plan.id])
+  assertClean()
+})
+
 test('账户定价切换鉴权账户后清除已不可用的产品筛选', async ({ page }) => {
   const data = setup()
   data.set(base + 'catalog', {

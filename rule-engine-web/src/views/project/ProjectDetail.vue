@@ -212,7 +212,7 @@
           row.updateTime ? formatDateTime(row.updateTime) : '-'
         }}</template>
       </el-table-column>
-      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '查看', '版本', '发布', '移出项目', '删除'])" align="center" fixed="right">
+      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '查看', '发布', '移出项目', '删除'])" align="center" fixed="right">
         <template v-slot="{ row }">
           <div class="table-operation-group">
             <route-button
@@ -233,7 +233,7 @@
               :navigate="() => viewRule(row)"
               >查看</route-button
             >
-            <governance-publish-action resource-type="RULE" :resource-id="row.definitionId || row.id" />
+            <governance-publish-action resource-type="RULE" :resource-id="row.definitionId || row.id" :show-versions="false" />
             <el-button
               v-permission="{ code: 'rule:delete', projectId: pid, scope: 'PROJECT' }"
               link

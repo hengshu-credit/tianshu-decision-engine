@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page ledger-page ledger-editor-page" :aria-busy="loading">
-    <div class="uiue-detail-header"><div class="uiue-detail-header__title"><route-button class="uiue-detail-back" size="small" aria-label="返回文章管理" :to="{ path: '/ledger', query: { tab: 'articles' } }"><app-icon name="Back" /></route-button><h2>{{ articleId ? '编辑文章' : '新建文章' }}</h2><el-tag v-if="publishedVersion" size="small">当前发布 v{{ publishedVersion }}</el-tag></div><div class="uiue-detail-header__actions"><ledger-versions v-if="articleId" :article-id="articleId" /><el-button size="small" :disabled="loading || busy || !!loadError || identityCleared" @click="saveDraft">保存草稿</el-button><el-button type="primary" size="small" :disabled="loading || !!loadError || identityCleared" :loading="busy" @click="configure">保存并发布</el-button></div></div>
+    <div class="uiue-detail-header"><div class="uiue-detail-header__title"><route-button class="uiue-detail-back" size="small" aria-label="返回文章管理" :to="{ path: '/ledger', query: { tab: 'articles' } }"><app-icon name="Back" /></route-button><h2>{{ articleId ? '编辑文章' : '新建文章' }}</h2><el-tag v-if="publishedVersion" size="small">当前发布 v{{ publishedVersion }}</el-tag></div><div class="uiue-detail-header__actions"><el-button size="small" :disabled="loading || busy || !!loadError || identityCleared" @click="saveDraft">保存草稿</el-button><el-button type="primary" size="small" :disabled="loading || !!loadError || identityCleared" :loading="busy" @click="configure">保存并发布</el-button></div></div>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false"><el-button link @click="load">重试</el-button></el-alert>
     <template v-else-if="!identityCleared">
       <el-input v-model="content.title" class="ledger-title-input" maxlength="200" placeholder="输入文章标题" aria-label="文章标题" :disabled="busy || loading" @input="dirty = true" />
@@ -29,7 +29,6 @@ import ScopeProjectFields from '@/components/common/ScopeProjectFields.vue'
 import ledgerTypesMixin from '@/mixins/ledgerTypesMixin'
 import LedgerMarkdownEditor from '@/components/ledger/LedgerMarkdownEditor.vue'
 import LedgerAssets from '@/components/ledger/LedgerAssets.vue'
-import LedgerVersions from '@/components/ledger/LedgerVersions.vue'
 import LedgerEventDialog from '@/components/ledger/LedgerEventDialog.vue'
 import { getLedgerArticleDraft, saveLedgerDraft, publishLedgerArticle, listLedgerEvents, getLedgerEvent } from '@/api/ledger'
 import { newLedgerContent } from '@/utils/ledger'
@@ -39,7 +38,7 @@ import '@/styles/ledger.scss'
 const snippets = { table: '\n| 检查项 | 调整前 | 调整后 |\n| --- | --- | --- |\n| 指标 | 待填写 | 待填写 |\n', checklist: '\n- [ ] 核查实际效果\n- [ ] 补充验收结论\n', quote: '\n> 请填写需要团队关注的事项。\n', acceptance: '\n## 验收记录\n\n### 验收标准\n\n待填写\n\n### 实际结果\n\n待填写\n\n### 后续安排\n\n- [ ] 待跟进事项\n' }
 export default {
   mixins: [ledgerTypesMixin],
-  name: 'LedgerEditor', components: { ScopeProjectFields, LedgerMarkdownEditor, LedgerAssets, LedgerVersions, LedgerEventDialog },
+  name: 'LedgerEditor', components: { ScopeProjectFields, LedgerMarkdownEditor, LedgerAssets, LedgerEventDialog },
   data() { return { articleId: this.$route.params.id || null, version: null, publishedVersion: 0, content: newLedgerContent(routeProjectId(this.$route, this.$store.state.currentProject)), loading: false, loadError: '', busy: false, dirty: false, navigating: false, identityCleared: false, leaveApproved: false, unregisterLeaveGuard: null, generation: 0, eventGeneration: 0, events: [], publishDialog: false, assetPicker: false, eventDialog: false, snippet: '' } },
   mounted() {
     this.load()

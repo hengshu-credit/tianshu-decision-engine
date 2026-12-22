@@ -267,7 +267,7 @@ describe('RuleDetail 生命周期治理', () => {
   test('详情页不在基础信息区展示版本字段，但保留生命周期内容', async () => {
     const wrapper = await mountAndWait()
 
-    expect(wrapper.findComponent({ name: 'ResourceVersionManager' }).props('showTrigger')).toBe(true)
+    expect(wrapper.findComponent({ name: 'ResourceVersionManager' }).exists()).toBe(false)
     expect(wrapper.text()).not.toContain('内容保存版本')
     const panel = wrapper.findComponent({ name: 'RuleLifecyclePanel' })
     expect(panel.exists()).toBe(true)

@@ -14,12 +14,6 @@
         <h2 style="margin: 0">{{ model.modelName || '模型详情' }}</h2>
       </div>
       <div class="uiue-detail-header__actions model-detail-actions">
-        <resource-version-manager
-          v-if="model.id"
-          resource-type="MODEL"
-          :resource-id="model.id"
-          @changed="load"
-        />
         <template v-if="isPythonModel && canEditPython && hasReplacePermission">
           <el-dropdown v-for="source in (canReadSftpInbox ? ['LOCAL','SFTP'] : ['LOCAL'])" :key="source"
             trigger="click" @command="target => choosePythonReplacement(source, target)">
@@ -910,7 +904,6 @@ import { getWorkspaceDraft, submitGovernanceRequest } from '@/api/governance'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { getResourceVersions } from '@/api/resourceVersions'
-import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
 import { versionDisplayLabel } from '@/utils/versionRestore'
 import ResourcePicker from '@/components/common/ResourcePicker.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
@@ -982,10 +975,6 @@ export default {
       loading: false,
       detailActivated: false,
       model: {},
-      modelVersionSelection: 'LATEST',
-      modelVersionOptions: [{ value: 'LATEST', label: '生产版本' }],
-      modelVersionWorkspace: null,
-      modelVersionLoading: false,
       modelSaving: false,
       modelPublishing: false,
       impactVisible: false,
@@ -1059,7 +1048,6 @@ export default {
     }
   },
   components: { SftpDialog, ResourceTestCases, DismissibleGuidance,
-    ResourceVersionManager,
     ResourcePicker,
     OperandPicker,
     OperandValueDisplay,
@@ -1513,37 +1501,6 @@ export default {
         valueType: fn.returnType || operand.valueType,
       }
     },
-    async loadModelVersionWorkspace(id) {
-      this.modelVersionLoading = true
-      try {
-        const response = await getResourceVersions('MODEL', id)
-        const workspace = response?.data || {}
-        this.modelVersionWorkspace = workspace
-        const drafts = (workspace.drafts || []).filter(item => item && item.id != null)
-        this.modelVersionOptions = [
-          { value: 'LATEST', label: '生产版本' },
-          ...drafts.map(item => ({ value: `d:${item.id}`, label: `草稿 #${item.id}` })),
-        ]
-        if (drafts.some(item => String(item.id) === String(this.modelVersionSelection.slice(2)))) return
-        if (drafts.length && this.modelVersionSelection === 'LATEST') {
-          this.modelVersionSelection = `d:${drafts[0].id}`
-        }
-      } catch {
-        this.modelVersionWorkspace = null
-        this.modelVersionOptions = [{ value: 'LATEST', label: '生产版本' }]
-      } finally {
-        this.modelVersionLoading = false
-      }
-    },
-    parseModelVersionSnapshot(snapshot) {
-      if (!snapshot) return null
-      try {
-        const value = typeof snapshot === 'string' ? JSON.parse(snapshot) : snapshot
-        return value && typeof value === 'object' && !Array.isArray(value) ? value : null
-      } catch {
-        return null
-      }
-    },
     normalizeModelFields() {
       if (this.model.inputFields) {
         this.model.inputFields.forEach((f) => {
@@ -1564,28 +1521,6 @@ export default {
         })
       }
       this.normalizeFieldPages()
-    },
-    async handleModelVersionChange(value) {
-      if (value === 'LATEST') {
-        const workspace = this.modelVersionWorkspace || {}
-        const latest = (workspace.history || []).find(item => String(item.id) === String(workspace.latestVersionId)) || (workspace.history || []).find(item => item.latest)
-        const snapshot = this.parseModelVersionSnapshot(latest?.snapshotJson)
-        if (snapshot) {
-          this.model = { ...this.model, ...snapshot }
-          this.normalizeModelFields()
-        } else {
-          await this.load()
-        }
-        return
-      }
-      const draft = (this.modelVersionWorkspace?.drafts || []).find(item => String(item.id) === String(value).slice(2))
-      const snapshot = this.parseModelVersionSnapshot(draft?.draftSnapshotJson)
-      if (!snapshot) {
-        this.$message.warning('该草稿内容暂不可读取，请刷新后重试')
-        return
-      }
-      this.model = { ...this.model, ...snapshot }
-      this.normalizeModelFields()
     },
     async runModelPreflight() {
       await this.$refs.modelPreflight?.runCheck?.()

@@ -1121,14 +1121,16 @@ describe('ModelDetail — 模型测试弹窗', () => {
   })
 })
 
-describe('ModelDetail — 统一版本工作区', () => {
+describe('ModelDetail — 版本入口位置', () => {
   let wrapper
   beforeEach(async () => { wrapper = await mountAndWait() })
   afterEach(() => { if (wrapper) wrapper.unmount() })
 
-  test('详情页使用统一版本工作区并显示版本入口', async () => {
+  test('详情页保留模型测试，版本管理仅从模型列表进入', async () => {
     const manager = wrapper.findComponent({ name: 'ResourceVersionManager' })
-    expect(manager.props()).toMatchObject({ resourceType: 'MODEL', resourceId: 1, showTrigger: true })
+    expect(wrapper.vm.model.id).toBe(1)
+    expect(manager.exists()).toBe(false)
+    expect(wrapper.find('[data-testid="model-open-test"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('历史文件')
   })
 })

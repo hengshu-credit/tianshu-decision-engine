@@ -37,12 +37,6 @@
           @click="openTestDialog"
           >规则测试</el-button
         >
-        <resource-version-manager
-          v-if="rule.id && detailActive && String(rule.id) === String($route.params.id)"
-          resource-type="RULE"
-          :resource-id="rule.id"
-          @changed="load"
-        />
       </div>
     </div>
 
@@ -1308,7 +1302,6 @@ import ProtocolPathPicker from '@/components/common/ProtocolPathPicker.vue'
 import { samplePathOptions } from '@/utils/apiExecution'
 import { isRestrictedJsonPath } from '@/utils/restrictedJsonPath'
 import ArtifactDeploymentDialog from '@/components/artifact/ArtifactDeploymentDialog.vue'
-import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import OperandPicker from '@/components/common/OperandPicker.vue'
 import { OPERAND_KINDS, collectOperandReferences, validateOperand } from '@/utils/operand'
@@ -1521,7 +1514,6 @@ export default {
     VarPicker,
     ProtocolPathPicker,
     ArtifactDeploymentDialog,
-    ResourceVersionManager,
     OperandPicker,
     ElIconSetting,
     ElIconArrowDown,

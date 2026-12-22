@@ -14,12 +14,6 @@
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
-        <resource-version-manager
-          v-if="form.id"
-          resource-type="EXPERIMENT"
-          :resource-id="form.id"
-          @changed="loadDetail"
-        />
         <el-button
           v-permission="form.scope === 'GLOBAL' || form.projectId ? { code: (form.id ? 'experiment:edit' : 'experiment:create'), projectId: form.projectId, scope: form.scope } : (form.id ? 'experiment:edit' : 'experiment:create')"
           size="small"
@@ -782,7 +776,6 @@ import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import { hasPermission } from '@/security/permissionState'
 import { editableResource } from '@/api/governance'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
-import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
 import { markRaw } from 'vue'
@@ -885,7 +878,7 @@ export default {
     }
   },
   name: 'ExperimentDetail',
-  components: { ResourceVersionManager, GuidanceGroup,
+  components: { GuidanceGroup,
     ConditionGroupEditor,
     OperandPicker,
     ProjectResourceSelect,

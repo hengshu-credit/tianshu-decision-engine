@@ -53,6 +53,16 @@ async function runModel(page, score, info, imageName, openedByRoute = false) {
   return data
 }
 
+async function findModelRow(page, panel, modelName) {
+  await panel.locator('.el-form-item').filter({ has: page.locator('label', { hasText: /^模型名称$/ }) }).locator('input:visible').fill(modelName)
+  await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/rule/model/list')
+    && new URL(response.url()).searchParams.get('modelName') === modelName), byButton(panel, '查询').click()])
+  await expect(panel.locator('.management-table .el-table__body .el-table__row')).toHaveCount(1)
+  const modelRow = panel.getByRole('row').filter({ hasText: modelName })
+  await expect(modelRow).toBeVisible()
+  return modelRow
+}
+
 async function publish(page, modelName) {
   await post(page, /\/governance\/requests\/\d+\/submit$/, () => page.locator('.model-detail-actions').getByRole('button', { name: '发布', exact: true }).click())
   await approveModel(page, modelName)
@@ -255,8 +265,10 @@ test('Python 项目环境、草稿、单文件替换与两次生产发布在真�
     await publish(page, modelName)
     await page.goto(detailRoute)
     await runModel(page, 19, info, '生产模型测试.png')
-    await expect(byButton(page.locator('.model-detail-actions'), '版本')).toHaveCount(1)
-    await byButton(page.locator('.model-detail-actions'), '版本').click()
+    await expect(byButton(page.locator('.model-detail-actions'), '版本')).toHaveCount(0)
+    await page.goto(modelRoute)
+    const versionRow = await findModelRow(page, page.getByRole('tabpanel', { name: '模型管理' }), modelName)
+    await byButton(versionRow, '版本').click()
     const history = byDialog(page, '版本管理')
     await expect(history.getByRole('tab', { name: '早期历史快照' })).toHaveCount(0)
     await history.getByRole('tab', { name: '版本与修订' }).click()
@@ -287,12 +299,7 @@ test('Python 项目环境、草稿、单文件替换与两次生产发布在真�
     beforeMigration = await runModel(page, 18, info)
     await page.goto(modelRoute)
     const panel = page.getByRole('tabpanel', { name: '模型管理' })
-    await panel.locator('.el-form-item').filter({ has: page.locator('label', { hasText: /^模型名称$/ }) }).locator('input:visible').fill(modelName)
-    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/rule/model/list')
-      && new URL(response.url()).searchParams.get('modelName') === modelName), byButton(panel, '查询').click()])
-    await expect(panel.locator('.management-table .el-table__body .el-table__row')).toHaveCount(1)
-    const modelRow = panel.getByRole('row').filter({ hasText: modelName })
-    await expect(modelRow).toBeVisible()
+    const modelRow = await findModelRow(page, panel, modelName)
     await panel.locator('.el-form-item').filter({ hasText: '模型大类' }).locator('.el-select').click()
     await post(page, /\/rule\/model\/list$/, () => page.getByRole('option', { name: 'Python 模型', exact: true }).click(), 'GET')
     await page.setViewportSize({ width: 2560, height: 900 })

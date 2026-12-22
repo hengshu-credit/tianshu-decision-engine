@@ -177,7 +177,7 @@ async function expectPrimaryActions(page, names) {
 }
 
 for (const colorScheme of ['LIGHT', 'DARK']) {
-  test(`${colorScheme} 详情返回箭头在窄屏可用，规则、模型和实验提供统一版本入口`, async ({ page }, testInfo) => {
+  test(`${colorScheme} 详情返回箭头在窄屏可用，详情页不重复展示列表的版本按钮`, async ({ page }, testInfo) => {
     test.setTimeout(60000)
     const theme = {
       schemaVersion: 1, colorScheme, accentPreset: 'LIQUID_PURPLE',
@@ -186,14 +186,16 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
     await page.addInitScript(value => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(value)), theme)
     const apiData = createDetailApiData()
     apiData.set('/api/auth/console/preferences/theme', theme)
-    const { assertClean } = await installDistRoutes(page, { apiData })
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    const { assertClean } = await installDistRoutes(page, { apiData, origin, liveStatic: !!process.env.E2E_DEV_BASE_URL })
+    const loadedNames = { '/rule/101': '年龄判断规则', '/model/41': '信用评分模型', '/experiment/detail/61': '风险策略实验' }
     for (const [path, destination] of [
       ['/project/1', '/project'], ['/rule/101', '/rule'], ['/model/41', '/model'],
       ['/list/9', '/list'], ['/datasource/source/21', '/datasource'],
       ['/datasource/api/22', '/datasource?tab=api'], ['/database/31', '/database'], ['/experiment/detail/61', '/experiment'],
     ]) {
       await page.setViewportSize({ width: 1280, height: 800 })
-      await page.goto('http://tianshu.local/index.html#' + path)
+      await page.goto(origin + '/index.html#' + path)
       await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme.toLowerCase())
       const header = page.locator('.uiue-detail-header')
       const back = header.getByRole('button', { name: '返回', exact: true })
@@ -203,17 +205,16 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
       await expect(back).toHaveAttribute('title', /返回.+列表/)
       await expect(back).toHaveCSS('width', '32px')
       await expect(back).toHaveCSS('border-radius', '8px')
-      const hasVersions = ['/rule/101', '/model/41', '/experiment/detail/61'].includes(path)
-      const versions = header.getByRole('button', { name: '版本', exact: true })
-      await expect(versions).toHaveCount(hasVersions ? 1 : 0)
-      if (hasVersions) await expect(versions).toHaveAttribute('data-action', 'version')
+      if (loadedNames[path]) await expect(header).toContainText(loadedNames[path])
+      await expect(header.getByRole('button', { name: '版本', exact: true })).toHaveCount(0)
+      await expect(header.locator('[data-action="version"]')).toHaveCount(0)
       if (path === '/model/41') await page.screenshot({ path: testInfo.outputPath(`detail-header-${colorScheme}.png`) })
       await page.setViewportSize({ width: 560, height: 800 })
       await expect(back).toBeInViewport()
       await expectNoRootOverflow(page)
       // 按键激活与点击共用原有返回路径，接口详情须保留目标页签。
       await back.press('Enter')
-      await expect(page).toHaveURL('http://tianshu.local/index.html#' + destination)
+      await expect(page).toHaveURL(origin + '/index.html#' + destination)
     }
     assertClean()
   })
@@ -229,6 +230,9 @@ test('项目详情加载项目规则并保持内容可复制', async ({ page }) 
   await expect(rulesTab).toHaveAttribute('aria-selected', 'true')
   await expect(ruleCode).toBeVisible()
   await expectTextSelectable(ruleCode, 'age_rule')
+  const row = page.getByRole('row').filter({ hasText: 'age_rule' }).first()
+  await expect(row.getByRole('button', { name: '详情', exact: true })).toBeVisible()
+  await expect(row.getByRole('button', { name: '版本', exact: true })).toHaveCount(0)
   await expectPrimaryActions(page, ['返回', '关联全局规则', '新建规则'])
   await expectNoRootOverflow(page)
   expect(errors.pageErrors).toEqual([])
@@ -688,6 +692,8 @@ test('模型详情区分文件、运行配置和当前生产版本的校验值',
   const { assertClean } = await installDistRoutes(page, { origin, liveStatic: !!process.env.E2E_DEV_BASE_URL, apiData })
   await page.goto(origin + '/#/model/41')
   const execution = page.locator('main .model-checksum').filter({ hasText: '核对运行版本' })
+  await expect(execution).toBeVisible()
+  await expect(page.locator('.model-detail-actions').getByRole('button', { name: '版本', exact: true })).toHaveCount(0)
   await execution.locator('summary').click()
   await expect(execution.locator('code')).toHaveText('b'.repeat(64))
   await expect(execution.locator('p')).toContainText('运行环境、入口或配置变化')
