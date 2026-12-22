@@ -204,8 +204,8 @@ defineExpose({ open, folder, saveCopy })
 </script>
 
 <style scoped>
-:global(.ts-file-workspace) { max-width: 96vw; }
-:global(.ts-file-workspace .el-dialog__body) { overflow: auto; max-height: 65dvh; overflow-wrap: anywhere; }
+:global(.ts-file-workspace) { max-width: 96vw; height: min(720px, 82dvh); }
+:global(.ts-file-workspace .el-dialog__body) { overflow: auto; overflow-wrap: anywhere; }
 .file-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .file-toolbar .el-button { margin: 0; }
 .ts-office-file.is-current { border-color: var(--tianshu-primary-text); background: var(--tianshu-primary-soft-bg); }

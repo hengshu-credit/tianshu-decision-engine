@@ -494,7 +494,7 @@ dialog.ts-ai-options[open] {
   margin: 0;
 }
 .ts-ai-options button,
-.ts-ai-options input,
+.ts-ai-options input:where(:not(.el-select__input, .el-input__inner)),
 .ts-ai-options select {
   font: inherit;
   color: inherit;
@@ -553,13 +553,11 @@ dialog.ts-ai-options[open] {
 }
 .ts-pref-page .el-select {
   width: min(62%, 340px);
-  min-width: 180px;
+  min-width: min(180px, 100%);
 }
 .ts-pref-page .el-select__wrapper {
   min-height: 36px;
   border-radius: 8px;
-  background: var(--tianshu-bg-surface);
-  box-shadow: 0 0 0 1px var(--tianshu-border) inset;
 }
 .ts-pref-page input[type='checkbox'] {
   width: 17px;

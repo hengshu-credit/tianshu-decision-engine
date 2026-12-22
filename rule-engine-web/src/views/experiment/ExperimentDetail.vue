@@ -731,6 +731,7 @@
       title="分流日志详情"
       v-model="logDetailVisible"
       size="70%"
+      resizable
     >
       <div v-if="logDetail" class="log-detail">
         <el-descriptions :column="2" border size="small">

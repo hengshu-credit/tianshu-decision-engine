@@ -1,4 +1,4 @@
-import { defineComponent, h, mergeProps, normalizeClass } from 'vue'
+import { defineComponent, h, mergeProps } from 'vue'
 import { ElDialog } from 'element-plus'
 import DialogResizeHandle from './DialogResizeHandle.vue'
 
@@ -6,14 +6,16 @@ import DialogResizeHandle from './DialogResizeHandle.vue'
 export default defineComponent({
   name: 'WorkspaceDialog',
   inheritAttrs: false,
-  setup(_, { attrs, slots }) {
-    return () => h(ElDialog, mergeProps(attrs, { class: 'workspace-dialog' }), {
+  // 仅已放置专用手柄的表单接管拖拽。外观类不代表已有手柄。
+  props: { customResizeHandle: Boolean, fullscreen: Boolean },
+  setup(props, { attrs, slots }) {
+    return () => h(ElDialog, mergeProps(attrs, { class: 'workspace-dialog', fullscreen: props.fullscreen }), {
       ...slots,
       default: () => [
         slots.default?.(),
-        !attrs.fullscreen && !normalizeClass(attrs.class).split(' ').includes('resizable-config-dialog')
+        !props.customResizeHandle && !props.fullscreen
           // 未声明的属性在 attrs 中保留模板里的拼写，兼容 v-model 和 :model-value。
-          ? h(DialogResizeHandle, { visible: Boolean(attrs.modelValue ?? attrs['model-value']), minWidth: 280, minHeight: 180 })
+          ? h(DialogResizeHandle, { visible: Boolean(attrs.modelValue ?? attrs['model-value']), minWidth: 280, minHeight: 240 })
           : null,
       ],
     })

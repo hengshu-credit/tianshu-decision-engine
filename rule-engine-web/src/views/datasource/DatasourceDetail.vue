@@ -514,8 +514,8 @@ export default {
     white-space: nowrap;
   }
   code {
-    color: #1e40af;
-    background: #eff6ff;
+    color: var(--tianshu-info-text);
+    background: var(--tianshu-info-bg);
     border-radius: 3px;
     padding: 0 4px;
   }

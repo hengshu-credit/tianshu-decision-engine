@@ -542,9 +542,6 @@ function record() {
 .ea-decision :deep(.ea-decision-select .el-select__wrapper) {
   min-height: 34px;
   border-radius: 7px;
-  background: var(--tianshu-bg-surface);
-  box-shadow: 0 0 0 1px var(--tianshu-border) inset;
-  color: var(--tianshu-text-primary);
 }
 .ts-engine-action {
   background: var(--tianshu-bg-surface);

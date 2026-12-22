@@ -77,6 +77,7 @@ const themeVariableMap = {
   '--dsw-alias-label-on-brand': '--tianshu-brand-foreground',
   '--tianshu-primary-text': '--tianshu-primary-text',
   '--tianshu-bg-elevated': '--tianshu-bg-elevated',
+  '--tianshu-mask': '--tianshu-mask',
   '--tianshu-shadow-medium': '--tianshu-shadow-medium',
   '--tianshu-button-primary-bg': '--tianshu-button-primary-bg',
   '--tianshu-button-primary-text': '--tianshu-button-primary-text',

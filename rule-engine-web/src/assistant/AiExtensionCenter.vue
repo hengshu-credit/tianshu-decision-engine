@@ -819,12 +819,6 @@ function install() {
   max-width: 100%;
   width: 100%;
 }
-.ext-fields :deep(.el-select__wrapper) {
-  min-height: 36px;
-  border-radius: 8px;
-  background: var(--tianshu-bg-surface);
-  box-shadow: 0 0 0 1px var(--tianshu-border) inset;
-}
 .ext-fields > label:not(:has(input[type='checkbox'])) {
   display: grid;
   grid-template-columns: 132px minmax(0, 1fr);

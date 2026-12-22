@@ -50,26 +50,84 @@ body,
   border-color: var(--el-color-primary) !important;
 }
 
+// 浮层可能传送到 body，也可能留在原生 dialog 内。面板、箭头和内部菜单使用同一层背景。
+.el-popper:is(.el-select__popper, .el-autocomplete__popper, .el-dropdown__popper, .el-cascader__dropdown, .execution-version-filter-popper) {
+  --el-border-color-light: var(--tianshu-border);
+  color: var(--tianshu-text-primary);
+  background: var(--tianshu-bg-elevated);
+  border-color: var(--tianshu-border);
+  border-radius: 8px;
+  box-shadow: var(--tianshu-shadow-medium);
+  max-width: calc(100vw - 16px);
+  font-family: var(--tianshu-font-family);
+  font-variation-settings: var(--tianshu-font-variation);
+}
+
+.el-dropdown__popper .el-dropdown-menu,
+.el-cascader__dropdown .el-cascader-panel {
+  background: var(--tianshu-bg-elevated);
+  border-radius: inherit;
+}
+
+.el-select {
+  --el-border-color-hover: var(--el-color-primary-light-3);
+  --el-select-input-color: var(--tianshu-text-tertiary);
+  --el-select-disabled-color: var(--tianshu-text-disabled);
+  --el-select-disabled-border: var(--tianshu-border-subtle);
+}
+
+.el-select__wrapper.is-focused .el-select__caret {
+  color: var(--tianshu-primary-text);
+}
+
+.el-select__wrapper.is-disabled,
+.el-cascader .el-input.is-disabled .el-input__wrapper,
+.el-autocomplete .el-input.is-disabled .el-input__wrapper {
+  color: var(--tianshu-text-disabled);
+  background: var(--tianshu-bg-muted);
+}
+
+.el-select__wrapper.is-disabled .el-select__caret {
+  color: var(--tianshu-text-disabled);
+}
+
 .el-select-dropdown__item.is-selected,
 .el-select-dropdown__item.selected,
 .el-cascader-node.is-active,
-.el-cascader-node.in-active-path {
+.el-cascader-node.in-active-path,
+.el-cascader__suggestion-item.is-checked,
+.el-dropdown-menu__item[aria-checked='true'],
+.el-dropdown-menu__item.is-selected,
+.ts-ai-chat .commands [role='option'][aria-selected='true'],
+.execution-version-menu button[aria-pressed='true'] {
   color: var(--tianshu-primary-text) !important;
   background: var(--tianshu-bg-active) !important;
 }
 
 // 自动补全和普通下拉分别使用 highlighted、is-hovering 标记键盘当前项。
 .el-autocomplete-suggestion__list li:not(.is-disabled, [aria-disabled='true']):is(:hover, :focus-visible, .highlighted),
-.el-select-dropdown__item:not(.is-disabled):is(:hover, .is-hovering),
-.el-cascader__suggestion-item:not(.is-disabled):is(:hover, :focus-visible, .is-hovering),
+.el-select-dropdown__item:not(.is-disabled):is(:hover, :focus-visible, .is-hovering),
+.el-cascader__suggestion-item:not(.is-disabled):is(:hover, :focus, .is-hovering),
+.el-cascader-node:not(.is-disabled):is(:hover, :focus, .in-hover-path),
+.el-dropdown-menu__item:not(.is-disabled):is(:hover, :focus, :focus-within),
+.ts-ai-chat .commands [role='option']:is(:hover, :focus-visible),
 .execution-version-menu :is(.execution-rule-option, .execution-version-option):is(:hover, :focus-visible, .is-active) {
   color: var(--tianshu-primary-text) !important;
   background: var(--tianshu-primary-soft-hover-bg) !important;
   box-shadow: inset 2px 0 currentColor;
 }
 
-.el-select-dropdown.is-multiple .el-select-dropdown__item.is-selected:not(.is-disabled):is(:hover, .is-hovering)::after {
+.el-select-dropdown.is-multiple .el-select-dropdown__item.is-selected::after {
   background-color: currentColor;
+}
+
+.el-select-dropdown__item,
+.el-dropdown-menu__item,
+.el-autocomplete-suggestion__list li,
+.el-cascader-node,
+.el-cascader__suggestion-item {
+  border-radius: 4px;
+  font-size: 14px;
 }
 
 // 所有可见的下拉备选项共用天枢的文字、背景和悬停层级。
@@ -84,16 +142,11 @@ body,
   font-variation-settings: var(--tianshu-font-variation);
 }
 
-.el-dropdown-menu__item:not(.is-disabled):is(:hover, :focus, :focus-within),
-.el-cascader-node:not(.is-disabled):is(:hover, :focus-visible, .in-active-path) {
-  color: var(--tianshu-primary-text) !important;
-  background: var(--tianshu-primary-soft-hover-bg) !important;
-}
-
-.el-cascader__suggestion-item.is-checked,
-.el-dropdown-menu__item[aria-checked='true'] {
-  color: var(--tianshu-primary-text) !important;
-  background: var(--tianshu-bg-active) !important;
+.el-select-dropdown__wrap,
+.el-autocomplete-suggestion__wrap,
+.el-dropdown__popper .el-scrollbar__wrap,
+.el-cascader-menu__wrap {
+  overscroll-behavior: contain;
 }
 
 .el-select-dropdown__empty,
@@ -103,6 +156,8 @@ body,
 .el-cascader__suggestion-item.is-disabled,
 .el-autocomplete-suggestion__list li:is(.is-disabled, [aria-disabled='true']) {
   color: var(--tianshu-text-disabled) !important;
+  background-color: transparent !important;
+  box-shadow: none;
 }
 
 // 试算输入、字段分页保留原生表单语义。支持自定义选择器时同时接管触发器和顶层弹窗。
@@ -134,6 +189,8 @@ select optgroup:disabled {
   color: var(--tianshu-text-disabled);
   cursor: not-allowed;
 }
+
+select:disabled { background: var(--tianshu-bg-muted); }
 
 [data-theme='dark'] select {
   color-scheme: dark;
@@ -291,6 +348,27 @@ select optgroup:disabled {
   background: var(--tianshu-bg-elevated);
   border-color: var(--tianshu-border);
   box-shadow: var(--tianshu-shadow-large);
+}
+
+.el-dialog,
+.el-message-box,
+.el-drawer {
+  --el-color-info: var(--tianshu-text-tertiary);
+  --el-text-color-regular: var(--tianshu-text-secondary);
+  font-family: var(--tianshu-font-family);
+  font-variation-settings: var(--tianshu-font-variation);
+}
+
+.el-dialog__headerbtn .el-dialog__close,
+.el-message-box__headerbtn .el-message-box__close,
+.el-drawer__close-btn .el-icon {
+  color: var(--tianshu-text-tertiary);
+}
+
+.el-dialog__headerbtn:is(:hover, :focus-visible) .el-dialog__close,
+.el-message-box__headerbtn:is(:hover, :focus-visible) .el-message-box__close,
+.el-drawer__close-btn:is(:hover, :focus-visible) .el-icon {
+  color: var(--tianshu-primary-text);
 }
 
 .el-dialog__header,

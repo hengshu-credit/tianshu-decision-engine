@@ -20,10 +20,31 @@ export default {
     minWidth: { type: Number, default: 520 },
     minHeight: { type: Number, default: 360 },
   },
-  data: () => ({ resizing: false, startX: 0, startY: 0, startWidth: 0, startHeight: 0, initialHeight: 0, dialog: null, bodyCursor: '', bodyUserSelect: '' }),
-  watch: { visible(value) { if (!value) this.stop() } },
+  data: () => ({
+    resizing: false, startX: 0, startY: 0, startWidth: 0, startHeight: 0, initialHeight: 0,
+    offsetX: 0, offsetY: 0, dialog: null, bodyCursor: '', bodyUserSelect: '',
+  }),
+  mounted() { this.captureOpeningSize() },
+  watch: {
+    visible(value) {
+      if (value) this.captureOpeningSize()
+      else this.stop()
+    },
+  },
   beforeUnmount() { this.stop() },
   methods: {
+    async captureOpeningSize() {
+      // 等待本轮插槽及 v-show 渲染完，在首帧绘制前测量一次。关闭动画期间保留外框。
+      await this.$nextTick()
+      const dialog = this.visible && this.$el?.closest?.('.workspace-dialog')
+      if (!dialog || dialog.style.height) return
+      dialog.style.removeProperty('--workspace-opening-height')
+      const { width, height } = dialog.getBoundingClientRect()
+      if (!height) return
+      // 异步内容可能只有一行加载提示，为宽表单预留正文区域。
+      const initial = Math.max(height, this.minHeight, Math.min(width / 2, 420))
+      dialog.style.setProperty('--workspace-opening-height', `${Math.ceil(initial)}px`)
+    },
     start(event) { if (event.button === 0) this.begin(event.clientX, event.clientY) },
     startTouch(event) {
       const touch = event.touches && event.touches[0]
@@ -40,6 +61,10 @@ export default {
       this.startY = clientY
       this.startWidth = rect.width
       this.startHeight = rect.height
+      // 标题栏被拖离中心后，以更靠近视口边缘的一侧限制对称伸缩。
+      const movable = dialog.classList.contains('is-draggable')
+      this.offsetX = movable ? Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2) : 0
+      this.offsetY = movable ? Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2) : 0
       if (!this.initialHeight) this.initialHeight = rect.height
       this.bodyCursor = document.body.style.cursor
       this.bodyUserSelect = document.body.style.userSelect
@@ -63,8 +88,10 @@ export default {
       if (!this.resizing || !this.dialog) return
       const overlay = this.dialog.closest('.el-overlay-dialog')
       const padding = overlay && getComputedStyle(overlay)
-      const maxWidth = Math.max(0, window.innerWidth - (padding ? parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight) : 32))
-      const maxHeight = Math.max(0, window.innerHeight - (padding ? parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom) : 32))
+      const horizontal = padding ? parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight) : 32
+      const vertical = padding ? parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom) : 32
+      const maxWidth = Math.max(0, window.innerWidth - 2 * this.offsetX - horizontal)
+      const maxHeight = Math.max(0, window.innerHeight - 2 * this.offsetY - vertical)
       // 弹窗保持居中，两侧同步伸缩，让右下角跟随指针。
       const width = Math.min(Math.max(this.startWidth + 2 * (clientX - this.startX), this.minWidth), maxWidth)
       const height = Math.min(Math.max(this.startHeight + 2 * (clientY - this.startY), this.minHeight), maxHeight)
@@ -123,7 +150,8 @@ export default {
   height: 9px;
   border-right: 2px solid var(--tianshu-text-tertiary);
   border-bottom: 2px solid var(--tianshu-text-tertiary);
+  border-bottom-right-radius: 2px;
 }
-.dialog-resize-handle:hover::after { border-color: var(--el-color-primary); }
-.dialog-resize-handle:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+.dialog-resize-handle:is(:hover, :focus-visible)::after { border-color: var(--tianshu-primary-text); }
+.dialog-resize-handle:focus-visible { outline: 2px solid var(--tianshu-primary-text); outline-offset: -2px; }
 </style>

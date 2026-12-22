@@ -1032,14 +1032,14 @@ export default {
   }
 
   .form-section {
-    border: 1px solid #e5e7eb;
+    border: 1px solid var(--tianshu-border-subtle);
     border-radius: 4px;
     padding: 12px 12px 0;
     margin-bottom: 12px;
   }
 
   .section-title {
-    color: #334155;
+    color: var(--tianshu-text-primary);
     font-weight: 700;
     margin-bottom: 6px;
   }
@@ -1088,8 +1088,8 @@ export default {
   }
 
   code {
-    color: #1e40af;
-    background: #eff6ff;
+    color: var(--tianshu-info-text);
+    background: var(--tianshu-info-bg);
     border-radius: 3px;
     padding: 0 4px;
   }

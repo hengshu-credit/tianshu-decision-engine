@@ -238,11 +238,12 @@ defineExpose({ show })
   font-size: 11px;
 }
 .ts-model-controls button:disabled {
-  cursor: default;
-  opacity: 0.75;
+  cursor: not-allowed;
+  color: var(--tianshu-text-disabled);
+  background: var(--tianshu-bg-muted);
 }
 .ts-model-controls button[aria-expanded='true'],
-.ts-model-controls button:not(:disabled):hover {
+.ts-model-controls button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--tianshu-primary-soft-hover-bg);
   color: var(--tianshu-primary-text);
 }
@@ -285,15 +286,17 @@ defineExpose({ show })
   padding: 7px 10px;
   overflow-wrap: anywhere;
 }
-.ts-model-list button:hover {
-  background: var(--tianshu-bg-hover);
-}
 .ts-model-list button[aria-selected='true'] {
   color: var(--tianshu-primary-text);
-  background: var(--tianshu-primary-soft-bg);
+  background: var(--tianshu-bg-active);
 }
+.ts-model-list button:is(:hover, :focus-visible) {
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-hover-bg);
+}
+.ts-model-controls button:focus-visible,
 .ts-model-list button:focus-visible {
-  outline: 2px solid var(--el-color-primary);
+  outline: 2px solid var(--tianshu-primary-text);
   outline-offset: -2px;
 }
 @container chat (max-width: 560px) {

@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
       '--dsw-alias-bg-layer-3', '--dsw-alias-bg-module-platform', '--dsw-alias-label-tertiary',
       '--dsw-alias-border-l3', '--dsw-alias-border-l4', '--dsw-alias-label-disabled',
       '--tianshu-primary-text', '--tianshu-button-primary-bg', '--tianshu-button-primary-text',
-      '--tianshu-bg-elevated', '--tianshu-shadow-medium',
+      '--tianshu-bg-elevated', '--tianshu-shadow-medium', '--tianshu-mask',
       '--tianshu-scrollbar-size', '--tianshu-scrollbar-thumb', '--tianshu-scrollbar-thumb-vertical',
       '--tianshu-scrollbar-thumb-solid', '--tianshu-scrollbar-track',
       '--tianshu-scrollbar-hover-shadow', '--tianshu-scrollbar-active-shadow',
@@ -102,7 +102,31 @@ window.__ModuleLoader__.load({
           .tianshu-context-controls button { padding-inline: 5px !important; }
         }
         html.tianshu-dsh-context [data-composer-card] { border-color: var(--dsw-alias-border-l1) !important; }
-        html.tianshu-dsh-context .tianshu-context-dialog { font-size: 13px; }
+        html.tianshu-dsh-context .tianshu-context-dialog {
+          font-size: 13px; height: min(620px, calc(100dvh - 48px));
+          scrollbar-gutter: stable; overscroll-behavior: contain;
+        }
+        html.tianshu-dsh-context .tianshu-context-dialog [role="group"] button:is(:hover, :focus-visible) {
+          background: var(--dsw-alias-interactive-bg-hover) !important;
+          color: var(--ts-picker-text) !important;
+        }
+        /* 仅处理居中卡片，避开铺满视口的图片查看器和账号页。设置的移动布局仍由原生组件控制。 */
+        html.tianshu-dsh-context [role="presentation"] > [role="dialog"][aria-modal="true"] {
+          color: var(--dsw-alias-label-primary);
+          background-color: var(--ts-picker-surface);
+          box-shadow: var(--tianshu-shadow-medium, var(--dsw-elevation-prominent));
+        }
+        html.tianshu-dsh-context [role="presentation"] > [role="dialog"][aria-modal="true"]:not([data-shortcut-modal="settings"]) {
+          resize: both; min-width: min(280px, 100%); max-width: 100%;
+          min-height: min(160px, 100%); max-height: 100%;
+          overflow: auto; overscroll-behavior: contain;
+        }
+        @media (min-width: 768px) {
+          html.tianshu-dsh-context [role="dialog"][data-shortcut-modal="settings"] {
+            resize: both; min-width: 680px; min-height: min(360px, calc(100dvh - 48px));
+            max-height: calc(100dvh - 2 * max(24px, var(--dsh-frame-overlay-top, 24px)));
+          }
+        }
         .ts-engine-connector {
           display: grid; gap: 12px; min-width: 0;
           color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 20px;
@@ -289,6 +313,7 @@ window.__ModuleLoader__.load({
         /* 原生表单及渲染到 body 的菜单共享同一套背景。保留危险操作和校验错误的语义色。 */
         html.tianshu-dsh-context body {
           --ts-picker-surface: var(--tianshu-bg-elevated, var(--dsw-alias-bg-layer-1));
+          --dsw-alias-bg-mask-1: var(--tianshu-mask, rgb(15 23 42 / 48%));
           --ts-picker-text: var(--tianshu-primary-text, var(--dsw-alias-brand-primary));
           --dsw-specific-menu: var(--ts-picker-surface);
           --dsw-menu-surface-fill: var(--ts-picker-surface);
@@ -471,7 +496,7 @@ window.__ModuleLoader__.load({
           background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
         }
         .ts-source-preview[open] { display: flex; flex-direction: column; }
-        .ts-source-preview::backdrop { background: rgb(18 27 42 / 38%); }
+        .ts-source-preview::backdrop { background: var(--tianshu-mask, rgb(15 23 42 / 48%)); }
         .ts-source-preview header, .ts-source-preview footer, .ts-source-preview nav {
           display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 18px;
         }
@@ -1727,8 +1752,8 @@ window.__ModuleLoader__.load({
         document.addEventListener('keydown', closeOnEscape)
         return () => document.removeEventListener('keydown', closeOnEscape)
       }, [onClose])
-      const dialog = h('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': picking ? '选择天枢页面' : '引用页面', onClick: onClose, style: { position: 'fixed', inset: 0, width: '100vw', height: '100dvh', minHeight: '100vh', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', padding: '24px', overflow: 'auto', background: 'rgb(15 23 42 / 28%)' } }, [
-        h('div', { onClick: (event) => event.stopPropagation(), style: { resize: 'both', width: 'min(720px, calc(100vw - 48px))', maxWidth: 'calc(100vw - 48px)', minWidth: 'min(280px, calc(100vw - 48px))', minHeight: 'min(240px, calc(100dvh - 48px))', maxHeight: 'calc(100dvh - 48px)', overflow: 'auto', boxSizing: 'border-box', padding: '20px', border: '1px solid var(--dsw-alias-border-l1, #ddd)', borderRadius: '14px', color: 'var(--dsw-alias-label-primary, inherit)', background: 'var(--dsw-alias-bg-layer-1, #fff)', boxShadow: '0 20px 60px rgb(0 0 0 / 22%)' } }, [
+      const dialog = h('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': picking ? '选择天枢页面' : '引用页面', onClick: onClose, style: { position: 'fixed', inset: 0, width: '100vw', height: '100dvh', minHeight: '100vh', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box', padding: '24px', overflow: 'auto', background: 'var(--dsw-alias-bg-mask-1)' } }, [
+        h('div', { className: 'tianshu-context-dialog', onClick: (event) => event.stopPropagation(), style: { resize: 'both', width: 'min(720px, calc(100vw - 48px))', maxWidth: 'calc(100vw - 48px)', minWidth: 'min(280px, calc(100vw - 48px))', minHeight: 'min(240px, calc(100dvh - 48px))', maxHeight: 'calc(100dvh - 48px)', overflow: 'auto', boxSizing: 'border-box', padding: '20px', border: '1px solid var(--dsw-alias-border-l1, #ddd)', borderRadius: '14px', color: 'var(--dsw-alias-label-primary, inherit)', background: 'var(--ts-picker-surface)', boxShadow: 'var(--tianshu-shadow-medium, var(--dsw-elevation-prominent))' } }, [
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', paddingBottom: '14px', borderBottom: '1px solid var(--dsw-alias-border-l1, #ddd)' } }, [
             h('strong', { style: { fontSize: '18px' } }, picking ? '选择天枢页面' : '引用页面'),
             h('button', { type: 'button', 'aria-label': '关闭', onClick: onClose, style: { border: 0, padding: '4px', color: 'var(--dsw-alias-brand-primary, #3b5ccc)', background: 'transparent', cursor: 'pointer' } }, h(Icon, { name: 'close' })),

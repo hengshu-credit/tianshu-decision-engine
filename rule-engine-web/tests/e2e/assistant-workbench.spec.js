@@ -989,6 +989,7 @@ test('文件按回执显示个人 SFTP 路径，普通回答不提供保存入�
 
 test('Office 只打开已有文件，聊天不生成 Office，文本文件可定位、修改和再次引用', async ({ page }) => {
   const harness = await open(page, '/ai', [useAi])
+  await page.route(origin + '/api/rule/ai/office/sessions', route => route.fulfill({ json: platformResponse([]) }))
   await page.route(origin + '/api/rule/ai/chat', (route) =>
     route.fulfill({ json: platformResponse({ answer: '```file:汇总.md\n# 最新结果\n```', elapsedMs: 100 }) }),
   )
@@ -996,6 +997,7 @@ test('Office 只打开已有文件，聊天不生成 Office，文本文件可定
   await page.getByRole('menuitem', { name: 'Office / PDF', exact: true }).click()
   const panel = page.locator('.ts-office-window')
   await expect(panel.getByRole('button', button('打开本地文件'))).toBeVisible()
+  await expect(panel.locator('.dialog-resize-handle')).toBeVisible()
   await expect(panel.getByText(/新建空白|AI 生成|生成文档|从 SFTP 打开/)).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.getByLabel('输入 AI 消息').fill('请生成 Excel、Word 和 PPT')
@@ -1009,10 +1011,20 @@ test('Office 只打开已有文件，聊天不生成 Office，文本文件可定
   await page.getByRole('menu', { name: '汇总.md' }).getByRole('menuitem', { name: '打开文件位置' }).click()
   const folder = page.locator('.ts-file-workspace')
   await expect(folder.locator('.is-current')).toContainText('汇总.md')
+  await expect(page.locator('.dialog-fade-enter-active')).toHaveCount(0)
+  const grip = folder.getByRole('separator', { name: '拖拽调整弹窗大小' })
+  const before = await folder.boundingBox()
+  await grip.press('ArrowLeft')
+  await grip.press('ArrowUp')
+  const resized = await folder.boundingBox()
+  expect(resized.width).toBeLessThan(before.width)
+  expect(resized.height).toBeLessThan(before.height)
   await folder.locator('.is-current').click()
   await expect(folder.locator('h1')).toHaveText('最新结果')
+  expect(await folder.boundingBox()).toEqual(resized)
   await folder.getByRole('button', button('编辑')).click()
   await folder.getByLabel('编辑文件内容').fill('# 修改后的结果')
+  expect(await folder.boundingBox()).toEqual(resized)
   await folder.getByRole('button', button('预览')).click()
   await expect(folder.locator('h1')).toHaveText('修改后的结果')
   const downloading = page.waitForEvent('download')
@@ -1183,6 +1195,7 @@ test('侧栏和搜索打开旧会话只切换选中项，发起追问时才置�
 test('工作台会话历史支持搜索回答、切换草稿、恢复历史，设置页切换尺寸稳定，命令弹出在编辑框上方', async ({
   page,
 }) => {
+  if (liveStatic) await page.context().grantPermissions(['clipboard-write'], { origin })
   await page.setViewportSize({ width: 1800, height: 1060 })
   await page.route('**/api/rule/ai/history', (r) => r.fulfill({ json: platformResponse([]) }))
   const harness = await open(page, '/ai', [useAi, 'rule:view'])
@@ -1279,9 +1292,18 @@ test('工作台会话历史支持搜索回答、切换草稿、恢复历史，�
       editor = await box.boundingBox()
     expect(panel.y + panel.height).toBeLessThanOrEqual(editor.y)
   }
-  await page.getByRole('button', button('/ 命令')).click()
+  // 快捷命令通过输入斜杠打开。在空白会话验证取消，再切回已有草稿检查内容。
+  await page.getByRole('button', button('新建会话')).click()
+  await expect(input).toHaveValue('')
+  await input.press('/')
   await checkCommandPosition()
+  const commands = page.getByRole('listbox', { name: '快捷命令' })
+  await input.press('ArrowDown')
+  await expect(commands.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true')
   await input.press('Escape')
+  await expect(commands).toBeHidden()
+  await expect(input).toHaveValue('')
+  await page.locator('.ts-history nav').getByText('第二个会话草稿').click()
   await expect(input).toHaveValue('第二个会话草稿')
   await input.fill('/pl')
   await checkCommandPosition()

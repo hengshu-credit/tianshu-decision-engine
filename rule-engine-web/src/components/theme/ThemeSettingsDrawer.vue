@@ -5,6 +5,7 @@
     title="主题设置"
     direction="rtl"
     :size="drawerSize"
+    resizable
     :before-close="handleBeforeClose"
     :lock-scroll="false"
     :modal="false"

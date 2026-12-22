@@ -92,7 +92,15 @@
 .ts-rich dialog {
   margin: auto;
   padding: 0;
+  box-sizing: border-box;
   width: min(1100px, 94vw);
+  height: min(840px, 86dvh);
+  min-width: min(280px, 94vw);
+  min-height: min(180px, 86dvh);
+  max-width: 96vw;
+  max-height: 94dvh;
+  overflow: auto;
+  resize: both;
   border: 1px solid var(--tianshu-border-subtle);
   background: var(--tianshu-bg-surface);
   border-radius: 14px;
@@ -100,7 +108,7 @@
   box-shadow: var(--tianshu-shadow-large);
 }
 .ts-rich dialog::backdrop { background: var(--tianshu-mask); }
-.ts-rich dialog iframe { height: 78vh; }
-.ts-rich dialog img { margin: 0 auto 12px; max-height: 78vh; cursor: default; }
-.ts-rich .ts-image-zoom { text-align: right; }
-.ts-rich .ts-image-zoom button { margin: 8px 12px; }
+.ts-rich dialog[open] { display: flex; flex-direction: column; }
+.ts-rich dialog iframe { flex: 1; min-height: 0; }
+.ts-rich dialog img { margin: auto; min-height: 0; max-height: 100%; object-fit: contain; cursor: default; }
+.ts-rich .ts-image-zoom button { margin: 8px 12px; align-self: flex-end; }

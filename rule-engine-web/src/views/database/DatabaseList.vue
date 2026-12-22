@@ -873,14 +873,14 @@ export default {
   }
 
   .form-section {
-    border: 1px solid #e5e7eb;
+    border: 1px solid var(--tianshu-border-subtle);
     border-radius: 4px;
     padding: 12px 12px 0;
     margin-bottom: 12px;
   }
 
   .section-title {
-    color: #334155;
+    color: var(--tianshu-text-primary);
     font-weight: 700;
     margin-bottom: 10px;
   }

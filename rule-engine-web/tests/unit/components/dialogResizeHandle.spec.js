@@ -11,6 +11,39 @@ function mountHandle() {
 }
 
 describe('弹窗尺寸拖拽', () => {
+  test('首次渲染测量正文，切换期间不重测，重新打开时按新内容测量', async () => {
+    const { wrapper, dialog, cleanup } = mountHandle()
+    try {
+      dialog.classList.add('workspace-dialog')
+      const openingHeight = () => dialog.style.getPropertyValue('--workspace-opening-height')
+      await wrapper.vm.$nextTick()
+      expect(openingHeight()).toBe('500px')
+      dialog.getBoundingClientRect = () => ({ width: 600, height: 625 })
+      await wrapper.setProps({ minHeight: 380 })
+      expect(openingHeight()).toBe('500px')
+      await wrapper.setProps({ visible: false })
+      expect(openingHeight()).toBe('500px')
+      await wrapper.setProps({ visible: true })
+      await wrapper.vm.$nextTick()
+      expect(openingHeight()).toBe('625px')
+    } finally { cleanup() }
+  })
+
+  test('拖离中心后放大弹窗，右下角仍留在遮罩内', () => {
+    const { wrapper, dialog, cleanup } = mountHandle()
+    try {
+      dialog.classList.add('is-draggable')
+      dialog.getBoundingClientRect = () => ({
+        left: (window.innerWidth - 600) / 2 + 60, top: (window.innerHeight - 500) / 2 + 40,
+        width: 600, height: 500,
+      })
+      wrapper.vm.begin(0, 0)
+      wrapper.vm.resize(9999, 9999)
+      expect(parseFloat(dialog.style.width)).toBe(window.innerWidth - 32 - 120)
+      expect(parseFloat(dialog.style.height)).toBe(window.innerHeight - 32 - 80)
+    } finally { cleanup() }
+  })
+
   test('居中弹窗拖拽右下角同时调整宽高，保持原页面光标和选择状态', () => {
     const { wrapper, dialog, cleanup } = mountHandle()
     document.body.style.cursor = 'crosshair'

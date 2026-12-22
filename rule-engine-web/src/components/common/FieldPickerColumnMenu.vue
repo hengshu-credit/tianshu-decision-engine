@@ -1,7 +1,7 @@
 <template>
   <el-popover :visible="true" virtual-triggering :virtual-ref="anchor" placement="bottom-start"
     :teleported="false" :show-arrow="false" :width="230" :offset="3" :popper-options="placementOptions"
-    :popper-style="{ maxWidth: 'calc(100% - 8px)', padding: '8px', backgroundColor: 'var(--tianshu-bg-surface)', borderColor: 'var(--tianshu-border)' }">
+    :popper-style="{ maxWidth: 'calc(100% - 8px)', padding: '8px', backgroundColor: 'var(--tianshu-bg-elevated)', borderColor: 'var(--tianshu-border)' }">
     <div :id="id" ref="menu" class="fp-filter-menu" role="dialog" :aria-label="'筛选' + label"
       @keydown.esc.prevent.stop="$emit('close', true)">
       <input ref="input" v-model="draft" :aria-label="'搜索' + label + '候选值'" placeholder="搜索候选值或输入筛选内容"
@@ -93,9 +93,10 @@ export default {
 .fp-filter-menu :is(input,button):focus-visible { outline:2px solid var(--el-color-primary); outline-offset:-2px; }
 .fp-filter-actions { display:flex; flex-wrap:wrap; gap:6px; }
 .fp-filter-actions button { min-height:26px; padding:2px 6px; }
-.fp-filter-actions button:not(:disabled):hover { color:var(--tianshu-primary-text); background:var(--tianshu-info-bg); border-color:var(--el-color-primary); }
+.fp-filter-actions button:not(:disabled):hover { color:var(--tianshu-primary-text); background:var(--tianshu-primary-soft-hover-bg); border-color:var(--el-color-primary); }
 .fp-filter-choices { display:flex; flex-direction:column; overflow:auto; max-height:min(158px,28vh); border-top:1px solid var(--tianshu-border-subtle); }
 .fp-filter-choices button { display:block; flex:none; min-height:26px; padding:4px 6px; border:0; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.fp-filter-choices button:hover,.fp-filter-choices button:focus-visible,.fp-filter-choice[aria-pressed="true"] { background:var(--tianshu-info-bg); color:var(--tianshu-primary-text); }
+.fp-filter-choice[aria-pressed="true"] { background:var(--tianshu-bg-active); color:var(--tianshu-primary-text); }
+.fp-filter-choices button:is(:hover,:focus-visible) { background:var(--tianshu-primary-soft-hover-bg); color:var(--tianshu-primary-text); }
 .fp-filter-choices span { padding:4px; color:var(--tianshu-text-secondary); }
 </style>

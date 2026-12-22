@@ -823,7 +823,7 @@
           />
           <div
             v-if="jsonError"
-            style="color: #f56c6c; font-size: 12px; margin-top: 4px"
+            style="color: var(--tianshu-danger-text); font-size: 12px; margin-top: 4px"
           >
             {{ jsonError }}
           </div>
@@ -852,13 +852,13 @@
           </el-alert>
           <div
             v-if="testResult.errorMessage || testResult.error"
-            style="color: #f56c6c; margin-bottom: 8px"
+            style="color: var(--tianshu-danger-text); margin-bottom: 8px"
           >
             {{ testResult.errorMessage || testResult.error }}
           </div>
           <div
             v-if="testResult.message"
-            style="color: #e6a23c; margin-bottom: 8px"
+            style="color: var(--tianshu-warning-text); margin-bottom: 8px"
           >
             {{ testResult.message }}
           </div>
@@ -2423,7 +2423,7 @@ export default {
   min-width: 0;
 }
 .binding-name {
-  color: #1f2937;
+  color: var(--tianshu-text-primary);
   font-weight: 600;
   font-size: 13px;
   line-height: 1.4;
@@ -2528,11 +2528,9 @@ export default {
   max-width: 100%;
   flex-shrink: 0;
 }
-:deep(.editing-row) {
-  background-color: #f0f9eb;
-}
+:deep(.editing-row),
 :deep(.el-table .editing-row td) {
-  background-color: #f0f9eb;
+  background-color: var(--tianshu-success-bg);
 }
 .test-form-wrapper {
   max-height: 420px;
@@ -2617,10 +2615,10 @@ export default {
   gap: 2px;
   padding: 10px 12px;
   margin-top: 12px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--tianshu-info-border);
   border-radius: 4px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--tianshu-info-bg);
+  color: var(--tianshu-info-text);
 }
 .test-execution-state span {
   color: var(--tianshu-text-tertiary);

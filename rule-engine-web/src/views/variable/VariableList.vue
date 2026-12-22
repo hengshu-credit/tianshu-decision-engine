@@ -1017,11 +1017,12 @@
     <el-dialog
       :title="variableDialogTitle"
       class="resizable-config-dialog"
+      custom-resize-handle
       v-model="dialogVisible"
       :close-on-press-escape="!variableSubmitting && !objectFieldSubmitting"
       :show-close="!variableSubmitting && !objectFieldSubmitting"
       :before-close="done => closeConfigurationDialog('dialogVisible', done)"
-      :width="form.varSource === 'LIST' ? '920px' : '820px'"
+      width="920px"
       :close-on-click-modal="false"
     >
       <dialog-resize-handle :visible="dialogVisible" :min-width="720" :min-height="520" />
@@ -1523,6 +1524,7 @@
     <el-dialog
       :title="objectDialogTitle"
       class="resizable-config-dialog"
+      custom-resize-handle
       v-model="objectDialogVisible"
       :close-on-press-escape="!objectSubmitting"
       :show-close="!objectSubmitting"
@@ -2195,10 +2197,10 @@
       <div class="import-result-body">
         <el-icon
           v-if="importResult.success"
-          style="font-size: 48px; color: #67c23a"
+          style="font-size: 48px; color: var(--tianshu-success-text)"
           ><el-icon-success
         /></el-icon>
-        <el-icon v-else style="font-size: 48px; color: #f56c6c"
+        <el-icon v-else style="font-size: 48px; color: var(--tianshu-danger-text)"
           ><el-icon-info
         /></el-icon>
         <h3>{{ importResult.success ? '审批草稿已生成' : '导入内容存在冲突' }}</h3>
@@ -5881,7 +5883,7 @@ export default {
 }
 .list-query-remove {
   flex: none;
-  color: #ef6b73 !important;
+  color: var(--tianshu-danger-text) !important;
 }
 .list-query-help {
   width: 100%;
@@ -6082,14 +6084,14 @@ export default {
   font-family: Consolas, monospace;
 }
 .badge-obj {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
-  border: 1px solid #91d5ff;
+  background: var(--tianshu-info-bg);
+  color: var(--tianshu-info-text);
+  border: 1px solid var(--tianshu-info-border);
 }
 .badge-const {
-  background: #f6ffed;
-  color: #52c41a;
-  border: 1px solid #b7eb8f;
+  background: var(--tianshu-success-bg);
+  color: var(--tianshu-success-text);
+  border: 1px solid var(--tianshu-success-border);
 }
 .test-target {
   display: flex;

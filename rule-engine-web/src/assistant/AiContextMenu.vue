@@ -101,14 +101,13 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', pointerDown, tru
   font: inherit;
   text-align: left;
 }
-.ts-ai-context-menu button:hover,
-.ts-ai-context-menu button:focus-visible {
+.ts-ai-context-menu button:enabled:is(:hover, :focus-visible) {
   color: var(--tianshu-primary-text);
-  background: var(--tianshu-primary-soft-bg);
+  background: var(--tianshu-primary-soft-hover-bg);
   outline: none;
 }
-.ts-ai-context-menu button:disabled { cursor: default; opacity: .5; }
-.ts-ai-context-menu button.danger { color: var(--tianshu-danger-text); }
+.ts-ai-context-menu button:disabled { cursor: not-allowed; color: var(--tianshu-text-disabled); }
+.ts-ai-context-menu button.danger:enabled { color: var(--tianshu-danger-text); }
 .ts-ai-context-menu .ts-ai-context-separator {
   height: 1px;
   margin: 5px 0;

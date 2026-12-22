@@ -12,7 +12,7 @@
     </button>
     <template #dropdown>
       <el-dropdown-menu class="ts-permission-list">
-        <el-dropdown-item v-for="item in modes" :key="item.key" :command="item.key">
+        <el-dropdown-item v-for="item in modes" :key="item.key" :command="item.key" :class="{ 'is-selected': value === item.key }">
           <div class="ts-mode-item" :class="{ active: value === item.key }">
             <strong>{{ item.name }}<app-icon v-if="value === item.key" name="Check" /></strong>
             <span>{{ item.detail }}</span>
@@ -58,7 +58,9 @@ defineExpose({ open: () => menu.value?.handleOpen() })
   cursor: pointer;
 }
 .ts-permission.elevated { color: var(--el-color-warning); }
-.ts-permission:hover { background: var(--tianshu-primary-soft-hover-bg); }
+.ts-permission:enabled:is(:hover, :focus-visible) { background: var(--tianshu-primary-soft-hover-bg); }
+.ts-permission:focus-visible { outline: 2px solid var(--tianshu-primary-text); }
+.ts-permission:disabled { color: var(--tianshu-text-disabled); cursor: not-allowed; }
 .ts-mode-item {
   display: grid;
   gap: 4px;

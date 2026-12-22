@@ -200,6 +200,7 @@
       :title="profile.detailTitle"
       v-model="detailVisible"
       size="70%"
+      resizable
     >
       <div v-if="detail" class="log-detail">
         <el-descriptions :column="2" border size="small">

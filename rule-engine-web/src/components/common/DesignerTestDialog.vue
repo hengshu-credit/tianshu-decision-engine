@@ -1,6 +1,7 @@
 <template>
   <el-dialog
     class="resizable-config-dialog"
+    custom-resize-handle
     :title="isExperiment ? '分流实验离线测试' : '测试执行'"
     v-model="innerVisible"
     width="760px"
@@ -620,7 +621,7 @@ export default {
   font-size: 12px;
 }
 .json-error {
-  color: #f56c6c;
+  color: var(--tianshu-danger-text);
   font-size: 12px;
   margin-top: 6px;
 }
@@ -649,9 +650,9 @@ export default {
   word-break: break-word;
 }
 .error-pre {
-  background: #fff2f0;
-  border-color: #ffccc7;
-  color: #cf1322;
+  background: var(--tianshu-danger-bg);
+  border-color: var(--tianshu-danger-border);
+  color: var(--tianshu-danger-text);
 }
 .capacity-pre {
   background: var(--tianshu-warning-bg);

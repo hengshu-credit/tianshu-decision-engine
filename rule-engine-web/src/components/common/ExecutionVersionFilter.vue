@@ -32,6 +32,7 @@
               :key="rule.id"
               type="button"
               class="execution-rule-option"
+              :aria-pressed="String(rule.id) === String(modelValue.ruleId)"
               :title="ruleOptionLabel(rule)"
               :class="{ 'is-active': String(rule.id) === String(activeRuleId) }"
               @mouseenter="activateRule(rule)"
@@ -53,16 +54,16 @@
               <strong>{{ activeRule.ruleName || activeRule.ruleCode || `规则 ${activeRule.id}` }}</strong>
               <small>{{ activeRule.ruleCode || '选择执行版本' }}</small>
             </div>
-            <button type="button" class="execution-version-option" @click="selectRuleVersion(activeRule, 'ALL')">
+            <button type="button" class="execution-version-option" :aria-pressed="selectedVersion === 'ALL'" @click="selectRuleVersion(activeRule, 'ALL')">
               <span>全部版本</span><small>不限制业务版本</small>
             </button>
-            <button type="button" class="execution-version-option" @click="selectRuleVersion(activeRule, 'LATEST')">
+            <button type="button" class="execution-version-option" :aria-pressed="selectedVersion === 'LATEST'" @click="selectRuleVersion(activeRule, 'LATEST')">
               <span>最新版</span><small>当前生产版本</small>
             </button>
             <div v-if="loadingRuleId === activeRule.id" class="execution-version-empty">正在加载历史版本…</div>
             <template v-else>
               <div v-if="activeVersions.length" class="execution-version-group-label">历史版本</div>
-              <button v-for="row in activeVersions" :key="row.bindingId" type="button" class="execution-version-option" @click="selectRuleVersion(activeRule, String(row.version))">
+              <button v-for="row in activeVersions" :key="row.bindingId" type="button" class="execution-version-option" :aria-pressed="selectedVersion === row.bindingId" @click="selectRuleVersion(activeRule, String(row.version))">
                 <span>v{{ row.version }}</span><small>{{ row.revision ? `修订 ${row.revision}` : '已发布版本' }}</small>
               </button>
               <div v-if="!activeVersions.length" class="execution-version-empty">暂无可用历史版本</div>
@@ -118,6 +119,7 @@ export default {
       return `${ruleLabel} · 全部版本`
     },
     selected() { return this.modelValue.versionMode === 'FIXED' ? String(this.modelValue.ruleVersion) : this.modelValue.versionMode || 'ALL' },
+    selectedVersion() { return String(this.activeRuleId) === String(this.modelValue.ruleId) ? this.selected : null },
   },
   watch: {
     'modelValue.ruleId'() {

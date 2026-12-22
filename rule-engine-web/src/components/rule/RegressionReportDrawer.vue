@@ -1,5 +1,5 @@
 <template>
-  <el-drawer :model-value="true" title="回归报告" size="90%" @close="$emit('close')">
+  <el-drawer :model-value="true" title="回归报告" size="90%" resizable @close="$emit('close')">
     <p class="report-hint">发布前测试可选。规则内容、依赖或用例变更后，旧报告会标为过期，可按需重新测试。</p>
     <div class="uiue-search-container uiue-filter-toolbar">
       <span>{{ revisionId ? '复核范围：当前选择的已保存草稿或版本' : '请选择已保存的草稿或版本后复核测试结果' }}</span>
