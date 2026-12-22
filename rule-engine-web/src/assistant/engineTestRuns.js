@@ -47,12 +47,30 @@ async function targetOf(args, write) {
 export async function testSchema(args) {
   const target = await targetOf(args, false)
   const schema = await unwrap(getTestRunSchema(target))
-  return { data: { target, ...pick(schema, 'executionIdentity diagnostics sampleParams inputs outputs runtimeNodes ruleBindings') } }
+  const fields = list => (list || []).map(item => pick(item, 'scriptName code label sourceType valueType refType refId required'))
+  return { data: { target, ...pick(schema, 'executionIdentity diagnostics sampleParams ruleBindings'),
+    inputs: fields(schema.inputs), outputs: fields(schema.outputs), runtimeNodes: fields(schema.runtimeNodes) } }
 }
 
 export function searchTests({ projectId, page, traceId, review }) {
   return listTestRuns({ projectId: projectId ? engineId(projectId) : undefined, pageNum: page || 1,
     pageSize: 20, traceId: traceId || undefined, review: review === true })
+}
+
+// 批量执行是异步的。只读取同一个任务，短任务直接带回逐行结果，超时或读取失败仍保留原 UUID。
+export async function completedBatch(record, signal, guard) {
+  if (!record?.batch || !record.id || record.status !== 'RUNNING') return record
+  for (const ms of [250, 500, 1000, 1800]) {
+    await new Promise(resolve => setTimeout(resolve, ms))
+    guard()
+    if (signal?.aborted) break
+    try {
+      const current = await unwrap(getTestRun(runId(record.id), { signal, timeout: 4500 }))
+      if (current?.id !== record.id || current.mode !== record.mode) break
+      if (current.status !== 'RUNNING') return { ...record, ...current }
+    } catch { break }
+  }
+  return record
 }
 
 export async function inspectTest(args) {
@@ -281,12 +299,15 @@ async function production(args, execute) {
   if (execute) check(approval.id === approvalId && approval.status === 'APPROVED' && approval.mode === 'PRODUCTION'
     && !approval.batch && approval.request.rows.length === 1, '请选择已批准且未执行的单笔生产测试')
   const params = execute ? approval.request.rows[0] : args.params
-  check(plain(params), '请显式提供业务入参')
-  validateRunRows([params], false)
+  if (execute || params !== undefined) {
+    check(plain(params), '如需指定业务参数，请提供完整原值或省略 params 使用离线原行')
+    validateRunRows([params], false)
+  }
   const command = { offlineRunId, rowNo, params, approvalId, confirmed: true }
   const risk = '可能向供应商发送数据，产生调用记录、生产进件及费用。一次执行可能包含鉴权、重试或轮询。'
   return {
-    preview: { ...pick(proof, 'projectId targetType targetId targetName'), offlineRunId, rowNo, approvalId, params, risk },
+    preview: { ...pick(proof, 'projectId targetType targetId targetName'), offlineRunId, rowNo, approvalId,
+      params: params ?? '由服务端从该行提取原始业务入参，移除离线系统及来源字段', risk },
     async commit(guard) {
       if (execute) {
         // 即使会话允许自动操作，也不能以模型生成的参数代替用户本次确认。

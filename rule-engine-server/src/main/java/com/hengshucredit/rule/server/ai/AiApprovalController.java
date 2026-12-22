@@ -24,6 +24,7 @@ public class AiApprovalController {
     private final ConsoleResourceAccess resources;
     private final ConsoleOperatorResolver operators;
     private final AiFiles files;
+    private final AiTransferEvidence transfers;
 
     public record Decision(long id,String stamp,String decision,String comment) {}
     public record Outcome(String id,String type,String state,String message) {}
@@ -50,6 +51,8 @@ public class AiApprovalController {
         var detail=detail(id);
         var r=detail.request();
         var data=new LinkedHashMap<String,Object>();
+        if ("TRANSFER_PLAN".equals(r.resourceType()))
+            data.put("transfer",EngineEvidence.clean(transfers.forApproval(r,EngineGuide.JSON.createObjectNode())));
         data.put("id",Long.toString(id));
         data.put("stamp",stamp(r));
         data.put("type",r.resourceType());
@@ -81,11 +84,15 @@ public class AiApprovalController {
         review.setComment("[助手复核] "+command.comment().strip());
         var changed=approvals.reviewBound(command.id(),review,actor,"APPROVE".equals(command.decision()),locked->{
             check(stamp(GovernanceRequestView.from(locked)).equals(command.stamp()),"审批快照已变化，请重新预览");
-            detail(command.id());
+            var current=detail(command.id()).request();
+            if ("TRANSFER_PLAN".equals(current.resourceType()) && "APPROVE".equals(command.decision()))
+                check(Boolean.TRUE.equals(transfers.forApproval(current,EngineGuide.JSON.createObjectNode()).get("reviewable")),
+                        "无法完整核对迁移清单");
         });
         String status=changed.getStatus();
         return ApiResponse.ok(new Outcome(String.valueOf(command.id()),changed.getResourceType(),status,switch(status){
-            case "APPROVED" -> "审批已通过，按天枢原流程生效";
+            case "APPROVED" -> "TRANSFER_PLAN".equals(changed.getResourceType())
+                    ? "迁移已获批，异步执行中。按原审批号查 transfer_plan，APPLIED 才算完成" : "审批已通过，按天枢原流程生效";
             case "REJECTED" -> "已驳回";
             case "CONFLICT" -> "基线、依赖或预检发生冲突，未发布";
             case "PENDING" -> "仍待处理，请核对候选节点预热及验分进度";

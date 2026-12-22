@@ -597,6 +597,27 @@ public class TestRunApprovalTest {
         assertEquals(3,dispatched.get());
     }
 
+    @Test public void assistantBuildsTheApprovedInputFromTheTypedOfflineRow() throws Exception {
+        schema.getInputs().add(TestRunDataService.field("trace_id","追踪号","STRING","SYSTEM"));
+        schema.getInputs().add(TestRunDataService.field("create_time","时间","STRING","SYSTEM"));
+        schema.getInputs().add(TestRunDataService.field("resultCode","结果码","STRING","INPUT"));
+        var offline = new TestRunRequest("RULE",1L,3L,source,null,"OFFLINE",true,
+                List.of(Map.of("amount",20000,"resultCode","0","trace_id","A","create_time","2026-12-01T12:00:00")),null);
+        String id = (String)service.execute(new TestRunController.Execute(offline,null,false,null,null,null)).get("id");
+        await(id,"COMPLETED");
+        var proof = UUID.fromString(id);
+        assertThrows(IllegalArgumentException.class,()->assistant.submit(new AiTestRuns.Trial(proof,1,
+                Map.of("amount","20000","resultCode","0"),null,true)));
+        var submitted = assistant.submit(new AiTestRuns.Trial(proof,1,null,null,true)).getData();
+        String pending = submitted.get("id").toString();
+        assertEquals("PENDING",submitted.get("status"));
+        var row = store.load(pending).snapshot().request().rows().get(0);
+        assertEquals(Set.of("amount","resultCode"),row.keySet());
+        assertEquals(20000,((Number)row.get("amount")).intValue());
+        assertEquals("0",row.get("resultCode"));
+        assertTrue(attempts.isEmpty());
+    }
+
     @Test public void assistantRejectsFailedIncompleteAndOtherUsersEvidence() {
         var offline = new TestRunRequest("RULE",1L,3L,source,null,"OFFLINE",true,
                 List.of(Map.of("amount",0),Map.of("amount",1)),null);

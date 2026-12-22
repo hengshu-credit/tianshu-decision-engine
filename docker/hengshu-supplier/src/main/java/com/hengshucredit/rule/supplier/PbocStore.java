@@ -187,7 +187,7 @@ WHERE m.serial IS NULL""",
             try (var ps =
                             query(
                                     db,
-                                    "SELECT serial,request_digest FROM supplier_pboc_application"
+                                    "SELECT serial,request_digest,state,error_code FROM supplier_pboc_application"
                                         + " WHERE tenant=? AND request_id=? FOR UPDATE",
                                     tenant,
                                     request.get("request_id"));
@@ -196,6 +196,15 @@ WHERE m.serial IS NULL""",
                 if (!hash.equals(rs.getString(2)))
                     throw new PbocApi.Problem(409, "REQUEST_CONFLICT");
                 String serial = rs.getString(1);
+                // 只在原申请被明确再次提交、请求完全一致、未产生回执时修复模拟样例。保留流水和冻结模型。
+                if ("ERROR".equals(rs.getString(3)) && DemoMaterials.enabled()
+                        && DemoMaterials.recoverable(tenant, request, rs.getString(4))) {
+                    context.files().provisionDemoMaterials();
+                    update(db,"UPDATE supplier_pboc_application SET state='PENDING',error_code=NULL,"
+                                    + " claim_id=NULL,next_check=? WHERE serial=? AND tenant=? AND state='ERROR'"
+                                    + " AND NOT EXISTS (SELECT 1 FROM supplier_pboc_receipt WHERE serial=?)",
+                            now + POLL_DELAY, serial, tenant, serial);
+                }
                 try (var snapshot =
                                 query(
                                         db,

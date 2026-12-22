@@ -61,7 +61,10 @@ public final class Main {
                         System.getenv().getOrDefault("SUPPLIER_TENANTS", "demo"),
                         mode.equals("provision"));
         switch (mode) {
-            case "provision" -> ctx.files().provision();
+            case "provision" -> {
+                ctx.files().provision();
+                ctx.files().provisionDemoMaterials();
+            }
             case "export" ->
                     ctx.json()
                             .writerWithDefaultPrettyPrinter()

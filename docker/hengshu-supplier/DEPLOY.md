@@ -66,7 +66,13 @@ docker compose --env-file docker/hengshu-supplier/deploy.env -p hengshu-supplier
 
 `sftp_known_hosts` 已绑定容器服务名及内部端口。客户端使用其他地址时，按实际连接名称、端口和导出中的 `sftp_host_key` 生成对应的 OpenSSH known_hosts 行。可以用 `sftp_host_fingerprint` 与导出的公钥交叉核对。保护完整绑定文件，仅向交件方分发其上传账号及主机公钥。
 
-## 上传两份样例材料
+## 模拟征信的两份样例材料
+
+默认启动时仅为 `demo` 补齐 `/inbox/samples/authorization.pdf` 和 `/inbox/samples/guarantee.pdf`，两份都是镜像自带的合成材料。已有文件保持原样。正常联调可直接使用下方申请路径。若旧申请因这两份固定材料缺失而失败，明确再次提交同一请求号和完全相同的请求内容时，模拟端只对尚未产生回执的该笔申请恢复检查，保留原流水和模型快照。
+
+其他机构、其他路径由交件方上传。需要测试手工交件或缺件时，在首次启动前将 `deploy.env` 中的 `SUPPLIER_DEMO_MATERIALS` 设为 `false`。关闭该选项会停止自动补齐和上述恢复，不会删除已经发布的文件。
+
+### 手工交件
 
 以下命令使用 OpenSSH 的 `sftp` 和 `jq`，从本机通过默认 SFTP 端口 22084 交件。如在 `deploy.env` 改了宿主机端口，下面两处端口一起替换。先从镜像取出两份不同内容的合成 PDF，并写入固定的主机公钥。
 

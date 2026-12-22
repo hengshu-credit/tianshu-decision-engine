@@ -347,6 +347,7 @@ const isRead = computed(() => isQuery(tool.value))
 const notice = computed(
   () =>
     ({
+      prepare_resume_import: '只恢复原方案的失败步骤。请先确认修复依据和外部调用风险，不能重复提交迁移包。',
       prepare_test_review: '审批仅决定生产测试申请能否执行。不会发起调用。请核对业务入参、项目和申请人。',
       prepare_model_upload:
         '原件仅发送给天枢上传服务。上传成功后读取模型契约，再核对字段表映射。Python 模型可能触发隔离预热及验分。',
@@ -370,7 +371,7 @@ const notice = computed(
         '通过审批可能立即改变生产配置。请独立核对提交快照、影响范围和校验报告，Python 发布还需检查预热结果。',
       test: '使用原生离线测试，批次保存在测试记录中，不计入生产进件。',
       export: '迁移文件会下载到当前电脑，包含依赖，请妥善保管。',
-      import: '只预检所选文件。确认后提交迁移计划，冲突和覆盖请在原迁移页处理。',
+      import: '选择本机 ZIP 或填写个人 ai/ 下的 packagePath。仅预检请设 previewOnly 为 true。冲突和覆盖请在迁移页处理。',
     }[tool.value?.mode],
 )
 const confirmLabel = computed(
@@ -382,7 +383,7 @@ const confirmLabel = computed(
       test: '执行离线测试',
       check: '执行预检',
       live: '核对生产联调',
-      submit: '提交审批',
+      submit: tool.value.tool === 'prepare_resume_import' ? '继续执行原计划' : '提交审批',
       review: decision.value.decision === 'APPROVE' ? (tool.value.tool === 'prepare_review' ? '确认通过并生效' : '通过测试申请') : '确认驳回',
       export: '下载迁移包',
       import: '提交迁移计划',

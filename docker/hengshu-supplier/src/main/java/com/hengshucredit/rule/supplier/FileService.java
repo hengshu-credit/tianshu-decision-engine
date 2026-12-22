@@ -125,6 +125,11 @@ public final class FileService {
         }
     }
 
+    /** 仅在内置演示机构启用时补齐两份固定样例，使用当前安装的交件目录。 */
+    void provisionDemoMaterials() throws IOException {
+        if (DemoMaterials.enabled() && ctx.tenantIds().contains("demo")) DemoMaterials.install(deliveries);
+    }
+
     /**
      * 启动仅提供 SFTP 的服务，按机构绑定虚拟主目录并限制写入权限和上传长度。
      *

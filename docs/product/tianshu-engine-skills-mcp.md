@@ -2,7 +2,7 @@
 
 ## 从用户目标到可核对的结果
 
-沿用 MCP 作为工具目录和查询入口。模型负责理解目标、选择动作和解释回执。业务权限、草稿、版本、审批、测试和计费沿用引擎已有实现。官方 Harness 和控制台操作卡共用一份 [能力目录](../../rule-engine-server/src/main/resources/ai/engine.json)，当前包含 28 项技能和 102 个工具。目录是入口清单，实际操作还取决于账户、项目、目标和会话模式。
+沿用 MCP 作为工具目录和查询入口。模型负责理解目标、选择动作和解释回执。业务权限、草稿、版本、审批、测试和计费沿用引擎已有实现。官方 Harness 和控制台操作卡共用一份 [能力目录](../../rule-engine-server/src/main/resources/ai/engine.json)，当前包含 28 项技能和 105 个工具。目录是入口清单，实际操作还取决于账户、项目、目标和会话模式。
 
 ```mermaid
 flowchart TD
@@ -31,6 +31,10 @@ flowchart TD
 - 没有模型、控制台未打开、请求过期、权限不足、快照不匹配、服务不可用时分别说明原因。收到 `executed: false` 只能说明返回了操作描述。超时后先查记录，不能以再次写入来判断上一笔是否成功。
 
 ### 助手怎样回答
+
+知道参数时直接调用工具。缺参数时用逗号分隔工具名一次查询，例如 `prepare_import,approval_diff,transfer_plan`。不填关键词只列工具名称与模式。目录在同一会话内最多复用 45 秒，权限变化可传 `refresh=true`。业务数据和写入回执不缓存，每次操作独立校验权限。
+
+按编码查资源时保留原大小写。`inspect_resources` 可识别小写类型和血缘别名，例如目录中的 `EXTERNAL_API` 对应血缘的 `API`。查图传 `nodeType`、`nodeId`，对象字段从对象展开。候选检索支持的实验、字段校验和计费配置不能作为当前血缘图的起点。
 
 先说明最短的可行操作和可见入口。涉及实际配置时，给出项目、稳定 ID、修订或时间等证据，再说明业务后果与可选改法。用户只要求解释或评审时，保留在读取阶段。用户提供的信息有限时，先查授权范围内的候选，有歧义才追问能区分目标的信息。
 
@@ -63,7 +67,7 @@ flowchart TD
 | 单笔离线 | `prepare_offline` 传规则或分流实验及 `params`，使用引擎样例补缺省项 | 单笔直接返回结果，测试单 ID 可能为空。无生产进件或生产计费 |
 | 批量离线 | 传 `rows` 或 `boundary`，后台保留批次和逐笔证据 | `RUNNING` 时只查询。按 `inspect_test` 的 page 和 rowNo 查看逐笔输出、未执行、首个异常和耗时，行号从 1 开始 |
 | 修改测试 | `prepare_offline_row` 传原批次、行号及 ADD、EDIT 或 REMOVE | 新增与编辑传完整业务行。服务端生成新批次，复用未改行及追踪，保留原批次 |
-| 申请联调 | 明确需要外呼时，`prepare_production` 传本人已完成且全部执行成功的 offlineRunId、rowNo 和显式业务 params | 服务端核验目标、权限、版本、依赖和入参，去除离线系统字段及来源值后比对。只提交一笔，PENDING 不触发执行 |
+| 申请联调 | 明确需要外呼时，`prepare_production` 只传本人全部成功的离线批次 `offlineRunId` 和从 1 开始的 `rowNo` | 服务端核验目标、权限、版本与依赖，从原行去除离线系统字段和来源值。保留金额、结果编码等原始类型。兼容显式 `params`，值或类型不一致时拒绝。只申请一笔，PENDING 不触发执行 |
 | 审核与最终执行 | `prepare_test_review` 按原单处理。申请人使用 `prepare_live` 传已批准的 id、离线批次和行号，在控制台确认 | 使用原审批请求与原生一次性领取。生产模式可能写进件、日志和账单。一次进件可能包含鉴权刷新、重试或轮询，不能承诺只有一次网络请求 |
 | 复现 | 按项目和流水查 `order_timeline`、`execution_trace` 和 `billing_trace`。规则用 `prepare_replay` 传日志 ID、创建时间、项目及目标规则版本 | 在服务端复用授权可见的历史值离线重算，不把原始报文交给模型重建。已脱敏、缺失、版本不符或多值冲突的来源不能作为完全复现的证据 |
 
@@ -77,6 +81,19 @@ flowchart TD
 ```
 
 不要在同一请求中混用 `rows` 和 `boundary`。`rows` 不补业务样例，缺失、null、空串、0 和 false 含义不同。使用指定离线 trace_id 时必须批内唯一。生产调用不能自行注入这些字段。
+
+短批次在回执中已有 `orders` 时直接核对。仍在运行时用 `inspect_test` 的 `id` 查询原 UUID，兼容 `batchId` 和 `runId`。不同别名传入不同主键时会报错。生产单号、离线批次号与审批管理中的数字主键要分别使用。
+
+## 整包迁移、审批与恢复
+
+1. 已经放在个人工作区的原件可直接引用，例如“用个人 ai/双项目.project-set.zip 按原名新建全部成员，保留用例，只预检”。本机文件由用户在控制台选取一次。原件经天枢文件和迁移服务处理，模型只接收摘要与授权清单。
+2. `prepare_import` 默认预检后送审，`previewOnly=true` 只做文件预检。原生会话的 `execute=false` 只校验工具参数。分两次办理时可带回前一次的 `confirmationDigest`。默认交付方式为 DRAFT，新项目本身会生效，内置项复用，Python 仅草稿的限制不变。若明确选择 PUBLISH，随包回归可能调用外部并产生费用。
+3. 合集按项目成员隔离相同源键。普通单包指定目标 `projectId`，或传新项目的 `projectCode`、`projectName`。冲突、覆盖、未解决的绑定及多目标普通包在迁移页逐项处理。目标机构的连接和凭据必须先完成部署绑定。
+4. `approval_diff` 用审批主键。其迁移摘要按全量统计，含受限数量、交付动作、各项目规则固定用例数及跨项目同号键。`packageDigest` 是原 ZIP 的 SHA-256，`confirmationDigest` 是预检确认依据，`reviewDigest` 是封存意图摘要。只比较同名字段。选中内容受限、清单不匹配或选择不明确时不能代为通过。
+5. `transfer_plan` 传 `planId` 或 `approvalRequestId` 之一。默认 SUMMARY 看整体，PLAN 看方案和实际版本，PACKAGE 看原始条目，ISSUES 看失败位置。按 `nextOffset` 继续，可按成员、类型、关键词过滤。迁移日志的 `inspect_transfer` 使用独立日志主键。
+6. 审批 APPROVED 后按原计划查询。Harness 可在工具外层传 `waitSeconds`，最多等待 180 秒，期间只读刷新。只有 APPLIED 表示迁移完成。若 FAILED，先修复原因，获明确授权后用 `prepare_resume_import` 提交原 `planId`、最新 `failureStamp` 和修复依据 `reason`。已完成的步骤保留，当前步骤可能再次回归。标识只允许领取一次，回执不明时先核对原单。
+
+排查轮询失败时，用 `external_failures` 按项目和追踪号读取已采集的业务原因、HTTP 状态和耗时。HTTP 200 也可能对应缺少授权书。没有响应证据时不能推断具体原因，费用需查账单。内置模拟机构的两份合成材料和原流水恢复条件见[供应商部署说明](../../docker/hengshu-supplier/DEPLOY.md)。真实机构的授权文件仍由交件方提供。
 
 ## 审批与发布
 
@@ -275,7 +292,7 @@ BLACK 黑名单常作拦截信号，GREY 灰名单常作复核信号，WHITE 白
 
 区分冻结执行制品和可编辑配置迁移包。最少选择根资源，检查实际版本和必需依赖闭包，不全库盲迁。核对目标环境已有资源、冲突、显式 ID 映射、凭据、模型文件和缺失组件。先预检本地包，再按同一文件摘要提交计划。覆盖和替换另走原流程。计划待审批不是导入成功。导入后比较血缘、编译、固定样例、版本摘要和回退路径。
 
-可配合 `resource_lineage`、`inspect_transfer`、`inspect_artifact`、`prepare_export`、`prepare_import`。
+可配合 `resource_lineage`、`inspect_transfer`、`inspect_artifact`、`prepare_export`、`prepare_import`、`approval_diff`、`transfer_plan`、`external_failures`、`prepare_resume_import`。
 
 ### 21. 台账与复盘
 

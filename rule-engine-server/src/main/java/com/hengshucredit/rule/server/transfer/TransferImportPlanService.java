@@ -410,14 +410,25 @@ public class TransferImportPlanService {
             return null;
         });
         store.status(plan.id(), "READY", Map.of());
+        enqueueAfterCommit(plan.id(), actor, "READY", Map.of());
+    }
+
+    /** 受理与实际执行分离。排队失败时保留断点，并使这次失败可被明确领取。 */
+    private void enqueueAfterCommit(long id, String actor, String state, Map<String,Object> checkpoint) {
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
-                    /**
-                     * 仅在审批事务成功提交后投递异步导入任务。
-                     */
                     @Override
                     public void afterCommit() {
-                        tasks.scheduleApproved(() -> run(plan.id(), actor));
+                        if (tasks.scheduleApproved(() -> run(id, actor))) return;
+                        independent.executeWithoutResult(tx -> {
+                            var current = store.find(id, true);
+                            if (!state.equals(current.status()) || !checkpoint.equals(current.result())) return;
+                            var result = new LinkedHashMap<>(current.result());
+                            result.put("failureStamp", UUID.randomUUID().toString());
+                            result.put("issues", List.of(Map.of("scope","PACKAGE","code","QUEUE_FULL",
+                                    "message","执行队列已满，未启动本次任务。请在队列空闲后继续原计划")));
+                            store.status(id, "FAILED", result);
+                        });
                     }
                 });
     }
@@ -435,6 +446,46 @@ public class TransferImportPlanService {
         approvals.detail(plan.approval());
         run(id, actor);
         return detail(id);
+    }
+
+    /** 助手只能领取一次已核对的失败，不能把运行中、已完成或另一轮失败当成可重放请求。 */
+    public Map<String,Object> resumeFailure(long id, String expected, String actor, String reason) {
+        if (reason == null || reason.isBlank() || reason.length() > 500)
+            throw new IllegalArgumentException("请简述恢复前确认的修复依据");
+        var plan = store.find(id,false);
+        if (plan.approval()==null) throw new IllegalStateException("迁移尚未审批");
+        approvals.detail(plan.approval());
+        return independent.execute(tx -> {
+            var current=store.find(id,true);
+            requireReceiptAccess(current);
+            requireTargetVisibility(current);
+            if (!Objects.equals(plan.approval(),current.approval()) || !"APPROVED".equals(store.review(current).status())
+                    || !"FAILED".equals(current.status())
+                    || !failureStamp(current).equals(expected))
+                throw new IllegalArgumentException("失败记录已变化或已领取，先查原方案最新进度");
+            var entries = current.intent().get("packageEntries") instanceof List<?> saved ? saved : restoreInventory(current);
+            if (TransferPackageInventory.visible(entries,projects.current()).stream().anyMatch(
+                    row -> Boolean.TRUE.equals(row.get("selected")) && Boolean.TRUE.equals(row.get("restricted"))))
+                throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("无法核对已选迁移资源");
+            projects.withImportApplicant(current.actor(), () -> {
+                requireScopes(projectIds(current),"transfer:import");
+                return null;
+            });
+            var result = new LinkedHashMap<>(current.result());
+            result.remove("issues");
+            result.remove("failureStamp");
+            result.put("lastRecovery",Map.of("failureStamp",expected,"reason",reason.strip(),
+                    "userId",projects.current().userId().toString()));
+            String state = result.containsKey("completedSteps") ? "STAGED" : "READY";
+            store.status(id,state,result);
+            enqueueAfterCommit(id,actor,state,result);
+            return receipt(store.find(id,false));
+        });
+    }
+
+    private static String failureStamp(TransferImportPlanStore.Plan plan) {
+        if (plan.result().get("failureStamp") instanceof String stamp) return stamp;
+        return Sha256Digests.text(plan.reviewDigest()+":"+plan.id()+":"+CanonicalJson.write(plan.result()));
     }
 
     /**
@@ -560,6 +611,8 @@ public class TransferImportPlanService {
                                         result.put("resources", actual);
                                         result.put("deliveries", deliveries);
                                     }
+                                    if (plan.result().containsKey("lastRecovery"))
+                                        result.put("lastRecovery", plan.result().get("lastRecovery"));
                                     result.put("completedSteps", 0);
                                     store.status(id, "STAGED", result);
                                     return receipt(store.find(id, false));
@@ -645,6 +698,7 @@ public class TransferImportPlanService {
                                     e instanceof TransferPlanIssue located
                                             ? List.of(located.issue())
                                             : List.of(issue));
+                            result.put("failureStamp", UUID.randomUUID().toString());
                             store.status(id, "FAILED", result);
                         }
                         return receipt(store.find(id, false));
@@ -734,16 +788,18 @@ public class TransferImportPlanService {
         var entries = plan.intent().get("packageEntries") instanceof List<?> saved ? saved : restoreInventory(plan);
         var visible = TransferPackageInventory.visible(entries,projects.current());
         response.put("resources",safeRows(plan.intent().getOrDefault("receiptRows",plan.intent().get("resources")),
-                "member","key","resourceType","resourceCode","resourceName","plannedAction","plannedVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName").stream()
+                "member","key","resourceType","resourceCode","resourceName","sourceVersion","targetId","destinationProjectId","builtIn","pageSettingCount",
+                "plannedAction","plannedVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName","requiresOverwrite").stream()
                 .filter(row -> !"SKIP".equals(row.get("selectedAction"))).toList());
         var execution = new LinkedHashMap<String,Object>();
         execution.put("resources",safeRows(plan.result().get("resources"),"member","sourceKey","targetId","businessVersion","status"));
-        execution.put("issues",safeRows(plan.result().get("issues"),"member","key","code","field","message","scope"));
+        execution.put("issues",safeRows(plan.result().get("issues"),"member","key","rowId","version","code","field","message","scope"));
         response.put("execution",execution);
         response.put("progress",store.progress(plan.id()));
         response.put("packageEntries",visible);
         response.put("reviewComment",review.comment() == null ? plan.result().get("comment") : review.comment());
         response.put("approvalStatus",review.status());
+        response.put("reviewDigest",plan.reviewDigest());
         if (Set.of("REJECTED","CANCELLED").contains(review.status())) response.put("planStatus",review.status());
         // 授权撤销后，既有计划对照和执行细节同样不可暴露目标资源。
         boolean restricted = visible.stream().anyMatch(row -> Boolean.TRUE.equals(row.get("selected")) && Boolean.TRUE.equals(row.get("restricted")));
@@ -757,6 +813,12 @@ public class TransferImportPlanService {
             response.put("resources",List.of());
             response.put("execution",Map.of());
             response.put("progress",Map.of());
+        } else {
+            if (plan.intent().get("confirmation") instanceof String digest) response.put("confirmationDigest",digest);
+            if (plan.intent().get("options") instanceof Map<?,?> options && options.get("skipTestCases") instanceof Boolean skip)
+                response.put("skipTestCases",skip);
+            if ("FAILED".equals(plan.status()) && "APPROVED".equals(review.status()))
+                response.put("failureStamp",failureStamp(plan));
         }
         return response;
     }

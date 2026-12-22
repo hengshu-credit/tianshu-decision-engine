@@ -96,6 +96,14 @@ export async function mcpRequest(config, secret, signal, call, preview = false) 
       if (call) throw Error('服务已停止提供工具')
       return []
     }
+    // 内置工具由服务端在 tools/call 按登录身份重新鉴权。外部服务仍逐页核验只读声明。
+    if (local && call) {
+      call.onStart?.()
+      const result = await rpc('tools/call', { name: call.name, arguments: call.args })
+      const value = result.structuredContent ?? result.content
+      if (result.isError || value == null || JSON.stringify(value).length > 62000) throw Error('天枢工具未返回有效回执')
+      return value
+    }
     let cursor
     const tools = new Map()
     const seen = new Set()

@@ -54,9 +54,10 @@
         "inspect_test",
         "billing_trace",
         "inspect_tests",
-        "prepare_replay"
+        "prepare_replay",
+        "external_failures"
       ],
-      "guide": "有根流水先查执行记录，再用日志 ID 和创建时间取历史帧。区分执行树 events/children 与表达式树 expressionTrace，按轨迹顺序逐步列出输入、比较双方、运算符、命中、跳过、赋值、覆盖、退出和返回。先定位第一个偏离预期的节点，后看最后一次写入。耗时按实际字段排热点，父帧包含子耗时，异步重叠不可相加，只有总耗时时不可推断每步。区分业务拒绝、执行失败、等待、未采集、短路未执行。追踪不完整时翻页或请求原始记录，不能用现行草稿补历史。"
+      "guide": "有根流水先查执行记录，再用日志 ID 和创建时间取历史帧。区分执行树 events/children 与表达式树 expressionTrace，按轨迹顺序逐步列出输入、比较双方、运算符、命中、跳过、赋值、覆盖、退出和返回。先定位第一个偏离预期的节点，后看最后一次写入。耗时按实际字段排热点，父帧包含子耗时，异步重叠不可相加，只有总耗时时不可推断每步。区分业务拒绝、执行失败、等待、未采集、短路未执行。追踪不完整时翻页或请求原始记录，不能用现行草稿补历史。 按项目或根流水查 external_failures。HTTP 200 也可能返回业务 ERROR，按供应商原因码、首次失败步骤及耗时说明。缺材料需先检查模拟端收件目录，禁止重放未核实的写操作。"
     },
     {
       "id": "boundary",
@@ -99,7 +100,7 @@
         "order_timeline",
         "billing_trace"
       ],
-      "guide": "先用 rule_schema 或 inspect_test_schema 核对版本、执行项目、入参和来源。prepare_offline 的 params 单笔补样例，rows 为完整业务行，不补缺失字段，自动补 trace_id 和 create_time。可指定 boundary.field 和 values 在基准上测试阈值两侧、等值、null 和空白，includeMissing 另测缺失，金额按业务步长。异常类型单独测试。批次返回 RUNNING 时只查 inspect_test，rowNo 从 1 开始，按行读追踪。改一行用 prepare_offline_row 生成新批次。OFFLINE 不发生产进件，不计生产费用，批次保存测试记录。核对预期和每笔实际输出，执行成功不代表符合业务预期。外部联调只选已完成、全部执行成功的离线批次一行，确认费用与落库影响后用 prepare_production 申请，再独立审核，最后 prepare_live 只执行原单一次。未拿到回执先用 inspect_tests、order_timeline、billing_trace 对账，禁止自动重试。需要复现用 prepare_replay，缺历史值不能编造。"
+      "guide": "先用 rule_schema 或 inspect_test_schema 核对版本、执行项目、入参和来源。prepare_offline 的 params 单笔补样例，rows 为完整业务行，不补缺失字段，自动补 trace_id 和 create_time。可指定 boundary.field 和 values 在基准上测试阈值两侧、等值、null 和空白，includeMissing 另测缺失，金额按业务步长。异常类型单独测试。批次返回 RUNNING 时只查 inspect_test，rowNo 从 1 开始，按行读追踪。改一行用 prepare_offline_row 生成新批次。OFFLINE 不发生产进件，不计生产费用，批次保存测试记录。核对预期和每笔实际输出，执行成功不代表符合业务预期。外部联调只选已完成、全部执行成功的离线批次一行，确认费用与落库影响后用 prepare_production 申请，再独立审核，最后 prepare_live 只执行原单一次。未拿到回执先用 inspect_tests、order_timeline、billing_trace 对账，禁止自动重试。需要复现用 prepare_replay，缺历史值不能编造。 申请生产测试只传 offlineRunId、rowNo。保留原始值类型，不复制脱敏或格式化的展示值。优先读批次回执的 orders，已有结果无需重复查。"
     },
     {
       "id": "review",
@@ -137,9 +138,11 @@
         "inspect_python_rollout",
         "inspect_test",
         "inspect_tests",
-        "prepare_test_review"
+        "prepare_test_review",
+        "transfer_plan",
+        "prepare_resume_import"
       ],
-      "guide": "找出审批单的基线、候选、逐字段改动、依赖、凭据变更标志和流转记录。对每个变更说明原值与新值的业务含义、受影响调用者、阈值等值/空值/异常是否改变、证据和回滚点。有固定用例须回归且证据绑定修订、依赖、用例摘要；无用例说明覆盖缺口。给出建议通过、应补证或建议驳回及条件。审批与发布以引擎回执为准。 若用户明确要求通过或驳回，用 prepare_review 和真实审批单 ID，decision 只能是 APPROVE 或 REJECT，填写有事实依据的意见。用户只问是否应通过时只评估，不代替决定。通过可立即生效，Python 仍须检查发布候选；不得把 PENDING 或 CONFLICT 当成成功。规则草稿送审用 prepare_rule_submit，其他编辑中申请用 prepare_submit。操作按会话授权模式执行，禁止自行变更模式或批量处理无关审批单。"
+      "guide": "找出审批单的基线、候选、逐字段改动、依赖、凭据变更标志和流转记录。对每个变更说明原值与新值的业务含义、受影响调用者、阈值等值/空值/异常是否改变、证据和回滚点。有固定用例须回归且证据绑定修订、依赖、用例摘要；无用例说明覆盖缺口。给出建议通过、应补证或建议驳回及条件。审批与发布以引擎回执为准。 若用户明确要求通过或驳回，用 prepare_review 和真实审批单 ID，decision 只能是 APPROVE 或 REJECT，填写有事实依据的意见。用户只问是否应通过时只评估，不代替决定。通过可立即生效，Python 仍须检查发布候选；不得把 PENDING 或 CONFLICT 当成成功。规则草稿送审用 prepare_rule_submit，其他编辑中申请用 prepare_submit。操作按会话授权模式执行，禁止自行变更模式或批量处理无关审批单。 迁移单先核对 transfer.reviewable、发布范围和覆盖数。用 transfer_plan 分页复查，获批后查到 APPLIED 才算完成。"
     },
     {
       "id": "rule-design",
@@ -195,9 +198,10 @@
         "execution_trace",
         "rule_revision",
         "inspect_test",
-        "rule_schema"
+        "rule_schema",
+        "external_failures"
       ],
-      "guide": "用实际追踪号或测试单证明某笔结果。执行树回答先后和分支，表达式追踪记录操作数及布尔结果。逐级解释 AND/OR 短路、NOT、优先级、集合和类型转换；无执行记录不等于 false。最后沿输出映射检查默认、覆盖和返回值。当前配置与运行快照不一致时优先当时修订。"
+      "guide": "用实际追踪号或测试单证明某笔结果。执行树回答先后和分支，表达式追踪记录操作数及布尔结果。逐级解释 AND/OR 短路、NOT、优先级、集合和类型转换；无执行记录不等于 false。最后沿输出映射检查默认、覆盖和返回值。当前配置与运行快照不一致时优先当时修订。 按项目或根流水查 external_failures。HTTP 200 也可能返回业务 ERROR，按供应商原因码、首次失败步骤及耗时说明。缺材料需先检查模拟端收件目录，禁止重放未核实的写操作。"
     },
     {
       "id": "field-source",
@@ -286,9 +290,15 @@
         "project_info",
         "resource_find",
         "permission_catalog",
-        "prepare_project"
+        "prepare_project",
+        "prepare_import",
+        "transfer_plan",
+        "approval_pending",
+        "prepare_review",
+        "prepare_resume_import",
+        "external_failures"
       ],
-      "guide": "先确定执行项目与资源归属，区分全局、项目资源、项目绑定、机构鉴权与控制台账号。路由用真实项目标识，不用应用名代替。项目令牌、机构授权及 SDK 凭证不等于控制台会话。禁止输出密钥、完整令牌或以管理员身份替用户请求。仅调整所需资源关联和授权。 外部应用携项目或机构凭证走 HTTP 执行接口，校验授权和入参后选择版本、按依赖求值、执行规则、映射输出。SDK 通过 HTTP 拉取制品并本地缓存，Redis 通知变更，执行日志经 HTTP 或显式 Kafka 上报。先核实通道、参数、制品和根流水，再核对分支、外数、结果、日志及账单，区分服务端执行和客户端上报延迟。"
+      "guide": "先确定执行项目与资源归属，区分全局、项目资源、项目绑定、机构鉴权与控制台账号。路由用真实项目标识，不用应用名代替。项目令牌、机构授权及 SDK 凭证不等于控制台会话。禁止输出密钥、完整令牌或以管理员身份替用户请求。仅调整所需资源关联和授权。 外部应用携项目或机构凭证走 HTTP 执行接口，校验授权和入参后选择版本、按依赖求值、执行规则、映射输出。SDK 通过 HTTP 拉取制品并本地缓存，Redis 通知变更，执行日志经 HTTP 或显式 Kafka 上报。先核实通道、参数、制品和根流水，再核对分支、外数、结果、日志及账单，区分服务端执行和客户端上报延迟。 现成配置包优先按 migration 手册整包预检，保留原名、引用和固定用例，先查已有项目，避免重建。"
     },
     {
       "id": "database",
@@ -325,9 +335,10 @@
       "tools": [
         "inspect_sftp",
         "permission_catalog",
-        "prepare_sftp"
+        "prepare_sftp",
+        "external_failures"
       ],
-      "guide": "外部 SFTP 数据源与内置 SFTP 独立。先核对项目、主机指纹、连接方式、根目录、大小限制和超时。密钥和密码交由用户在原页面录入。授权文件读取与个人 /ai 工作区写入分开检查。优先用脱敏样本检查路径、文件名、编码、空文件及超限。连接成功不能证明文件已同步。"
+      "guide": "外部 SFTP 数据源与内置 SFTP 独立。先核对项目、主机指纹、连接方式、根目录、大小限制和超时。密钥和密码交由用户在原页面录入。授权文件读取与个人 /ai 工作区写入分开检查。优先用脱敏样本检查路径、文件名、编码、空文件及超限。连接成功不能证明文件已同步。 按项目或根流水查 external_failures。HTTP 200 也可能返回业务 ERROR，按供应商原因码、首次失败步骤及耗时说明。缺材料需先检查模拟端收件目录，禁止重放未核实的写操作。"
     },
     {
       "id": "external-api",
@@ -357,9 +368,10 @@
         "prepare_offline",
         "inspect_test",
         "prepare_replay",
-        "inspect_api_preview"
+        "inspect_api_preview",
+        "external_failures"
       ],
-      "guide": "从接口 ID 追到数据源、请求映射、鉴权、超时、并发、响应分支、字段提取与异常策略。区分 HTTP 成功、业务成功、未查得、响应映射为空。鉴权刷新判断原始响应，配置自定义条件会替代默认 401/403 判定，一次完整调用最多强制刷新一次。区分根内复用、跨请求缓存、API_INVOKE 和 API_ATTEMPT；重试非幂等请求要核对重复副作用。异步轮询 maxAttempts=0 仍受时间预算约束，WAIT 要按原追踪恢复。 先用样例、缓存或已授权历史值做离线验证。外呼可能产生供应商记录、成本和业务写入，重试、鉴权、轮询可能产生额外请求。核对实际调用日志、计费明细和来源字段，保留追踪号用于离线复现。 请求、返回和异步步骤使用 V2 executionConfig。requestFields 逐字段配置 id、location、path、value；按 requestBranches、responseBranches、exceptionBranches、retryBranches、billingBranches 分别核对。先 inspect_api_preview 做请求预览，networkCalled=false 不证明接口可达。"
+      "guide": "从接口 ID 追到数据源、请求映射、鉴权、超时、并发、响应分支、字段提取与异常策略。区分 HTTP 成功、业务成功、未查得、响应映射为空。鉴权刷新判断原始响应，配置自定义条件会替代默认 401/403 判定，一次完整调用最多强制刷新一次。区分根内复用、跨请求缓存、API_INVOKE 和 API_ATTEMPT；重试非幂等请求要核对重复副作用。异步轮询 maxAttempts=0 仍受时间预算约束，WAIT 要按原追踪恢复。 先用样例、缓存或已授权历史值做离线验证。外呼可能产生供应商记录、成本和业务写入，重试、鉴权、轮询可能产生额外请求。核对实际调用日志、计费明细和来源字段，保留追踪号用于离线复现。 请求、返回和异步步骤使用 V2 executionConfig。requestFields 逐字段配置 id、location、path、value；按 requestBranches、responseBranches、exceptionBranches、retryBranches、billingBranches 分别核对。先 inspect_api_preview 做请求预览，networkCalled=false 不证明接口可达。 按项目或根流水查 external_failures。HTTP 200 也可能返回业务 ERROR，按供应商原因码、首次失败步骤及耗时说明。缺材料需先检查模拟端收件目录，禁止重放未核实的写操作。"
     },
     {
       "id": "lists",
@@ -430,7 +442,6 @@
         "inspect_test",
         "inspect_test_schema",
         "prepare_offline",
-        "inspect_test",
         "prepare_offline_row"
       ],
       "guide": "检查项目、实验版本、routingMode、requestKeyPath、路由条件、顺序、错误策略、生产组选中的规则 ID 和版本绑定。比较实验输入校验、测试组互斥规则、是否实际调用外数。实验测试结果与生产决策分开，不能把测试组算入正式进件。流量比例是配置目标，样本占比还取决于键分布和路由方式。"
@@ -522,9 +533,15 @@
         "inspect_transfer",
         "inspect_artifact",
         "prepare_export",
-        "prepare_import"
+        "prepare_import",
+        "approval_pending",
+        "approval_diff",
+        "prepare_review",
+        "transfer_plan",
+        "prepare_resume_import",
+        "external_failures"
       ],
-      "guide": "区分冻结执行制品和可编辑配置迁移包。最少选择根资源，检查实际版本和必需依赖闭包，不全库盲迁。核对目标环境已有资源、冲突、显式 ID 映射、凭据、模型文件和缺失组件。先预检本地包，再按同一文件摘要提交计划；覆盖和替换另走原流程。计划待审批不是导入成功。导入后比较血缘、编译、固定样例、版本摘要和回退路径。"
+      "guide": "区分冻结执行制品和可编辑迁移包。导出只选必要根资源和依赖。prepare_import 读取个人 ai/ 中的 .project-set.zip 或控制台选择的本地文件，自动检查合集每个成员、原项目名、绑定、冲突和覆盖。原始包仅交给天枢。只做预检时使用 previewOnly=true。发布会自动回归，可能产生外呼和计费，需明确授权。approval_diff 查看迁移摘要，transfer_plan 的 PLAN 看所选方案，PACKAGE 看原清单，ISSUES 看失败。核对成员、复用数、发布数、覆盖数和限制，reviewable 不为 true 时禁止代审通过。审批 APPROVED 只说明获批，planStatus=APPLIED 才完成。FAILED 后先查 external_failures 修复实际问题，经明确授权用 prepare_resume_import 从断点继续，禁止自动循环重试。 模拟供应商 demo 默认补齐内置的两份合成 PDF。只对相同请求、固定样例路径、缺件且未生成回执的原流水恢复检查。不能替真实机构生成授权材料。"
     },
     {
       "id": "ledger",
@@ -620,7 +637,9 @@
         "skill_guide",
         "permission_catalog",
         "inspect_navigation",
-        "inspect_resources"
+        "inspect_resources",
+        "transfer_plan",
+        "prepare_resume_import"
       ],
       "guide": "先用 inspect_navigation 查入口，skill_guide 查业务规则和限制，inspect_resources 定位可见 ID，再查详情、当前草稿、版本、血缘和测试。对比复用已有配置、局部修改和新建的影响，优先给出能满足目标的最短步骤。用项目、对象 ID、版本、输入、预期、实测和回退点记录结论。没有真实证据不得声称完成。工具不可替代业务授权，凭据在原页填写，账户管理只读。"
     },
@@ -773,7 +792,7 @@
     },
     {
       "name": "resource_find",
-      "description": "搜索资源及稳定 ID",
+      "description": "查血缘候选及稳定 ID。支持 PROJECT、RULE、VARIABLE、DATA_OBJECT、MODEL、FUNCTION、API、DATASOURCE、DB、SFTP、LIST、EXPERIMENT、FIELD_VALIDATION、BILLING_CONFIG。对象字段从 DATA_OBJECT 展开",
       "permission": "lineage:view",
       "example": {
         "nodeType": "RULE",
@@ -784,7 +803,7 @@
     },
     {
       "name": "resource_lineage",
-      "description": "按稳定 ID 分页查上下游血缘，direction 可选 ALL、UPSTREAM、DOWNSTREAM，按 nextOffset 继续",
+      "description": "按 nodeType 和 nodeId 读上下游。支持 PROJECT、RULE、MODEL、VARIABLE、DATA_OBJECT、DATA_FIELD、FUNCTION、DATASOURCE、API、DB、SFTP、LIST 及其目录别名。方向 ALL、UPSTREAM、DOWNSTREAM。用 nextOffset 翻页",
       "permission": "lineage:view",
       "example": {
         "nodeType": "RULE",
@@ -1029,7 +1048,7 @@
     },
     {
       "name": "approval_diff",
-      "description": "查看审批差异、依赖、变更事件",
+      "description": "按审批单 id 读差异和依赖。迁移单含完整计划统计、包摘要与执行进度，按 planId 调 transfer_plan 分页",
       "permission": "approval:view",
       "example": {
         "id": ""
@@ -1050,7 +1069,7 @@
     },
     {
       "name": "inspect_test",
-      "description": "按测试 UUID 分页读单笔或批次。rowNo 从 1 开始，指定后读取该笔输入、结果和追踪",
+      "description": "id 是测试单 UUID。省略 rowNo 查整批，指定从 1 开始的 rowNo 看单笔。batchId 是 id 的兼容别名",
       "permission": "rule:view|experiment:view",
       "example": {
         "id": "",
@@ -1079,7 +1098,7 @@
     },
     {
       "name": "inspect_transfer",
-      "description": "查看迁移记录和依赖关系",
+      "description": "仅按迁移日志主键查看已执行的迁移和依赖。审批单或计划进度使用 transfer_plan，禁止把计划号当日志主键",
       "permission": "transfer:view",
       "example": {
         "id": ""
@@ -1181,7 +1200,7 @@
     },
     {
       "name": "inspect_resources",
-      "description": "按 resourceType、项目、keyword 或 code 分页查 ID。PROJECT、RULE、VARIABLE、CONSTANT、DATA_OBJECT、FIELD_VALIDATION、LIST_LIBRARY、MODEL、FUNCTION、EXPERIMENT、DATABASE、SFTP、EXTERNAL_DATASOURCE、EXTERNAL_API、BILLING_CONFIG。对象和计费按编码检索。",
+      "description": "按 resourceType 和可选项目分页查 ID，keyword 或 code 二选一。PROJECT、RULE、VARIABLE、CONSTANT、DATA_OBJECT、FIELD_VALIDATION、LIST_LIBRARY、MODEL、FUNCTION、EXPERIMENT、DATABASE、SFTP、EXTERNAL_DATASOURCE、EXTERNAL_API、BILLING_CONFIG。对象和计费按编码检索。",
       "permission": "project:view|variable:view|constant:view|object:view|validation:view|builtin-variable:view|builtin-constant:view|builtin-object:view|builtin-validation:view|list:view|model:view|function:view|builtin-function:view|experiment:view|database:view|sftp:view|datasource:view|billing:view|rule:view",
       "example": {
         "resourceType": "PROJECT",
@@ -1545,12 +1564,11 @@
     },
     {
       "name": "prepare_production",
-      "description": "从本人全部成功的离线批次选择一行，params 须与该行业务入参一致。只申请生产测试审批，不外呼",
+      "description": "从本人成功离线批次申请单笔生产测试。只传 offlineRunId 与 rowNo，由服务端按原类型提取业务入参。无需重写金额。申请不外呼",
       "permission": "rule:submit|experiment:submit",
       "example": {
         "offlineRunId": "",
-        "rowNo": 1,
-        "params": {}
+        "rowNo": 1
       },
       "mode": "submit"
     },
@@ -1580,10 +1598,17 @@
     },
     {
       "name": "prepare_import",
-      "description": "选择迁移包并预检导入",
+      "description": "上传 ZIP、预检并送审，一次调用即可。只预检传 previewOnly=true，之后送审可带回 confirmationDigest。packagePath 取个人 ai/ 内文件，省略则由控制台选本机文件。PROJECT_SET 新建合集所有成员，RESOURCE 单包传目标 projectId 或新项目 projectCode、projectName。delivery 默认 DRAFT，明确发布用 PUBLISH。遇覆盖或冲突停止",
       "permission": "transfer:import",
       "example": {
-        "projectId": ""
+        "packagePath": "",
+        "packageKind": "PROJECT_SET",
+        "previewOnly": false,
+        "confirmationDigest": "",
+        "delivery": "DRAFT",
+        "projectId": "",
+        "projectCode": "",
+        "projectName": ""
       },
       "mode": "import"
     },
@@ -1680,7 +1705,7 @@
     },
     {
       "name": "approval_pending",
-      "description": "按项目列出可见的待审申请",
+      "description": "查询待审单。跨项目迁移省略 projectId，0 表示全局",
       "permission": "approval:view",
       "example": {
         "projectId": "",
@@ -1993,6 +2018,47 @@
         "params": {}
       },
       "mode": "inspect"
+    },
+    {
+      "name": "transfer_plan",
+      "description": "读迁移审批附件，planId 或 approvalRequestId 二选一。SUMMARY 含全量统计、项目、固定用例、跨成员同号键和受限数。仅需逐项核实时再用 PLAN、PACKAGE、ISSUES 按 offset、limit 翻页。只有 APPLIED 表示完成",
+      "permission": "transfer:view",
+      "example": {
+        "planId": "",
+        "approvalRequestId": "",
+        "view": "SUMMARY",
+        "member": "",
+        "resourceType": "",
+        "keyword": "",
+        "offset": 0,
+        "limit": 20
+      },
+      "mode": "read"
+    },
+    {
+      "name": "prepare_resume_import",
+      "description": "只恢复已批准且 FAILED 的原迁移计划。先查 transfer_plan，确认问题已解决，传原 planId、failureStamp 和修复依据 reason。异步继续后按原计划查进度，不重提",
+      "permission": "transfer:import",
+      "example": {
+        "planId": "",
+        "failureStamp": "",
+        "reason": ""
+      },
+      "mode": "submit"
+    },
+    {
+      "name": "external_failures",
+      "description": "按项目查外数失败与供应商业务原因码、HTTP 状态、计费标记、材料检查建议。可选根 traceId 或接口编码 targetCode 与时间区间，不外呼",
+      "permission": "datasource:view",
+      "example": {
+        "projectId": "",
+        "traceId": "",
+        "targetCode": "",
+        "startTime": "",
+        "endTime": "",
+        "page": 1
+      },
+      "mode": "read"
     }
   ]
 }

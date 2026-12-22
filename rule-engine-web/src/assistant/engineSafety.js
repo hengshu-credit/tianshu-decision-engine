@@ -1,5 +1,6 @@
 import { hasPermission } from '@/security/permissionState'
 import { stringifyExactJson, isExactNumber, exactNumberText } from '@/utils/exactJson'
+import { canonicalNumber } from '@/utils/testCaseTools'
 
 export const check = (ok, message) => {
   if (!ok) throw Error(message)
@@ -38,7 +39,13 @@ export function assertArguments(input, depth = 0) {
 export function summaryOnly(raw) {
   let used = 0
   function visit(x, depth) {
-    if (isExactNumber(x)) return exactNumberText(x)
+    if (isExactNumber(x)) {
+      const raw = exactNumberText(x)
+      const n = Number(raw)
+      // 确保不会丢失精度。长整数和精确小数仍可按离线单原值复用。
+      if (!Number.isFinite(n) || (Number.isInteger(n) && !Number.isSafeInteger(n))) return raw
+      return String(n) === raw || canonicalNumber(x) === canonicalNumber(n) ? n : raw
+    }
     if (depth > 12 || used > 23000) return '[已截断]'
     if (typeof x === 'string') {
       if ((x.startsWith('{') || x.startsWith('[')) && x.length < 500000) {

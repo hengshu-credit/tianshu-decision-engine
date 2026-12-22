@@ -31,6 +31,10 @@ public class TransferPackageReceiptTest {
     private final AtomicReference<ConsoleProjectAccess.Scope> scope = new AtomicReference<>();
     private final ConsoleProjectAccess projects = new ConsoleProjectAccess() {
         @Override public Scope current() { return scope.get(); }
+        @Override public <T> T withImportApplicant(long userId, java.util.function.Supplier<T> action) {
+            assertEquals(7L, userId);
+            return action.get();
+        }
     };
     private final AtomicLong next = new AtomicLong(100);
     private final TransferImportOptions options = new TransferImportOptions(11L,"PROJECT","REUSE","REUSE","",false,null,null,Map.of());
@@ -49,6 +53,10 @@ public class TransferPackageReceiptTest {
             }
         };
         var approvals = new GovernanceApprovalService() {
+            @Override public com.hengshucredit.rule.server.governance.GovernanceRequestDetail detail(Long id) {
+                assertEquals(next.get(), id.longValue());
+                return null;
+            }
             @Override public GovernanceApprovalRequest createDraft(GovernanceDraftRequest draft,String actor) {
                 var request=new GovernanceApprovalRequest();
                 request.setId(next.incrementAndGet());
@@ -67,6 +75,46 @@ public class TransferPackageReceiptTest {
         var hidden = new TransferBundle.Resource("DATABASE:2",Map.of("datasourceCode","HIDDEN_DB","datasourceName","其他数据源","scope","PROJECT","projectId",2,"password","SOURCE_PASSWORD"),List.of(),List.of());
         var other = new TransferBundle.Resource("RULE:2",Map.of("ruleCode","RULE_B","ruleName","未勾选规则","scope","PROJECT","projectId",2),List.of(),List.of());
         return new TransferBundle(List.of(rule.key()),List.of(rule,hidden,other),List.of());
+    }
+
+    @Test public void recoveryClaimsOnlyTheAuthorizedFailureAndKeepsItsCheckpointWhenQueueIsFull() throws Exception {
+        var file = Files.write(tmp.newFile("resume.zip").toPath(),new TransferBundleCodec().encode(bundle()));
+        var service = service();
+        var submitted = service.submit(file,"resume.zip",false,null,options,"operator");
+        long id = ((Number)submitted.get("planId")).longValue();
+        var store = new TransferImportPlanStore(db);
+        var failure = Map.<String,Object>of("completedSteps",3,"failureStamp","first","issues",List.of(Map.of("code","MISSING")));
+        store.status(id,"FAILED",failure);
+        var attempts = new AtomicLong();
+        var tasks = new TransferTaskService(null,null,null,null,projects,null,null,null) {
+            @Override boolean scheduleApproved(Runnable operation) { return attempts.incrementAndGet() > 1; }
+        };
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"tasks",tasks);
+        assertThrows(IllegalArgumentException.class,()->service.resumeFailure(id,"first","operator","已补齐"));
+        db.update("UPDATE governance_approval_request SET status='APPROVED' WHERE id=?",submitted.get("approvalRequestId"));
+        assertThrows(IllegalArgumentException.class,()->service.resumeFailure(id,"bad","operator","已补齐"));
+        assertThrows(IllegalArgumentException.class,()->service.resumeFailure(id,"first","operator"," "));
+        var authorized = scope.get();
+        scope.set(new ConsoleProjectAccess.Scope(7L,Set.of(11L),Set.of("transfer:import")));
+        assertFalse(service.detail(id).containsKey("failureStamp"));
+        assertThrows(ConsoleAccessDeniedException.class,()->service.resumeFailure(id,"first","operator","已补齐"));
+        scope.set(authorized);
+        assertEquals(0,attempts.get());
+        service.resumeFailure(id,"first","operator","已补齐");
+        var blocked = service.detail(id);
+        assertEquals("FAILED",blocked.get("planStatus"));
+        assertTrue(blocked.get("execution").toString().contains("QUEUE_FULL"));
+        String stamp = (String)blocked.get("failureStamp");
+        assertNotNull(stamp);
+        assertNotEquals("first",stamp);
+        assertThrows(IllegalArgumentException.class,()->service.resumeFailure(id,"first","operator","排队"));
+        var receipt = service.resumeFailure(id,stamp,"operator","队列空闲");
+        assertEquals("STAGED",receipt.get("planStatus"));
+        assertEquals(submitted.get("approvalRequestId"),receipt.get("approvalRequestId"));
+        assertEquals(3,((Number)store.find(id,false).result().get("completedSteps")).intValue());
+        assertFalse(service.detail(id).containsKey("failureStamp"));
+        assertThrows(IllegalArgumentException.class,()->service.resumeFailure(id,stamp,"operator","排队"));
+        assertEquals(2,attempts.get());
     }
 
     @Test public void rejectedAttachmentSurvivesResubmissionRestartAndLegacyInventoryRecovery() throws Exception {

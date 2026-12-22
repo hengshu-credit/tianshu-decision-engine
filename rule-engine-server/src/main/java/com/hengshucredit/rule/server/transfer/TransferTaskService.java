@@ -50,9 +50,14 @@ public class TransferTaskService {
      *
      * @param operation 执行已批准方案的回调
      */
-    void scheduleApproved(Runnable operation) {
-        try { worker.execute(projects.wrap(operation)); }
-        catch(java.util.concurrent.RejectedExecutionException full) { log.warn("迁移执行队列已满，已批准方案可从审批详情继续"); }
+    boolean scheduleApproved(Runnable operation) {
+        try {
+            worker.execute(projects.wrap(operation));
+            return true;
+        } catch (RejectedExecutionException full) {
+            log.warn("迁移执行队列已满，已批准方案可从审批详情继续");
+            return false;
+        }
     }
 
     /**

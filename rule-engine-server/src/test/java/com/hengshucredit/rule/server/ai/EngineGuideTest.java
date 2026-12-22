@@ -15,7 +15,7 @@ public class EngineGuideTest {
         assertFalse(names.contains("prepare_permissions"));
         assertFalse(names.contains("prepare_design"));
         var known=ConsolePermissionCodes.allCodes();
-        assertEquals(102,EngineGuide.BOOK.tools().size());
+        assertEquals(105,EngineGuide.BOOK.tools().size());
         assertTrue(names.contains("inspect_resources"));
         assertFalse(names.contains("prepare_delete"));
         assertTrue(EngineGuide.visible(new ConsoleProjectAccess.Scope(2L, Set.of(1L), Set.of("rule:delete")))

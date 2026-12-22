@@ -33,6 +33,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class AiEngineMcp {
     private final AiFiles files;
+    private final AiTransferEvidence transfers;
     private final ConsoleProjectAccess access;
     private final ConsoleResourceAccess resources;
     private final RuleDefinitionMapper rules;
@@ -116,7 +117,12 @@ public class AiEngineMcp {
     }
 
     private ObjectNode runtimeSummary(RuleRuntimeCallLog log) {
-        return pick(log, "id callId traceId rootTraceId ruleTraceId requestId projectId targetRefId targetCode targetName moduleType actionType executionStatus success requestSuccess found providerRequest cacheStatus attemptNo responseStatus errorType errorMessage costTimeMs createTime");
+        var summary = pick(log, "id callId traceId rootTraceId ruleTraceId requestId projectId targetRefId targetCode targetName moduleType actionType executionStatus success requestSuccess found providerRequest cacheStatus attemptNo responseStatus errorType errorMessage costTimeMs createTime");
+        if ("DATASOURCE".equals(log.getModuleType()) && access.current().can("datasource:view",log.getProjectId())) {
+            var provider = AiProviderEvidence.extract(log);
+            if (!provider.isEmpty()) summary.set("provider",provider);
+        }
+        return summary;
     }
 
     private ObjectNode executionSummary(RuleExecutionLog log) {
@@ -214,6 +220,20 @@ public class AiEngineMcp {
                 "records", records.stream().limit(Math.min(100, max)).map(this::executionSummary).toList());
     }
 
+    private Map<String,Object> externalFailures(JsonNode args) {
+        Long project=requiredProject(args,"datasource:view");
+        var page=runtimeCalls.pageList(args.path("page").asInt(1),10,"DATASOURCE",null,
+                args.path("targetCode").asText(""),args.path("traceId").asText(""),null,project,null,0,
+                optionalTime(args,"startTime"),optionalTime(args,"endTime"),null);
+        Long owner = recordOwner();
+        var rows=page.getRecords().stream()
+                .filter(row->project.equals(row.getProjectId()) && "DATASOURCE".equals(row.getModuleType())
+                        && (owner==null || owner.equals(row.getActorUserId())))
+                .map(this::runtimeSummary).toList();
+        return Map.of("total",page.getTotal(),"records",rows,
+                "basis","按创建时间倒序读取实际失败记录。provider 为已采集响应的安全字段，未采集不能推断。billable 不是实际扣费证据");
+    }
+
     private Map<String, Object> externalApiHealth(JsonNode args) {
         Long project = requiredProject(args, "datasource:view");
         Long target = optional(args, "targetRefId");
@@ -226,6 +246,12 @@ public class AiEngineMcp {
     private void verifyTarget(String name, JsonNode args, Long project) {
         switch (name) {
             case "inspect_api_preview" -> resources.require("EXTERNAL_API",id(args,"id"),"test");
+            case "prepare_resume_import" -> {
+                var state=transfers.inspect(args);
+                if (!"FAILED".equals(state.get("planStatus")) || !"APPROVED".equals(state.get("approvalStatus"))
+                        || !args.path("failureStamp").asText().equals(state.get("failureStamp")))
+                    throw new ArgumentError("迁移未失败、不可见或失败已变化，请先查询 transfer_plan");
+            }
             case "prepare_review" -> resources.requireGovernancePermission(id(args,"id"),"approval:approve");
             case "prepare_submit" -> resources.requireGovernancePermission(id(args,"id"),"approval:submit");
             case "prepare_delete" -> resources.require(args.path("resourceType").asText(),id(args,"id"),"delete");
@@ -292,7 +318,8 @@ public class AiEngineMcp {
 
     private Object inspect(EngineGuide.Tool tool,JsonNode args) {
         String name=tool.name();
-        var project=!"read".equals(tool.mode()) && "0".equals(args.path("projectId").asText()) ? null : optional(args,"projectId");
+        Long project="0".equals(args.path("projectId").asText()) ?
+                (name.equals("approval_pending") ? Long.valueOf(0) : null) : optional(args,"projectId");
         if(!"read".equals(tool.mode())) {
             // 这里仅出具受限操作描述。执行由控制台按会话授权模式调用原生 API。
             if(project!=null)access.requireProject(project);
@@ -377,6 +404,8 @@ public class AiEngineMcp {
                 return page.getRecords().stream().filter(log->project.equals(log.getExecutionProjectId()))
                         .map(log->pick(log,"id createTime traceId rootRuleId ruleVersion revisionId success executeTimeMs traceAvailable attemptNo")).toList();
             }
+            case "transfer_plan": return transfers.inspect(args);
+            case "external_failures": return externalFailures(args);
             case "order_find": return findOrder(args);
             case "order_timeline": return orderTimeline(args);
             case "execution_funnel": return executionFunnel(args);
@@ -452,6 +481,9 @@ public class AiEngineMcp {
             case "approval_diff" -> {
                 resources.requireGovernancePermission(id,"approval:view");
                 var detail=governance.detail(id);
+                if ("TRANSFER_PLAN".equals(detail.request().resourceType()))
+                    return Map.of("request",pick(detail.request(),"id requestNo resourceType projectId status changeSummary applicant submitTime"),
+                            "transfer",transfers.forApproval(detail.request(),args));
                 return Map.of("request",pick(detail.request(),"id resourceType resourceId projectId action status changeSummary"),
                         "diff",detail.diff(),"dependencies",detail.dependencies(),"protectedFieldsChanged",detail.credentialChanged(),
                         "events",detail.events());
@@ -481,7 +513,7 @@ public class AiEngineMcp {
     }
     private JsonNode run(String name,JsonNode args) {
         var tool=visible().stream().filter(t->t.name().equals(name)).findFirst().orElseThrow();
-        tool.validate(args);
+        args=tool.arguments(args);
         var data=inspect(tool,args);
         JsonNode safe="read".equals(tool.mode())?EngineEvidence.clean(data):JSON.valueToTree(data);
         if(safe.toString().length()>61000)throw new IllegalArgumentException();

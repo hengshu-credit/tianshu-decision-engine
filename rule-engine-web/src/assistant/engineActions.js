@@ -70,7 +70,7 @@ import { getModel, updateModel } from '@/api/model'
 import { getArtifactDetail } from '@/api/artifact'
 import { saveMockRule, listMockRules, previewMockRule } from '@/api/testData'
 import { check, plain, secret, dangerous, engineId, assertArguments, summaryOnly, pick, scopeOf, requireAction, same, unwrap } from './engineSafety'
-import { inspectTest, prepareTest, testEvidence, testSchema, searchTests } from './engineTestRuns'
+import { completedBatch, inspectTest, prepareTest, testEvidence, testSchema, searchTests } from './engineTestRuns'
 import { navigation, searchResources, revisions, records, drafts } from './engineDiscovery'
 import { getSystemSettings } from '@/api/systemSettings'
 import {
@@ -78,8 +78,9 @@ import {
   listConsoleOperationLogs,
 } from '@/api/consoleAccount'
 import { getLedgerVersions, saveLedgerDraft } from '@/api/ledger'
-import { exportResourceTransfer, previewResourceTransfer, getTransferLogLineage } from '@/api/transfer'
-import { executeTransferTask, startActivity } from '@/api/transferTask'
+import { exportResourceTransfer, getTransferLogLineage } from '@/api/transfer'
+import { startActivity } from '@/api/transferTask'
+import { migration, resumeImport } from './engineTransfer'
 
 export { engineId, assertArguments, summaryOnly, testEvidence }
 
@@ -658,60 +659,6 @@ async function settings(args) {
     },
   }
 }
-async function migration(args, file) {
-  check(file?.name?.toLowerCase().endsWith('.zip'), '请从本机选择配置迁移 ZIP')
-  const project = engineId(args.projectId)
-  requireAction('transfer:import', project)
-  const options = {
-    targetScope: 'PROJECT',
-    targetProjectId: project,
-    createProject: false,
-    publishRules: false,
-    updateFunctions: false,
-    variablePolicy: 'REUSE',
-    resourcePolicy: 'SUFFIX',
-    suffix: '_imported',
-    projectBindings: {},
-    resourceBindings: {},
-    fieldBindings: {},
-    versionBindings: {},
-    resourceActions: {},
-    overwriteSelection: {},
-  }
-  const load = () => unwrap(previewResourceTransfer(file, options, startActivity('助手预检配置包', true)))
-  const preview = await load()
-  const ready =
-    preview.packageDigest &&
-    !preview.modelScanIssue &&
-    !preview.issues?.length &&
-    !preview.errors?.length &&
-    !preview.overwriteCandidates?.length &&
-    preview.ready !== false
-  return {
-    preview: { file: file.name, projectId: project, submitAllowed: Boolean(ready), ...summaryOnly(preview) },
-    blocked: ready ? '' : '需在原迁移页面核对冲突、覆盖或依赖，不会提交',
-    async commit(guard) {
-      check(ready, '迁移预检未通过')
-      const fresh = await load()
-      same(preview.packageDigest, fresh.packageDigest)
-      check(
-        !fresh.modelScanIssue &&
-          !fresh.issues?.length &&
-          !fresh.errors?.length &&
-          !fresh.overwriteCandidates?.length &&
-          fresh.ready !== false,
-        '预检结果已变化',
-      )
-      guard()
-      return executeTransferTask(
-        { operation: 'PLAN_SUBMIT', digest: preview.packageDigest, options },
-        file,
-        startActivity('助手提交迁移审批'),
-      )
-    },
-  }
-}
-
 async function pricing(kind, args) {
   const id = args.id ? engineId(args.id) : null
   const projectId = String(args.projectId) === '0' ? 0 : engineId(args.projectId)
@@ -775,7 +722,7 @@ async function pricing(kind, args) {
     },
   }
 }
-export async function prepareNative(name, args, file, sheet) {
+export async function prepareNative(name, args, file, sheet, signal) {
   assertArguments(args)
   const kind = name.replace(/^prepare_/, '')
   if (kind.startsWith('model_') || kind.startsWith('python_')) {
@@ -866,13 +813,17 @@ export async function prepareNative(name, args, file, sheet) {
     const item = await load()
     check(item?.stamp && String(item.id) === id, '请重新读取审批快照')
     const { stamp, ...publicItem } = item
+    if (item.type === 'TRANSFER_PLAN' && args.decision === 'APPROVE')
+      check(item.transfer?.reviewable === true, '迁移清单或交付选择不完整，无法通过审批')
     const decision = args.decision === 'APPROVE' ? '通过并按引擎流程生效' : '驳回并退回申请'
     return {
       preview: { decision, comment: args.comment, ...publicItem },
       async commit(guard) {
         same(stamp, (await load()).stamp)
         guard()
-        return decideReview({ id, decision: args.decision, comment: args.comment, stamp })
+        const result = await decideReview({ id, decision: args.decision, comment: args.comment, stamp })
+        if (item.transfer && result.data) result.data.planId = item.transfer.planId
+        return result
       },
     }
   }
@@ -923,7 +874,8 @@ export async function prepareNative(name, args, file, sheet) {
   if (kind === 'settings') return settings(args)
   if (['offline', 'offline_row', 'replay', 'production', 'test_review', 'live'].includes(kind))
     return prepareTest(kind, args)
-  if (kind === 'import') return migration(args, file)
+  if (kind === 'import') return migration(args, file, signal)
+  if (kind === 'resume_import') return resumeImport(args)
   if (kind === 'export') {
     const root = { resourceType: args.resourceType, resourceId: engineId(args.resourceId) }
     check(/^[A-Z_]{2,32}$/.test(root.resourceType), '需要资源类型和 ID')
@@ -1074,19 +1026,25 @@ export async function prepareAction({ tool, args, file, sheet, signal, guard, ma
   guard()
   if (mode !== 'read' && (data.operation !== name || data.mode !== mode || data.executed !== false))
     throw Error('引擎未确认此操作')
+  if (mode !== 'read' && data.arguments && name !== 'prepare_model_trial') args = data.arguments
   if (isQuery(tool)) {
     const result = mode === 'read' ? data : await inspectNative(name, args)
     guard()
     update({ args, result: result ?? { message: '无记录' }, status: '查询完成' })
     return
   }
-  const prepared = await prepareNative(name, args, name === 'prepare_model_bind' ? sheet : file, sheet)
+  const prepared = await prepareNative(name, args, name === 'prepare_model_bind' ? sheet : file, sheet, signal)
   guard()
+  if (name === 'prepare_import' && prepared.previewOnly) {
+    update({ args, result: { ...prepared.preview, submitted: false },
+      status: prepared.preview.issues.length ? '预检有阻断项，未送审' : '预检通过，未送审' })
+    return
+  }
   update({ args })
   return prepared
 }
 
-export async function commitAction(prepared, { tool, guard, markRun, update }) {
+export async function commitAction(prepared, { tool, guard, markRun, update, signal }) {
   guard()
   if (prepared.blocked) throw Error(prepared.blocked)
   let submitted = false
@@ -1109,8 +1067,9 @@ export async function commitAction(prepared, { tool, guard, markRun, update }) {
     guard()
     if (!submitted) throw Error('操作未提交')
     const result = ['test', 'live'].includes(tool.mode) || tool.tool === 'prepare_production'
-      ? testEvidence(response?.data)
+      ? testEvidence(await completedBatch(response?.data, signal, guard))
       : summaryOnly(response?.data ?? { message: '引擎已返回成功' })
+    guard()
     const change = engineChange(tool, prepared.preview, result, prepared, update.turnId)
     const status = result.compileSuccess === false || result.issues?.some?.(issue => issue.severity === 'ERROR')
       ? '草稿已保存，仍有阻断问题，请核对 issues'
@@ -1144,7 +1103,7 @@ function id32() {
 }
 
 function engineChange(tool, preview, result, prepared, turnId) {
-  if (!preview || ['read', 'inspect', 'test', 'trial', 'export', 'check', 'live'].includes(tool.mode) || tool.tool === 'prepare_test_review') return null
+  if (!preview || ['read', 'inspect', 'test', 'trial', 'export', 'check', 'live'].includes(tool.mode) || ['prepare_test_review','prepare_resume_import','prepare_import'].includes(tool.tool)) return null
   const raw = result && typeof result === 'object' ? result : {}
   const requestId = raw.approvalRequestId || raw.governanceRequestId || raw.id || preview.id || null
   const revision = raw.revision || raw.data?.revision

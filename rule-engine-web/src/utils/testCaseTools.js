@@ -58,8 +58,8 @@ function appendDiffs(expected, actual, path, diffs) {
   if (expected !== actual) diffs.push({ path: path, expected: expected, actual: actual })
 }
 
-// 旧Diff调用方只需数值等价，不展开指数；正式用例校验统一由服务端完成。
-function canonicalNumber(value) {
+// 比较用例和回执中的数值是否等价，不展开指数。正式用例校验统一由服务端完成。
+export function canonicalNumber(value) {
   const token = exactNumberText(value)
   const parts = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token)
   if (!parts) throw new TypeError('数字无法精确比较')

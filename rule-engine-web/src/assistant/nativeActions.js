@@ -27,6 +27,20 @@ async function selectModelFile(args) {
   return file
 }
 
+async function selectPackage(previewOnly) {
+  let selected
+  const picker = h('input', {
+    type: 'file', accept: '.zip', 'aria-label': '选择迁移 ZIP',
+    style: { maxWidth: '100%' }, onChange: e => { selected = e.target.files[0] },
+  })
+  await ElMessageBox.confirm(h('div', [
+    h('p', previewOnly ? '配置包只交给天枢进行预检，不提交审批。' :
+      '配置包只交给天枢。系统将自动预检并在无冲突时提交迁移审批，审批通过后才执行。'), picker,
+  ]), '选择迁移包', { confirmButtonText: previewOnly ? '仅预检' : '预检并送审', cancelButtonText: '取消', closeOnClickModal: false })
+  if (!selected) throw Error('未选择配置包')
+  return selected
+}
+
 // 仅领取服务端按进程密钥和账户验证过的操作。iframe 消息不能发起业务写入。
 export async function runNativeAction(action, guard, signal) {
   const tool = { tool: action.tool, mode: action.mode, engine: true }
@@ -41,7 +55,14 @@ export async function runNativeAction(action, guard, signal) {
     options.file = await selectModelFile(action.arguments)
     guard()
   }
+  if (action.tool === 'prepare_import' && !action.arguments?.packagePath) {
+    guard()
+    options.file = await selectPackage(action.arguments?.previewOnly)
+    guard()
+  }
   const prepared = await prepareAction(options)
+  if (action.tool === 'prepare_import' && prepared?.blocked)
+    return { operation: action.tool, executed: false, status: prepared.blocked, preview: summaryOnly(prepared.preview) }
   if (prepared) {
     try {
       await commitAction(prepared, options)

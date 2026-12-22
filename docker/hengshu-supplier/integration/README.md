@@ -23,7 +23,7 @@ python3 docker/hengshu-supplier/integration/check_engine.py fresh/HENGSHUCREDIT.
 
 ## 全新环境
 
-1. 让供应商与所有引擎 server 位于同一可达网络。按供应商部署说明用机构上传账户通过 SFTP 交付 `samples/authorization.pdf` 与 `samples/guarantee.pdf`。从引擎侧检查 HTTP、SFTP 及 SQL 可达性。
+1. 让供应商与所有引擎 server 位于同一可达网络。模拟机构 `demo` 默认补齐 `samples/authorization.pdf` 与 `samples/guarantee.pdf`。其他机构或关闭 `SUPPLIER_DEMO_MATERIALS` 后按供应商部署说明通过 SFTP 手工交件。从引擎侧检查 HTTP、SFTP 及 SQL 可达性。
 2. 用下面的命令从本套安装生成私有绑定。将最后一级 `transfer` 目录以只读方式挂到**每个 server** 的 `/run/secrets/tianshu-transfer`。绑定名取自内层 `HENGSHUCREDIT.zip` 的 SHA-256。挂载文件需允许 server 进程账号读取。已存在的绑定可在相同目录重复生成，脚本保留该子包原有入站 API Key。
 
 ```bash

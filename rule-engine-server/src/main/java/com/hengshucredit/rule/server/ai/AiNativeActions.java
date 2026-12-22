@@ -47,12 +47,14 @@ public class AiNativeActions {
     private static final class Pending {
         final String channel;
         final Action action;
-        final DeferredResult<ApiResponse<JsonNode>> response = new DeferredResult<>(120_000L);
+        final DeferredResult<ApiResponse<JsonNode>> response;
         String session;
 
         Pending(String channel, String tool, String mode, JsonNode arguments) {
             this.channel = channel;
-            this.action = new Action(UUID.randomUUID().toString(), tool, mode, arguments, System.currentTimeMillis() + 120_000);
+            long timeout = "prepare_import".equals(tool) ? 1_800_000L : 120_000L;
+            this.response = new DeferredResult<>(timeout);
+            this.action = new Action(UUID.randomUUID().toString(), tool, mode, arguments, System.currentTimeMillis() + timeout);
         }
     }
 

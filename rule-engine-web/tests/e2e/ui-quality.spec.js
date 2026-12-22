@@ -334,6 +334,16 @@ test('列表操作使用稳定且可区分的主题提示色', async ({
       ],
     },
     {
+      route: '/project',
+      actions: [
+        ['进入', 'success'],
+        ['编辑', 'primary'],
+        ['版本', 'primary'],
+        ['发布', 'success'],
+        ['删除', 'danger'],
+      ],
+    },
+    {
       route: '/project/1',
       tab: '项目规则',
       noVersionEntry: true,

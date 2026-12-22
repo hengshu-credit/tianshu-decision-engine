@@ -83,8 +83,8 @@ public class AiTestRuns {
     }
 
     private TestRunRequest verified(Trial command) {
-        if (!command.confirmed() || command.offlineRunId() == null || command.params() == null)
-            throw new IllegalArgumentException("请确认离线批次、行号和生产业务入参");
+        if (!command.confirmed() || command.offlineRunId() == null)
+            throw new IllegalArgumentException("请确认离线批次和行号");
         var task = store.load(command.offlineRunId().toString());
         access.owner(task);
         var offline = access.resolve(task.snapshot().request());
@@ -99,15 +99,18 @@ public class AiTestRuns {
         var schema = data.schema(offline);
         if (!task.targetDigest().equals(TestRunCodec.identity(schema)))
             throw new IllegalArgumentException("版本、依赖或字段已变化，请重新离线测试");
-        var request = new TestRunRequest(offline.targetType(),offline.targetId(),offline.projectId(),
-                offline.executionSource(),offline.versionId(),"PRODUCTION",false,List.of(command.params()),null);
-        var live = data.schema(request);
+        // 以冻结原行生成生产入参，不能让模型从摘要、展示文本或脱敏值重建业务数值。
+        var target = new TestRunRequest(offline.targetType(),offline.targetId(),offline.projectId(),
+                offline.executionSource(),offline.versionId(),"PRODUCTION",false,List.of(Map.of()),null);
+        var live = data.schema(target);
         if (!Objects.equals(schema.getExecutionIdentity(),live.getExecutionIdentity()))
             throw new IllegalArgumentException("离线和生产执行身份不同");
-        data.validate(request,live);
         var expected = businessInput(offline.rows().get(command.rowNo()-1),schema,live);
-        if (!TestRunCodec.digest(expected).equals(TestRunCodec.digest(command.params())))
+        if (command.params()!=null && !TestRunCodec.digest(expected).equals(TestRunCodec.digest(command.params())))
             throw new IllegalArgumentException("业务入参与离线样本不符，变更参数后请先离线验证");
+        var request = new TestRunRequest(target.targetType(),target.targetId(),target.projectId(),
+                target.executionSource(),target.versionId(),"PRODUCTION",false,List.of(expected),null);
+        data.validate(request,live);
         return request;
     }
 
