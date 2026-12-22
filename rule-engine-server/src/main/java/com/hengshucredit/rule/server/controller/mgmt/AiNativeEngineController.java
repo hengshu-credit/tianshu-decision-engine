@@ -36,6 +36,7 @@ public class AiNativeEngineController {
             @RequestBody ToolRequest request) {
         long user = nativeMarket.bridgeUser(token);
         JsonNode preflight = engine.bridge(request.tool(), request.arguments(), user);
+        if (preflight.hasNonNull("blocked")) throw new IllegalArgumentException(preflight.get("blocked").asText());
         if (!preflight.path("operation").asText().equals(request.tool()) || preflight.path("executed").asBoolean(true))
             throw new IllegalArgumentException("工具不支持控制台执行");
         return actions.dispatch(user, request.tool(), preflight.path("mode").asText(), preflight.path("arguments"));

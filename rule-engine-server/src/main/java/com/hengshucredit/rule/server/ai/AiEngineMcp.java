@@ -34,6 +34,7 @@ import java.util.*;
 public class AiEngineMcp {
     private final AiFiles files;
     private final AiTransferEvidence transfers;
+    private final AiRuleFacts ruleFacts;
     private final ConsoleProjectAccess access;
     private final ConsoleResourceAccess resources;
     private final RuleDefinitionMapper rules;
@@ -324,8 +325,11 @@ public class AiEngineMcp {
             // 这里仅出具受限操作描述。执行由控制台按会话授权模式调用原生 API。
             if(project!=null)access.requireProject(project);
             verifyTarget(name, args, project);
-            return Map.of("operation",name,"mode",tool.mode(),"arguments",args,"executed",false,
-                    "next","由天枢控制台按授权模式复核参数、目标权限及当前版本后执行");
+            var result = JSON.createObjectNode().put("operation",name).put("mode",tool.mode()).put("executed",false)
+                    .put("next","由天枢控制台按授权模式复核参数、目标权限及当前版本后执行");
+            result.set("arguments",args);
+            ruleFacts.attach(result, name, args);
+            return result;
         }
         switch(name) {
             case "approval_pending": {

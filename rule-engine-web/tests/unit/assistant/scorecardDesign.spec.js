@@ -27,7 +27,7 @@ const group = { op: 'append', path: ['dimensionGroups'], before: 0, after: { gro
 const bind = { op: 'bind', path: ['resultVar'], before: null, after: '3' }
 const start = { path: ['initialScore'], before: 100, after: 300 }
 const prepare = (...changes) => prepareNative('prepare_design', { ruleId: '21', revisionId: '31', changes })
-let variables, rule, catalog, saved
+let variables, rule, catalog, saved, revisions
 
 beforeEach(() => {
   setPermissionEnforcement(true)
@@ -38,7 +38,9 @@ beforeEach(() => {
   variables = [id, '2', '3', '4'].map((key, i) => ({ id: key, projectId: '9', varCode: ['Age_In','Age2','Total','Dim'][i],
     varType: 'NUMBER', varSource: 'INPUT', varLabel: '字段' + i }))
   saved = []
+  revisions = []
   request.mockImplementation(async ({ url, data }) => {
+    if (url === '/rule/definition/21/revisions') return { data: revisions }
     if (url === '/rule/definition/21/revisions/31') return { data: { ...revision } }
     if (url === '/rule/definition/21') return { data: { ...rule } }
     if (url === '/rule/definition/21/reference-catalog') return { data: catalog }
@@ -51,6 +53,50 @@ beforeEach(() => {
   })
 })
 afterEach(() => { clearCurrentUser(); setPermissionEnforcement(false); request.mockReset() })
+
+function initial(modelJson) {
+  catalog.executionIdentity = { definitionId: '21', sourceType: 'WORKSPACE', sourceId: '21' }
+  return prepareNative('prepare_initial_design', { ruleId: '21', modelJson })
+}
+
+test('零修订的复杂评分卡按 ID 补齐总分、分箱、子分引用，预览与提交一致', async () => {
+  const change = await initial({ initialScore: 300, resultVarId: '3', dimensionGroups: [group.after] })
+  expect(saved).toHaveLength(0)
+  const { modelJson } = change.preview
+  expect(modelJson.resultVar).toMatchObject({ _varId: '3', _refType: 'VARIABLE', varCode: 'Total',
+    operand: { kind: 'REFERENCE', refType: 'VARIABLE', refId: '3', code: 'Total', valueType: 'NUMBER' } })
+  const dim = modelJson.dimensionGroups[0].dimensions[0]
+  expect(dim.subScoreOperand.refId).toBe('4')
+  expect(dim.rules[0].conditionRoot.children[0].leftOperand).toMatchObject({ refId: id, refType: 'VARIABLE', code: 'Age_In' })
+  expect(dim.rules[1].conditionRoot.children).toEqual([])
+  await change.commit(() => {})
+  expect(JSON.parse(saved[0].modelJson)).toEqual(modelJson)
+  expect(saved[0]).toMatchObject({ saveMode: 'NEW' })
+})
+
+test('兼容仅含 _varId 的初始请求，丢弃模型填写的陈旧编码，不得用名称猜测或混用 ID', async () => {
+  const draft = await initial({ initialScore: 100, resultVar: { type: 'REF', _varId: '3', refCode: 'wrong' }, dimensionGroups: [] })
+  expect(draft.preview.modelJson.resultVar.operand).toMatchObject({ refId: '3', code: 'Total', label: '字段2' })
+  await expect(initial({ resultVar: { varCode: 'Total' } })).rejects.toThrow('resultVarId')
+  await expect(initial({ resultVar: { _varId: '3', operand: { refId: '4' } } })).rejects.toThrow('resultVarId')
+  await expect(initial({ resultVarId: '3', dimensionGroups: [{ ...group.after, script: 'x' }] })).rejects.toThrow()
+  await expect(initial({ resultVarId: id, dimensionGroups: [group.after] })).rejects.toThrow('覆盖输入')
+  variables[2].varType = 'STRING'
+  await expect(initial({ resultVarId: '3' })).rejects.toThrow('数值变量')
+  expect(saved).toHaveLength(0)
+})
+
+test('首次保存再次核对变量和修订，不能覆盖并发创建的首版', async () => {
+  rule.modelType = 'SCORE'
+  const draft = await initial({ resultVarId: '3', scoreItems: [{ varId: id, operator: '>=', value: 60, score: 10 }] })
+  expect(draft.preview.modelJson.scoreItems[0]).toMatchObject({ _varId: id, leftOperand: { refId: id } })
+  variables[0].varCode = 'Changed'
+  await expect(draft.commit(() => {})).rejects.toThrow('重新预览')
+  variables[0].varCode = 'Age_In'
+  revisions.push(revision)
+  await expect(draft.commit(() => {})).rejects.toThrow('已有修订')
+  expect(saved).toHaveLength(0)
+})
 
 test('复杂评分卡可同时改初始分、绑定总分、增加维度和首命中分箱，仅另存新草稿', async () => {
   const change = await prepare(start, bind, group)

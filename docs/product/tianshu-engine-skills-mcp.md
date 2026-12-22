@@ -170,6 +170,36 @@ TABLE 决策表核对每行条件、优先级、命中模式、默认行和多�
 
 可配合 `rule_summary`、`rule_revision`、`rule_schema`、`resource_lineage`、`prepare_rule`、`prepare_design`、`prepare_offline`、`inspect_revisions`、`inspect_rule_check`、`prepare_initial_design`。
 
+#### 新建评分卡与首次保存
+
+在指定项目中核对规则编码后用 `prepare_rule` 新建定义。自动审查会在执行前按项目 ID 和编码做等值查询，供审核模型核对当前匹配数。保存首版时，审核模型可核对规则的实际项目、编码、类型、发布版本和修订数。这些信息只作为事实提供，不替代用户授权或业务权限校验。提交时重新校验，同码冲突或已有修订会阻止重复写入。
+
+用新建回执的规则 ID 调用 `prepare_initial_design`。下面的 `modelJson` 示例中，`resultVarId` 是数值输出变量，`conditions[].varId` 是条件输入变量。调用前须换成项目可用的真实 ID。由设计器目录生成引用和变量显示信息，调用者无需提供 `operand` 或手写变量编码。
+
+```json
+{
+  "initialScore": 300,
+  "resultVarId": "13",
+  "dimensionGroups": [{
+    "groupLabel": "基本信息",
+    "dimensions": [{
+      "varLabel": "年龄",
+      "weight": 0.5,
+      "rules": [
+        { "score": 20, "conditions": [
+          { "varId": "12", "operator": ">=", "value": 18 },
+          { "varId": "12", "operator": "<", "value": 60 }
+        ] },
+        { "score": 10, "conditions": [{ "varId": "12", "operator": ">=", "value": 60 }] },
+        { "score": -10, "otherwise": true }
+      ]
+    }]
+  }]
+}
+```
+
+普通评分卡将 `dimensionGroups` 换为 `scoreItems`。保存后检查 `compileSuccess` 和 `issues`，使用同一个 `revision.id` 调用 `inspect_rule_check` 和 `prepare_offline`，按订单回执逐行核对。预检、试算均不送审或发布。
+
 #### 已有评分卡的局部设计
 
 读 `rule_revision` 和项目可见变量后，调用 `prepare_design`。下面的示例把初始分从 100 调到 300，将尚未绑定的总分指向变量 13，并为复杂评分卡增加一组按年龄计分的规则。运行时须替换为实际 ID、原值和列表长度。只调初始分时只提交第一项。

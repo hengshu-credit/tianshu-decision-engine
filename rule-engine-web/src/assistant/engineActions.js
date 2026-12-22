@@ -2,7 +2,7 @@
 import { ElMessageBox } from 'element-plus'
 import { engineService, mcpRequest } from './mcp'
 import { actionNames, isQuery } from './engineGuide'
-import { changeScorecard, checkScoreBindings, scorecardBindings } from './engineScorecard'
+import { changeScorecard, checkScoreBindings, initialScorecard, scorecardBindings } from './engineScorecard'
 import { getCurrentUser, isProjectPermission } from '@/security/permissionState'
 import { createExactNumber, parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
@@ -761,7 +761,8 @@ export async function prepareNative(name, args, file, sheet, signal) {
       return rule
     }
     const original = await load()
-    const model = { ...args.modelJson }
+    const bindings = ['SCORE', 'SCORE_ADV'].includes(original.modelType) ? await scorecardBindings(id) : null
+    const model = bindings ? initialScorecard(args.modelJson, bindings) : { ...args.modelJson }
     if (original.modelType === 'SCRIPT' && model.scriptVarRefs != null) {
       check(Array.isArray(model.scriptVarRefs), '脚本变量引用须为数组')
       // QLScriptFieldResolver 按数字主键解析。先验证十进制字符串，再按原精度写入设计。
@@ -772,8 +773,9 @@ export async function prepareNative(name, args, file, sheet, signal) {
     }
     const body = { modelJson: stringifyExactJson(model), saveMode: 'NEW', requestId: id32() }
     return {
-      preview: { ruleId: id, modelType: original.modelType, modelJson: args.modelJson, saveMode: '首版草稿' },
+      preview: { ruleId: id, modelType: original.modelType, modelJson: bindings ? model : args.modelJson, saveMode: '首版草稿' },
       async commit(guard) {
+        await bindings?.verify()
         same(original, await load())
         guard()
         return saveDesignerDraft(id, body)
@@ -1026,6 +1028,7 @@ export async function prepareAction({ tool, args, file, sheet, signal, guard, ma
   guard()
   if (mode !== 'read' && (data.operation !== name || data.mode !== mode || data.executed !== false))
     throw Error('引擎未确认此操作')
+  if (mode !== 'read' && data.blocked) throw Error(data.blocked)
   if (mode !== 'read' && data.arguments && name !== 'prepare_model_trial') args = data.arguments
   if (isQuery(tool)) {
     const result = mode === 'read' ? data : await inspectNative(name, args)

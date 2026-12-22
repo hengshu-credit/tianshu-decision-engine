@@ -1465,7 +1465,7 @@
     },
     {
       "name": "prepare_rule",
-      "description": "新建规则",
+      "description": "仅新建未发布的规则定义。服务端按当前账户项目和准确编码查重，同码拒绝重复创建，返回真实规则 ID。普通评分卡用 SCORE，复杂评分卡用 SCORE_ADV。随后使用 prepare_initial_design 保存首版。",
       "permission": "rule:create",
       "example": {
         "projectId": "",
@@ -2001,11 +2001,26 @@
     },
     {
       "name": "prepare_initial_design",
-      "description": "为无修订的新规则保存首版设计，modelJson 传设计对象，SCRIPT 使用 script 和 scriptVarRefs[{varId,refType,refCode}]",
+      "description": "只为无修订且未发布的新规则一次性保存并编译首版。SCORE_ADV 使用示例的简写，modelJson 内 resultVarId 是总分数值变量 ID，维度可选 subScoreVarId，条件用 varId、operator、value，多条件默认 AND，兜底 otherwise:true 在最后。服务端与设计器按 ID 核实绑定，不传 resultVar、operand 或变量编码。SCORE 用 scoreItems:[{varId,operator,value,score,weight}] 替代 dimensionGroups。其他类型传相应完整设计器对象，SCRIPT 使用 script 和 scriptVarRefs[{varId,refType,refCode}]。用返回的 revision.id 预检及离线试算。",
       "permission": "rule:edit",
       "example": {
         "ruleId": "",
-        "modelJson": {}
+        "modelJson": {
+          "initialScore": 100,
+          "resultVarId": "",
+          "dimensionGroups": [{
+            "groupLabel": "基础信息",
+            "weight": 1,
+            "dimensions": [{
+              "varLabel": "年龄",
+              "weight": 1,
+              "rules": [
+                { "score": 10, "conditions": [{ "varId": "", "operator": ">=", "value": 18 }] },
+                { "score": 0, "otherwise": true }
+              ]
+            }]
+          }]
+        }
       },
       "mode": "draft"
     },

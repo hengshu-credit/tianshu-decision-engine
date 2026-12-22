@@ -30,7 +30,9 @@ function label(value) {
 
 // 复用设计器的来源与项目目录。历史制品中的同号 ID 不得拿本地变量解释。
 export async function scorecardBindings(ruleId, revisionId) {
-  const source = { sourceType: 'REVISION', sourceId: revisionId }
+  const source = revisionId == null
+    ? { sourceType: 'WORKSPACE', sourceId: ruleId }
+    : { sourceType: 'REVISION', sourceId: revisionId }
   async function load() {
     const rule = await unwrap(getDefinition(ruleId))
     check(String(rule?.id) === ruleId && ['SCORE', 'SCORE_ADV'].includes(rule.modelType), '结构化评分操作仅适用评分卡')
@@ -43,6 +45,7 @@ export async function scorecardBindings(ruleId, revisionId) {
     const refs = buildReferenceCatalog(variables.filter(v => v.scope === 'GLOBAL' || String(v.projectId) === project)).refs
     const byId = new Map(refs.filter(ref => ref.refType === 'VARIABLE').map(ref => [String(ref.id), ref]))
     function reference(id, output = false) {
+      check(typeof id === 'string' || Number.isSafeInteger(id), '请使用真实变量 ID，大整数请传十进制字符串')
       const ref = byId.get(engineId(id))
       check(ref?.refCode && ref.varType, '变量不可用或不属于当前规则，请按项目查询变量 ID')
       check(!output || ref.varSource !== 'ENGINE', '引擎变量不能作为输出字段')
@@ -65,6 +68,42 @@ export async function scorecardBindings(ruleId, revisionId) {
       for (const [id, operand] of used) same(operand, latest.reference(id))
     },
   }
+}
+
+// 首次设计没有修订号。只接受稳定 ID 作为绑定依据，变量元数据和引用结构由同一个设计器目录生成。
+export function initialScorecard(input, bindings) {
+  const advanced = bindings.type === 'SCORE_ADV'
+  const list = advanced ? 'dimensionGroups' : 'scoreItems'
+  const target = input.resultVar
+  const ref = target?.operand
+  const ids = [input.resultVarId, target?._varId, target?.varId, target?.refId, ref?.refId].filter(v => v != null)
+  check(ids.length && ids.every(v => (typeof v === 'string' || Number.isSafeInteger(v)) && engineId(v) === engineId(ids[0])),
+    '首版评分卡必须指定唯一的总分变量 resultVarId，不能通过名称或编码绑定')
+  check([target?._refType, target?.refType, ref?.refType].every(v => v == null || v === 'VARIABLE') &&
+    (!ref || ref.kind === 'REFERENCE' && !ref.relativePath && ref.versionMode !== 'FIXED'),
+  '总分必须绑定普通变量，不能覆盖固定版本或表达式')
+  const total = bindings.reference(ids[0], true)
+  const max = advanced ? 10000 : 1000
+  const model = {
+    initialScore: number(input.initialScore ?? (advanced ? 100 : 0), -max, max, '初始分'),
+    resultVar: levelVarFromOperand(total),
+    levelVar: levelVarFromOperand(null),
+    thresholds: [],
+  }
+  const rows = input[list] ?? []
+  check(Array.isArray(rows), list + ' 必须为数组')
+  if (input.resultVarId != null) {
+    fields(input, ['initialScore', 'resultVarId', list, 'thresholds'])
+    check(input.thresholds === undefined || Array.isArray(input.thresholds) && !input.thresholds.length,
+      '非空等级映射请使用完整的设计器格式')
+    model[list] = rows.map(row => advanced ? group(row, bindings) : scoreItem(row, bindings))
+  } else {
+    // 兼容已有设计器 JSON，包括仅给出 resultVar._varId 的旧请求。
+    Object.assign(model, input, { resultVar: model.resultVar })
+    model[list] = rows
+  }
+  checkScoreBindings(model)
+  return model
 }
 
 function condition(input, bindings) {

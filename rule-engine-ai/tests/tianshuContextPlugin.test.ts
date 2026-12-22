@@ -165,6 +165,60 @@ test('自动审核仅对不接受采样参数的推理模型移除 temperature�
   }
 })
 
+test('审核每次只补充当前账户的只读规则事实，保留最后的原始调用，不能用旧查重结果放行', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const original = globalThis.fetch
+  const keys = ['TIANSHU_AI_NATIVE_SFTP_TOKEN', 'TIANSHU_AI_NATIVE_ENGINE_URL']
+  const env = { ...process.env }
+  try {
+    process.env.TIANSHU_AI_NATIVE_SFTP_TOKEN = 'review-test'
+    process.env.TIANSHU_AI_NATIVE_ENGINE_URL = 'http://localhost/native-engine'
+    const ctx = new Context()
+    const { apply } = await import('../plugins/dsh-tianshu-context/index.js?fixture=review')
+    apply({ on: ctx.on.bind(ctx), tools: { register() {} } })
+    let calls = 0
+    const target = { projectId: '8', ruleCode: 'TestA', modelType: 'SCORE_ADV', ruleName: '验收' }
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), 'http://localhost/native-engine/query')
+      assert.equal(new Headers(init?.headers).get('x-tianshu-ai-bridge-token'), 'review-test')
+      assert.deepEqual(JSON.parse(String(init?.body)), { tool: 'prepare_rule', arguments: target })
+      const ruleFacts = { projectId: calls === 2 ? '9' : '8', ruleCode: 'TestA', projectRuleCodeMatches: calls++ }
+      return Response.json({ success: true, data: { executed: false, operation: 'prepare_rule', ruleFacts, arguments: { private: 'omitted' } } })
+    }
+    const runtime = {
+      stream(options: object): AsyncIterable<any> {
+        return ctx.waterfall(this, 'llm/stream', options, async function* () { yield options })
+      },
+    }
+    const call = { tool: 'prepare_rule', arguments: target, execute: true }
+    const text = JSON.stringify({ kind: 'tool-call', role: 'fact', name: 'tianshu_engine', arguments: JSON.stringify(call) })
+    const pending = { role: 'user', content: [{ type: 'text', text }] }
+    const history = Object.freeze([{ role: 'user', content: [] }, pending])
+    const request = Object.freeze({ model: 'gpt-6.3-astra', purpose: 'auto-review', temperature: 0, messages: history })
+    for (const count of [0,1]) {
+      const [review] = await Array.fromAsync(runtime.stream(request))
+      assert.equal(review.messages.length, 3)
+      assert.equal(review.messages[0], history[0])
+      assert.equal(review.messages.at(-1), pending)
+      assert.equal(Object.hasOwn(review, 'temperature'), false)
+      assert.deepEqual(JSON.parse(review.messages[1].content[0].text), {
+        kind: 'preflight', role: 'fact', source: 'tianshu_engine', operation: 'prepare_rule',
+        facts: { projectId: '8', ruleCode: 'TestA', projectRuleCodeMatches: count },
+      })
+    }
+    await assert.rejects(Array.fromAsync(runtime.stream(request)), /证据/)
+    await Array.fromAsync(runtime.stream({ ...request, purpose: undefined }))
+    assert.equal(calls, 3)
+    assert.equal(history.length, 2)
+  } finally {
+    globalThis.fetch = original
+    for (const key of keys) {
+      if (env[key] === undefined) delete process.env[key]
+      else process.env[key] = env[key]
+    }
+  }
+})
+
 test('浏览器工作区不得改控制台账户、角色或替代联调审批，仍允许正常登录与读取', async () => {
   const { restrictedConsoleWrite } = await import('../src/browser.mjs')
   const root = 'http://localhost:9090'
