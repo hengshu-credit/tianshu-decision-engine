@@ -762,6 +762,17 @@ describe('ModelDetail — 输出字段编辑', () => {
     expect(field._origin.transformOperand).toBeNull()
   })
 
+  test('取消记录结果修改后不再触发切换版本的未保存提醒', () => {
+    const field = wrapper.vm.model.outputFields[0]
+    const original = field.recordResult
+    wrapper.vm.editOutputField(field)
+    field.recordResult = !original
+    expect(wrapper.vm.configurationHasUnsavedChanges).toBe(true)
+    wrapper.vm.cancelEditOutput(field)
+    expect(field.recordResult).toBe(original)
+    expect(wrapper.vm.configurationHasUnsavedChanges).toBe(false)
+  })
+
   test('cancelEditOutput 恢复原始数据并取消编辑', () => {
     const field = wrapper.vm.model.outputFields[0]
     field._editing = true

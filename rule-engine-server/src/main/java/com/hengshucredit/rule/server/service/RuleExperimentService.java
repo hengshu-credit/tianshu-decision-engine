@@ -2107,13 +2107,65 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
      * @param experiment 分流实验配置
      */
     public void validateExperiment(RuleExperiment experiment) {
+        compileRoutes(experiment);
+    }
+
+    private RouteConditions compileRoutes(RuleExperiment experiment) {
         validatedRequestKey(experiment);
         List<RuleExperimentGroup> groups = experiment.getGroups() == null
                 ? Collections.emptyList()
                 : experiment.getGroups();
         validateRuntimeGroups(experiment, groups);
         validateGlobalRules(experiment, groups);
-        prepareRouteConditions(experiment, groups);
+        return prepareRouteConditions(experiment, groups);
+    }
+
+    /** 编译预览仅展示路由和绑定结果，不返回被引用规则的脚本。 */
+    public record CompiledGroup(String groupCode, String groupType, Long ruleId, Integer ruleVersion,
+                                BigDecimal ratio, boolean fallback, String expression) {}
+
+    /** 使用审批和运行时相同的条件编译器，核对每个启用组实际可用的已发布规则，不执行或保存实验。 */
+    public List<CompiledGroup> compileExperiment(RuleExperiment experiment) {
+        Long projectId = experiment.getProjectId();
+        consoleProjects.requirePermission("experiment:view", projectId);
+        consoleProjects.requirePermission(experiment.getId() == null ? "experiment:create" : "experiment:edit", projectId);
+        consoleProjects.requirePermission("rule:view", projectId);
+        if (!ROUTING_RATIO.equals(experiment.getRoutingMode()) && !ROUTING_CONDITION.equals(experiment.getRoutingMode())
+                || !ROUTING_RATIO.equals(experiment.getTestRoutingMode()) && !ROUTING_CONDITION.equals(experiment.getTestRoutingMode())) {
+            throw new IllegalArgumentException("请选择有效的生产和测试分流方式");
+        }
+        Set<String> codes = new LinkedHashSet<>();
+        if (experiment.getGroups() == null) throw new IllegalArgumentException("请配置实验组");
+        for (RuleExperimentGroup group : experiment.getGroups()) {
+            if (group == null || !hasText(group.getGroupCode()) || !codes.add(group.getGroupCode()))
+                throw new IllegalArgumentException("实验组编码不能为空或重复");
+            if (!GROUP_CHAMPION.equals(group.getGroupType()) && !GROUP_CHALLENGER.equals(group.getGroupType())
+                    && !GROUP_TEST.equals(group.getGroupType())) throw new IllegalArgumentException("实验组类型无效");
+            if (group.getRuleId() == null || group.getRuleId() <= 0)
+                throw new IllegalArgumentException("分组 " + group.getGroupCode() + " 缺少执行规则");
+        }
+        fieldValidationService.normalizeExperimentConfiguration(projectId, experiment.getInputValidationConfig());
+        RouteConditions conditions = compileRoutes(experiment);
+        testConditionRule(experiment);
+        List<CompiledGroup> plan = new ArrayList<>();
+        for (RuleExperimentGroup group : experiment.getGroups()) {
+            if (!isActive(group)) continue;
+            RulePublished rule = findPublishedRule(experiment, group);
+            String mode = GROUP_TEST.equals(group.getGroupType()) ? experiment.getTestRoutingMode() : experiment.getRoutingMode();
+            boolean ratio = ROUTING_RATIO.equals(mode);
+            boolean fallback = !ratio && isFallbackGroup(group);
+            String expression = ratio || fallback ? null : conditions.expressions().getOrDefault(group, group.getConditionExpression());
+            if (hasText(expression)) {
+                try {
+                    qlExpressEngine.getRunner().parseToSerializableCache(expression);
+                } catch (RuntimeException invalid) {
+                    throw new IllegalArgumentException("分组 " + group.getGroupCode() + " 条件表达式编译失败", invalid);
+                }
+            }
+            plan.add(new CompiledGroup(group.getGroupCode(), group.getGroupType(), rule.getDefinitionId(),
+                    rule.getVersion(), ratio ? group.getTrafficRatio() : null, fallback, expression));
+        }
+        return plan;
     }
 
     /**

@@ -20,8 +20,12 @@
         <h2 style="margin: 0">{{ rule.ruleName || '规则详情' }}</h2>
       </div>
       <div class="uiue-detail-header__actions rule-detail-actions">
+        <detail-version-select v-if="rule.id" ref="versionSelect" resource-type="RULE" :resource-id="rule.id"
+          :active-revision="activeRevision" :revisions="revisions" :selected="detailVersion"
+          :dirty="workspaceChanged" :disabled="versionSwitchBusy" @change="selectDetailVersion" />
         <el-button v-if="hasEditableWorkspace && !canEditDraft" size="small" @click="showWorkspaceFields">返回工作区草稿</el-button>
         <el-button
+          v-if="!detailVersion"
           v-permission="'rule:edit'"
           size="small"
           :icon="ElIconEdit"
@@ -40,6 +44,23 @@
       </div>
     </div>
 
+    <el-tabs v-if="detailVersion" :key="detailVersion.value" type="border-card">
+      <el-tab-pane label="版本内容">
+        <version-snapshot-panel resource-type="RULE" :model-type="rule.modelType"
+          :historical="detailVersion.group === 'VERSION'" :modified-label="detailVersion.label"
+          :snapshot="detailVersion.group === 'VERSION' ? detailVersion.snapshot : { modelType: rule.modelType, ...detailVersion.snapshot }" />
+        <el-button v-if="lifecycleRevision.artifactId && ['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(lifecycleRevision.state)"
+          v-permission="'rule:download'" data-testid="download" size="small" @click="handleLifecycleAction({ action: 'download' })">下载制品</el-button>
+      </el-tab-pane>
+      <template v-if="lifecycleRevision.id">
+        <el-tab-pane v-for="direction in ['input', 'output']" :key="direction" :label="direction === 'input' ? '输入字段' : '输出字段'" lazy>
+          <rule-revision-fields-panel :model-value="lifecycleRevision.id" :definition-id="detailDefinitionId"
+            :revisions="revisions" :direction="direction" :workspace-available="hasEditableWorkspace"
+            @update:model-value="selectFieldRevision" @workspace="showWorkspaceFields" />
+        </el-tab-pane>
+      </template>
+    </el-tabs>
+    <template v-else>
     <!-- 基本信息 -->
     <el-descriptions ref="basicInfo"
       :column="2"
@@ -162,28 +183,7 @@
       :approval-request-id="lifecycleRevision.governanceRequestId"
       @action="handleLifecycleAction"
       @show-regression="releaseReportsVisible = true"
-    >
-      <template #selector>
-        <div
-          class="governance-revision-selector"
-        >
-          <span>查看修订</span>
-          <el-select
-            v-model="lifecycleRevisionId"
-            aria-label="查看生命周期修订"
-            data-testid="lifecycle-revision-selector"
-            size="small"
-          >
-            <el-option
-              v-for="item in revisions"
-              :key="item.id"
-              :label="revisionOptionLabel(item)"
-              :value="item.id"
-            />
-          </el-select>
-        </div>
-      </template>
-    </rule-lifecycle-panel>
+    />
     <regression-report-drawer v-if="releaseReportsVisible && rule.id" :key="rule.id" :definition-id="rule.id" :revision-id="lifecycleRevision.id" @close="releaseReportsVisible = false" />
     <el-card
       v-if="!loading && !revisions.length"
@@ -258,7 +258,7 @@
         </template>
         <rule-revision-fields-panel
           v-if="detailDefinitionId && fieldViewMode === 'revision' && activeDetailTab === 'inputs' && !loading && !loadError"
-          v-model="lifecycleRevisionId" :focus-path="fieldIssuePath" :definition-id="detailDefinitionId" :revisions="revisions" direction="input"
+          :model-value="lifecycleRevisionId" @update:model-value="selectFieldRevision" :focus-path="fieldIssuePath" :definition-id="detailDefinitionId" :revisions="revisions" direction="input"
           :workspace-available="hasEditableWorkspace" @workspace="showWorkspaceFields"
         />
         <template v-if="fieldViewMode === 'workspace'">
@@ -442,7 +442,7 @@
         </template>
         <rule-revision-fields-panel
           v-if="detailDefinitionId && fieldViewMode === 'revision' && activeDetailTab === 'outputs' && !loading && !loadError"
-          v-model="lifecycleRevisionId" :focus-path="fieldIssuePath" :definition-id="detailDefinitionId" :revisions="revisions" direction="output"
+          :model-value="lifecycleRevisionId" @update:model-value="selectFieldRevision" :focus-path="fieldIssuePath" :definition-id="detailDefinitionId" :revisions="revisions" direction="output"
           :workspace-available="hasEditableWorkspace" @workspace="showWorkspaceFields"
         />
         <template v-if="fieldViewMode === 'workspace'">
@@ -983,6 +983,7 @@
         <api-scenario-panel v-if="rule.id" :rule="rule" :execution-source="selectedTestExecutionSource" :execution-source-name="lifecycleRevision.id ? revisionOptionLabel(lifecycleRevision) : ''" />
       </el-tab-pane>
     </el-tabs>
+    </template>
 
     <el-dialog
       title="开放接口响应预览"
@@ -1291,6 +1292,8 @@ import {
 import SaveRuleTestInput from '@/components/test/SaveRuleTestInput.vue'
 import ApiScenarioPanel from '@/components/rule/ApiScenarioPanel'
 import RuleLifecyclePanel from '@/components/rule/RuleLifecyclePanel.vue'
+import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
+import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import RegressionReportDrawer from '@/components/rule/RegressionReportDrawer.vue'
 import RuleValidationReport from '@/components/rule/RuleValidationReport.vue'
 import RuleLifecycleTimeline from '@/components/rule/RuleLifecycleTimeline.vue'
@@ -1407,6 +1410,8 @@ export default {
       detailRoutePath: '',
       rule: {},
       ruleContent: {},
+      detailVersion: null,
+      openApiBaseline: null,
       activeDetailTab: 'lifecycle',
       fieldViewMode: 'workspace',
       fieldIssuePath: '',
@@ -1503,6 +1508,7 @@ export default {
     }
   },
   components: { DismissibleGuidance,
+    DetailVersionSelect, VersionSnapshotPanel,
     SaveRuleTestInput, ApiScenarioPanel,
     RuleLifecyclePanel,
     RegressionReportDrawer,
@@ -1545,12 +1551,27 @@ export default {
     this.invalidateTestRequests()
   },
   computed: {
+    detailFields() { return [...(this.rule.inputFieldsJson || []), ...(this.rule.outputFieldsJson || [])] },
+    versionSwitchBusy() {
+      return this.loading || !!this.loadError || !this.detailActive || this.openApiSaving || this.baseSaving
+        || this.testVisible || this.forkingDesignerSource || this.detailFields.some(row => row._saving)
+    },
+    openApiFingerprint() {
+      return JSON.stringify([this.openApiForm, this.openSuccessDataText, this.openErrorDataText, this.openResponseHeadersText])
+    },
+    workspaceChanged() {
+      return this.openApiBaseline !== null && this.openApiBaseline !== this.openApiFingerprint
+        || this.detailFields.some(row => row._editing && Object.keys(row._origin || {})
+          .some(key => JSON.stringify(row[key]) !== JSON.stringify(row._origin[key])))
+        || this.baseEditVisible && (this.baseForm.ruleName !== this.rule.ruleName || this.baseForm.description !== (this.rule.description || ''))
+    },
     detailDefinitionId() {
       const id = this.$route?.params?.id
       if (!this.detailActive || (this.detailRoutePath && this.detailRoutePath !== this.$route?.path)) return null
       return normalizeDefinitionId(id)
     },
     selectedTestExecutionSource() {
+      if (this.detailVersion?.group === 'VERSION') return { sourceType: 'VERSION', sourceId: String(this.detailVersion.row.id) }
       return revisionTestSource(this.lifecycleRevision) || { sourceType: 'WORKSPACE' }
     },
     testSelectionKey() {
@@ -1569,6 +1590,7 @@ export default {
       )
     },
     selectedRevisionReadonly() {
+      if (this.detailVersion) return true
       return this.lifecycleRevision.id
         ? this.lifecycleRevision.state !== 'DRAFT' || String(this.lifecycleRevision.id) !== String(this.activeRevision.id)
         : this.rule.status === 1
@@ -1577,7 +1599,7 @@ export default {
       return !this.loading && !this.loadError && Boolean(this.activeRevision.id && this.activeRevision.state === 'DRAFT')
     },
     canEditDraft() {
-      return this.hasEditableWorkspace && String(this.lifecycleRevisionId) === String(this.activeRevision.id)
+      return !this.detailVersion && this.hasEditableWorkspace && String(this.lifecycleRevisionId) === String(this.activeRevision.id)
     },
     inputFieldsTotal() {
       return this.rule && this.rule.inputFieldsJson
@@ -1794,10 +1816,21 @@ export default {
       this.fieldViewMode = 'revision'
       if (!['inputs', 'outputs'].includes(this.activeDetailTab)) this.activeDetailTab = 'inputs'
     },
+    selectFieldRevision(id) {
+      this.$refs.versionSelect?.choose('REVISION:' + id)
+    },
+    selectDetailVersion(item) {
+      this.detailVersion = item
+      this.lifecycleRevisionId = item
+        ? (item.group === 'VERSION' ? item.snapshot.revisionId || item.row.revisionId : item.row.id) || null
+        : this.activeRevision.id || null
+      this.fieldViewMode = item || (this.activeRevision.id && !this.hasEditableWorkspace) ? 'revision' : 'workspace'
+      this.preflightRequestId++
+      this.preflightReport = null
+      this.releaseReportsVisible = false
+    },
     showWorkspaceFields() {
-      if (!this.hasEditableWorkspace) return
-      this.lifecycleRevisionId = this.activeRevision.id
-      this.fieldViewMode = 'workspace'
+      if (this.hasEditableWorkspace) this.selectDetailVersion(null)
     },
     preflightActionLabel(issue) { return preflightDestination(issue).label },
     async locatePreflightIssue(issue) {
@@ -1904,6 +1937,7 @@ export default {
       const id = normalizeDefinitionId(this.$route?.params?.id)
       if (!id || !this.ownsDetailRoute()) return
       const requestId = ++this.detailLoadRequestId
+      this.detailVersion = null
       this.preflightRequestId++
       this.preflightReport = null
       this.testResult = null
@@ -2350,6 +2384,7 @@ export default {
       this.openResponseHeadersText = this.formatOpenJson(
         parsed.responseHeaders || {}
       )
+      this.openApiBaseline = this.openApiFingerprint
     },
     formatOpenJson(value) {
       return JSON.stringify(value, null, 2)
@@ -3186,7 +3221,7 @@ export default {
       this.testSourceError = ''
       this.testExecutedInputJson = ''
       this.testExecutionSource = source
-      this.testExecutionLabel = this.lifecycleRevision.id ? this.revisionOptionLabel(this.lifecycleRevision) : ''
+      this.testExecutionLabel = this.detailVersion?.label || (this.lifecycleRevision.id ? this.revisionOptionLabel(this.lifecycleRevision) : '')
       this.testSchemaIdentity = null
       this.testResult = null
       this.testMode = 'manual'
@@ -3717,21 +3752,6 @@ export default {
 }
 .governance-section {
   margin-bottom: 16px;
-}
-.governance-revision-selector {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  color: var(--tianshu-text-secondary);
-  font-size: 13px;
-}
-.governance-revision-selector :deep(.el-select) {
-  width: 240px;
-}
-.governance-revision-state {
-  color: var(--el-color-primary);
-  font-weight: 600;
 }
 .action-row {
   display: flex;

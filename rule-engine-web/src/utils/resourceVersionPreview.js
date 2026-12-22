@@ -2,6 +2,7 @@ import { parseMetadataResponse } from './metadataResponse'
 import { buildRulePreviewSections } from './ruleVersionDiff'
 import { normalizeGraph } from './previewGraph'
 import { varTypeLabel } from '@/constants/varTypes'
+import { modelTypeLabel } from '@/views/model/modelType'
 
 const labels = {
   title: '标题', articleType: '文章分类', tags: '标签', visibility: '可见范围', summary: '摘要',
@@ -22,6 +23,8 @@ const labels = {
   ruleCode: '规则编码', ruleName: '规则名称', modelType: '模型类型', modelCode: '模型编码', modelName: '模型名称',
   modelFormat: '模型格式', modelFileName: '模型文件', modelFileSize: '文件大小（字节）', modelDigest: '文件摘要', modelVersion: '模型版本',
   inputFieldCount: '输入字段数', outputFieldCount: '输出字段数', preloadOnStartup: '启动时预加载', executionTimeoutMs: '执行超时（毫秒）',
+  _modelContentVersionId: '模型文件版本 ID', dataType: '数据类型', scriptName: '脚本名称',
+  sourceOperand: '输入来源', defaultOperand: '默认取值', targetOperand: '输出目标', transformOperand: '转换方法',
   apiCode: '接口编码', apiName: '接口名称', requestMethod: '请求方式', endpointUrl: '接口地址', contentType: '内容格式',
   requestMode: '请求模式', authMode: '鉴权模式', timeoutMs: '超时（毫秒）', retryCount: '重试次数', cacheEnabled: '启用缓存', cacheTtlSeconds: '缓存时长（秒）',
   datasourceCode: '数据源编码', datasourceName: '数据源名称', protocol: '协议', host: '主机地址', port: '端口', databaseName: '数据库名称',
@@ -29,6 +32,8 @@ const labels = {
   objectCode: '对象编码', objectLabel: '对象名称', objectType: '对象类型', fieldCode: '字段编码', fieldName: '字段名称', fieldType: '字段类型',
   fieldLabel: '字段名称', required: '必填', nullable: '允许空值', refType: '引用类型', versionMode: '版本选择',
   experimentCode: '实验编码', experimentName: '实验名称', groupCode: '分组编码', groupName: '分组名称', groupType: '分组角色',
+  routingMode: '生产分流方式', testRoutingMode: '测试分流方式', routingErrorPolicy: '条件异常策略', testExclusive: '测试组互斥',
+  conditionRuleCode: '分流条件规则', requestKeyPath: '分流请求键',
   trafficRatio: '流量比例', splitType: '分流方式', conditionValue: '命中值', conditionExpression: '命中条件', invokeExternalSource: '调用外部数据',
   funcCode: '函数编码', funcName: '函数名称', implType: '实现方式', implMethod: '调用方法', implClass: 'Java 类', implBeanName: '服务组件', returnType: '返回类型',
   libraryCode: '名单编码', libraryName: '名单名称', listType: '名单类型', matchType: '匹配方式', expireTime: '到期时间',
@@ -66,8 +71,13 @@ const enums = {
   priceMode: { list: '方案原价', custom: '专属单价', percent: '按比例折扣' },
   scope: { GLOBAL: '全局共享', PROJECT: '项目内使用' },
   status: { 1: '启用', 0: '停用', ACTIVE: '启用', INACTIVE: '停用' },
+  preloadOnStartup: { 1: '是', 0: '否' },
   versionMode: { LATEST: '跟随最新版', FIXED: '固定版本' },
   groupType: { CHAMPION: '冠军组', CHALLENGER: '挑战组', TEST: '测试组' },
+  routingMode: { RATIO: '随机分流', CONDITION: '条件分流' },
+  testRoutingMode: { RATIO: '随机分流', CONDITION: '条件分流' },
+  routingErrorPolicy: { PAUSE: '暂停订单', FALLBACK: '执行兜底组' },
+  testExclusive: { 1: '是', 0: '否' },
   implType: { QLEXPRESS: 'QL 表达式', JAVA: 'Java 方法', BEAN: '服务组件方法' },
   hitPolicy: { FIRST: '首条命中即停止', ALL: '执行所有命中规则' },
   executionMode: { SERIAL: '顺序执行', PARALLEL: '并行执行' },
@@ -78,7 +88,7 @@ const enums = {
   durationUnit: { DAYS: '天', MONTHS: '自然月', HOURS: '小时', MINUTES: '分钟' },
 }
 const technical = new Set(['id', 'createTime', 'updateTime', 'createBy', 'updateBy', 'lockVersion', 'compiledScript', 'publishedVersion', 'currentVersion', 'businessVersion', 'definitionId'])
-const structured = new Set(Object.keys(labels).filter(key => /Json$|Config$|Mapping$|Schema$/.test(key)).concat(['sourceContent', 'modelJson']))
+const structured = new Set(Object.keys(labels).filter(key => /Json$|Config$|Mapping$|Schema$/.test(key)).concat(['sourceContent', 'modelJson', 'requestKeyPath']))
 
 export function previewText(key, value) {
   if (value === undefined) return '未配置'
@@ -193,6 +203,7 @@ export function buildResourcePreview(snapshot, resourceType) {
       if (resourceType === 'RULE' && (key === 'content' || key === 'modelJson')) continue
       const decoded = decode(tokenAuthConfig(resourceType, value, key) ? 'modelJson' : key, raw)
       const item = node(key, decoded)
+      if (resourceType === 'MODEL' && key === 'modelType') item.text = modelTypeLabel(raw, value.modelFormat)
       if (resourceType === 'BILLING_POLICY') {
         if (key === 'kind') item.title = '配置类型'
         if (key === 'method') item.title = '计价方式'

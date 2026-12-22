@@ -53,6 +53,44 @@ public class RuleExperimentServiceTest {
     }
 
     @Test
+    public void compilePreviewUsesRuntimeConditionsAndResolvedVersionsWithoutExecutingRules() throws Exception {
+        setField(service, "consoleProjects", new com.hengshucredit.rule.server.security.ConsoleProjectAccess());
+        setField(service, "fieldValidationService", new EngineFieldValidationService());
+        setField(service, "ruleFunctionService", new RuleFunctionService());
+        var published = new com.hengshucredit.rule.model.entity.RulePublished();
+        published.setDefinitionId(72L);
+        published.setVersion(4);
+        var mapper = com.hengshucredit.rule.server.mapper.RulePublishedMapper.class;
+        setField(service, "publishedMapper", java.lang.reflect.Proxy.newProxyInstance(mapper.getClassLoader(),
+                new Class<?>[]{mapper}, (proxy, method, args) -> {
+                    assertEquals("selectOne", method.getName());
+                    return published;
+                }));
+        var experiment = experiment("CONDITION", "RATIO");
+        experiment.setProjectId(3L);
+        var champion = group("main", "CHAMPION", 0, 0, "", """
+                {"type":"group","op":"AND","children":[{"type":"leaf","operator":">=",
+                "leftOperand":{"kind":"PATH","value":"age","code":"age","valueType":"NUMBER"},
+                "rightOperand":{"kind":"LITERAL","value":21,"valueType":"NUMBER"}}]}
+                """);
+        var other = group("other", "CHALLENGER", 0, 1, "", "{\"fallback\":true}");
+        var test = group("shadow", "TEST", 100, 2, "", null);
+        experiment.setGroups(List.of(champion, other, test));
+        experiment.getGroups().forEach(item -> item.setRuleId(72L));
+        var plan = service.compileExperiment(experiment);
+        assertEquals(3, plan.size());
+        assertEquals(Integer.valueOf(4), plan.get(0).ruleVersion());
+        assertTrue(plan.get(0).expression().contains("21"));
+        assertTrue(plan.get(1).fallback());
+        assertEquals(BigDecimal.valueOf(100), plan.get(2).ratio());
+        test.setTrafficRatio(BigDecimal.TEN);
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> service.compileExperiment(experiment));
+        test.setTrafficRatio(BigDecimal.valueOf(100));
+        champion.setRuleId(null);
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> service.compileExperiment(experiment));
+    }
+
+    @Test
     public void institutionMayRunZeroOrNullOwnerExperimentsButCannotRunProjectExperiments() throws Exception {
         setField(service, "projectService", new RuleProjectService());
         var institution = com.hengshucredit.rule.server.auth.ProjectAuthContext.institution(3L, 7L, "AUTH", "API_KEY", null, false);

@@ -29,6 +29,136 @@ function createEditableDetailApiData() {
   return apiData
 }
 
+function addDetailHistory(data, type, id, snapshot) {
+  const versionId = '9007199254740997'
+  data.set('/api/rule/resource-versions/' + type + '/' + id, {
+    versions: [{ versionId, version: 1, revision: 2, status: 'ACTIVE' }],
+    history: [
+      { resourceId: id, id: versionId, versionNo: 1, revisionNo: 2, snapshotJson: JSON.stringify(snapshot) },
+      { resourceId: id, id: '9007199254740996', versionNo: 1, revisionNo: 1, snapshotJson: JSON.stringify({ ...snapshot, description: '覆盖前的内容' }) },
+    ],
+    drafts: [{ id: 17, resourceId: id, status: 'PENDING', submittedSnapshotJson: JSON.stringify({ ...snapshot, description: '等待审批的修改' }) }],
+  })
+}
+
+async function chooseDetailVersion(page, label) {
+  await page.getByTestId('detail-version-control').locator('.el-select').click()
+  await page.getByRole('option', { name: label }).filter({ visible: true }).click()
+}
+
+for (const [type, url, previous, original, text] of [
+  ['MODEL', '/model/41', /^版本 · 1 · 修订 2/, /当前工作区/, '历史模型文件.pmml'],
+  ['RULE', '/rule/101', /^生产 · 2/, /^草稿 · 8/, 'version-81'],
+  ['EXPERIMENT', '/experiment/detail/61', /^版本 · 1 · 修订 2/, /当前工作区/, '历史实验名称'],
+]) test(type + ' 详情下拉切换版本先确认，历史只读，返回保留未保存内容', async ({ page }) => {
+  test.setTimeout(60000)
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const data = createEditableDetailApiData()
+  addDetailHistory(data, 'MODEL', 41, { id: 41, modelName: '旧评分模型', modelFormat: 'PMML', modelFileName: '历史模型文件.pmml' })
+  addDetailHistory(data, 'EXPERIMENT', 61, { ...data.get('/api/rule/experiment/61'), experimentName: '历史实验名称' })
+  const { assertClean, requests } = await installDistRoutes(page, { origin, liveStatic: !!process.env.E2E_DEV_BASE_URL, apiData: data })
+  await page.goto(origin + '/index.html#' + url)
+  const header = page.locator('.uiue-detail-header')
+  const button = name => page.getByRole('button', { name, exact: true })
+  const field = type === 'MODEL' ? page.getByRole('switch', { name: '记录模型输出结果' })
+    : type === 'RULE' ? page.locator('.execution-policy-panel [role="switch"]').first()
+      : page.getByPlaceholder('冠军挑战实验')
+  if (type === 'MODEL') {
+    await page.getByRole('tab', { name: /输出字段/ }).click()
+    await page.getByRole('row').filter({ hasText: 'riskScore' }).getByRole('button', { name: '编辑' }).click()
+  } else if (type === 'RULE') await page.getByRole('tab', { name: /执行配置/ }).click()
+  if (type === 'EXPERIMENT') {
+    await expect(field).toHaveValue('风险策略实验')
+    await expect(header.locator('[data-action]')).toHaveText(['检查', '编译', '保存', '发布', '测试'])
+    await field.fill('未保存实验名称')
+  } else {
+    await expect(field).not.toBeChecked()
+    await field.locator('..').click()
+    await expect(field).toBeChecked()
+  }
+  const assertKept = async () => {
+    if (type === 'EXPERIMENT') await expect(field).toHaveValue('未保存实验名称')
+    else {
+      await expect(field).toBeChecked()
+      await expect(field).toHaveAttribute('aria-checked', 'true')
+      await expect(field.locator('..')).toHaveClass(/is-checked/)
+    }
+    await expect(header.getByTestId('detail-version-control').locator('.el-select')).toContainText(original)
+  }
+  await chooseDetailVersion(page, previous)
+  await button('继续编辑').click()
+  await assertKept()
+  await chooseDetailVersion(page, previous)
+  await button('切换查看').click()
+  await expect(header).toContainText('只读')
+  await expect(page.locator('main .version-snapshot-panel')).toContainText(text)
+  await expect(header.getByRole('button', { name: /^(编辑基本信息|版本|保存|发布|替换模型文件)$/ })).toHaveCount(0)
+  await expect(field).not.toBeVisible()
+  if (type !== 'RULE') {
+    await chooseDetailVersion(page, /版本 · 1 · 修订 1/)
+    await expect(page.locator('main .version-snapshot-panel')).toContainText('覆盖前的内容')
+    await chooseDetailVersion(page, /审批中 #17/)
+    await expect(page.locator('main .version-snapshot-panel')).toContainText('等待审批的修改')
+  } else {
+    await chooseDetailVersion(page, /^已发布 · 7/)
+    await expect(page.locator('main .version-snapshot-panel')).toContainText('revision-41')
+  }
+  await chooseDetailVersion(page, original)
+  await assertKept()
+  await expect(page.locator('main .version-snapshot-panel')).toHaveCount(0)
+  expect(requests.filter(req => req.method === 'POST' && /drafts|submit|compile/.test(req.url))).toEqual([])
+  assertClean()
+})
+
+test('分流实验详情检查、编译、保存、提交审批，指定版本进入离线测试', async ({ page }) => {
+  const data = createDetailApiData()
+  const current = data.get('/api/rule/experiment/61')
+  addDetailHistory(data, 'EXPERIMENT', 61, { ...current, experimentName: '历史实验' })
+  let compiled, draft, submission
+  data.set('POST /api/rule/experiment/compile', ({ request }) => {
+    compiled = request.postDataJSON()
+    return compiled.groups.map(row => ({ ...row, ratio: row.trafficRatio, ruleVersion: 2 }))
+  })
+  data.set('POST /api/rule/governance/drafts', ({ request }) => {
+    draft = request.postDataJSON()
+    return { id: 52, resourceId: 61, action: 'UPDATE', status: 'EDITING', snapshotDigest: 'saved-digest' }
+  })
+  data.set('POST /api/rule/governance/requests/52/preflight', { valid: true, errors: [] })
+  data.set('POST /api/rule/governance/requests/52/submit', ({ request }) => {
+    submission = request.postDataJSON()
+    return { id: 52, status: 'PENDING' }
+  })
+  const { assertClean } = await openDetailPage(page, '/experiment/detail/61', data)
+  const actions = page.getByRole('region', { name: '分流实验操作' })
+  const action = name => actions.getByRole('button', { name, exact: true })
+  await expect(action('检查')).toBeEnabled()
+  await page.getByPlaceholder('冠军挑战实验').fill('实验新名称')
+  await action('检查').click()
+  await expect(page.getByText('实验配置检查通过')).toBeVisible()
+  await action('编译').click()
+  const dialog = page.getByRole('dialog', { name: '分流编译结果' })
+  await expect(dialog).toContainText('80%')
+  await expect(dialog).toContainText('20%')
+  expect(compiled.experimentName).toBe('实验新名称')
+  expect(draft).toBeUndefined()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await action('保存').click()
+  await expect(page.getByTestId('detail-version-control')).toContainText('草稿 #52')
+  expect(JSON.parse(draft.snapshotJson)).toEqual(compiled)
+  await action('发布').click()
+  await page.getByRole('button', { name: '提交审批', exact: true }).click()
+  await expect(page.getByText('分流实验已提交发布审批')).toBeVisible()
+  expect(submission.expectedSnapshotDigest).toBe('saved-digest')
+  await chooseDetailVersion(page, /版本 · 1 · 修订 2/)
+  const schema = page.waitForRequest(req => req.url().endsWith('/rule/test-runs/schema'))
+  await page.locator('.detail-actions').getByRole('button', { name: '测试', exact: true }).click()
+  expect((await schema).postDataJSON()).toMatchObject({
+    targetType: 'EXPERIMENT', targetId: 61, projectId: 1, versionId: '9007199254740997', mode: 'OFFLINE',
+  })
+  await expect(page.getByRole('radio', { name: '离线测试' })).toBeChecked()
+  assertClean()
+})
+
 for (const [entry, route, tab] of [
   ['规则', '/rule/101', /^输入字段/],
   ['分流实验', '/experiment/detail/61', /^输入字段/],

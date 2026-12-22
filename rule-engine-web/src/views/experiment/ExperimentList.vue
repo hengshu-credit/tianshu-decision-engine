@@ -201,6 +201,7 @@ import { markRaw } from 'vue'
 import { Plus as ElIconPlus } from '@element-plus/icons-vue'
 
 import { deleteExperiment, listExperiments } from '@/api/experiment'
+import { experimentTestLocation } from './experimentTestLocation'
 import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -309,14 +310,7 @@ export default {
       await completeResourceChange(this, response, () => this.loadExperiments())
     },
     handleTest(row, versionSelection) {
-      return this.$router.push({
-        path: '/test',
-        query: {
-          targetType: 'EXPERIMENT', targetId: row.id, mode: 'OFFLINE',
-          ...(row.projectId ? { projectId: row.projectId } : {}),
-          ...(versionSelection?.versionMode === 'FIXED' ? { versionId: versionSelection.versionId } : {}),
-        },
-      })
+      return this.$router.push(experimentTestLocation(row, versionSelection?.versionMode === 'FIXED' ? versionSelection.versionId : null))
     },
     productionGroups(row) {
       return (row.groups || []).filter(

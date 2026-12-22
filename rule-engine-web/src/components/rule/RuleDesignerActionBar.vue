@@ -1,11 +1,11 @@
 <template>
-  <section class="rule-designer-actions" aria-label="规则设计操作">
+  <section class="rule-designer-actions" :aria-label="label">
     <div class="rule-designer-actions__buttons">
       <button v-for="action in actions" :key="action.key" type="button"
-        v-permission="action.key === 'publish' ? 'rule:submit' : 'rule:edit'"
+        v-permission="permissions[action.key] || (action.key === 'publish' ? 'rule:submit' : 'rule:edit')"
         class="rule-designer-actions__button uiue-button" :class="['rule-designer-actions__' + action.key, { 'uiue-button--primary': action.key === 'publish' }]"
-        :data-action="action.key" :disabled="busy || state === 'SAVING' || (action.key === 'test' ? !canTest : !canEdit)"
-        :aria-busy="busy" :title="action.key === 'test' ? '使用当前页面配置测试' : action.label"
+        :data-action="action.key" :disabled="busy || state === 'SAVING' || (action.key === 'test' ? !canTest : !canEdit) || (action.key === 'publish' && !canPublish)"
+        :aria-busy="busy" :title="titles[action.key] || (action.key === 'test' ? '使用当前页面配置测试' : action.label)"
         @click="$emit(action.key)"><el-icon class="rule-designer-actions__icon"><component :is="action.icon" /></el-icon><span>{{ action.label }}</span></button>
     </div>
     <div v-if="issueContext" class="issue-context">
@@ -41,6 +41,10 @@ export default {
   components: { RuleValidationReport },
   props: {
     canEdit: Boolean, canTest: Boolean, busy: Boolean,
+    canPublish: { type: Boolean, default: true },
+    label: { type: String, default: '规则设计操作' },
+    permissions: { type: Object, default: () => ({}) },
+    titles: { type: Object, default: () => ({}) },
     state: { type: String, default: 'CLEAN' },
     report: { type: Object, default: null },
     issueContext: { type: Object, default: null },
@@ -79,7 +83,7 @@ export default {
 
 <style scoped>
 .rule-designer-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
-.rule-designer-actions__buttons { display: inline-flex; align-items: center; gap: 8px; }
+.rule-designer-actions__buttons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rule-designer-actions__button { min-height: 32px; width: 78px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--tianshu-border-subtle); border-radius: 6px; background: var(--tianshu-bg-surface); color: var(--tianshu-text-primary); font: inherit; cursor: pointer; }
 .rule-designer-actions__icon { flex: none; font-size: 14px; }
 .rule-designer-actions__button:hover:not(:disabled) { background: var(--tianshu-bg-muted); color: var(--tianshu-text-primary); }

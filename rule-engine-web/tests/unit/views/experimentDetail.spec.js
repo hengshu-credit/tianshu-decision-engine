@@ -1,6 +1,7 @@
 import GroupActionForm from '@/views/experiment/GroupActionForm.vue'
 import ExperimentDetail from '@/views/experiment/ExperimentDetail.vue'
-import { listExperimentLogs, saveExperiment } from '@/api/experiment'
+import { compileExperiment, listExperimentLogs, saveExperiment } from '@/api/experiment'
+import * as governance from '@/api/governance'
 import { listProjectDefinitions } from '@/api/definition'
 
 const leaf = (code, value, label = code) => ({
@@ -18,7 +19,7 @@ function createContext(overrides = {}) {
     skipUnchangedConfiguration: vi.fn(() => false),
     $set(target, key, value) { target[key] = value },
     $forceUpdate: vi.fn(),
-    $message: { success: vi.fn(), error: vi.fn() },
+    $message: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
     $confirm: vi.fn().mockResolvedValue(),
     $router: { replace: vi.fn(), push: vi.fn() },
     $route: { params: {} },
@@ -29,6 +30,7 @@ function createContext(overrides = {}) {
     projectLists: [],
     varPickerOptions: [],
     rulesForProject: [],
+    ruleCatalogState: 'ready',
     ruleFieldMap: {},
     fieldValidationOptions: [],
     inputValidationConfigMap: {},
@@ -38,11 +40,7 @@ function createContext(overrides = {}) {
     logLoading: false,
     logQuery: { pageNum: 1, pageSize: 10, requestKey: '', traceId: '', stage: '', groupCode: '', success: '' },
     saving: false,
-    versionVisible: false,
-    versionList: [],
-    versionCompare: null,
-    versionPreview: '',
-    versionReadId: 0,
+    detailVersion: null,
     ...overrides
   }
   Object.keys(ExperimentDetail.methods).forEach(name => {
@@ -375,6 +373,93 @@ describe('ExperimentDetail', () => {
   })
 })
 
+
+describe('分流实验详情操作', () => {
+  let ctx, preflight, submit
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ctx = createContext({
+      rulesForProject: [{ id: '9007199254740993', ruleName: '规则' }],
+      workspaceDraft: { id: 23, action: 'UPDATE', status: 'EDITING', snapshotDigest: 'draft-a' },
+      configurationFingerprint: 'local-a',
+      productionProjectId: 4,
+    })
+    Object.assign(ctx.form, { id: 42, projectId: 4, experimentName: '实验' })
+    ctx.form.groups[0].ruleId = '9007199254740993'
+    preflight = vi.spyOn(governance, 'preflightGovernanceRequest').mockResolvedValue({ data: { valid: true } })
+    submit = vi.spyOn(governance, 'submitGovernanceRequest').mockResolvedValue({ data: {} })
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  test('送审后从审批页返回会重新读取生效实验，保留仍在编辑的内容', async () => {
+    ctx.submitted = true
+    ctx.loadDetail = vi.fn()
+    ctx.configurationHasUnsavedChanges = true
+    await ExperimentDetail.activated.call(ctx)
+    expect(ctx.loadDetail).not.toHaveBeenCalled()
+    ctx.configurationHasUnsavedChanges = false
+    await ExperimentDetail.activated.call(ctx)
+    expect(ctx.loadDetail).toHaveBeenCalledTimes(1)
+    expect(ctx.submitted).toBe(false)
+    expect(ctx.refreshing).toBe(false)
+  })
+
+  test('检查和编译拒绝无效的总比例，不触发草稿写入', async () => {
+    ctx.form.groups[0].trafficRatio = 99
+    await ctx.handleCheck()
+    await ctx.handleCompile()
+    expect(ctx.$message.error).toHaveBeenCalledWith(expect.stringContaining('100%'))
+    expect(compileExperiment).not.toHaveBeenCalled()
+    expect(saveExperiment).not.toHaveBeenCalled()
+  })
+
+  test('编译和保存共用当前配置，丢弃配置变化前发出的编译结果', async () => {
+    compileExperiment.mockImplementationOnce(async () => {
+      ctx.configurationFingerprint = 'local-b'
+      return { data: [{ groupCode: 'champion', ruleVersion: 1 }] }
+    })
+    await ctx.handleCompile()
+    expect(compileExperiment).toHaveBeenCalledWith(ctx.experimentPayload())
+    expect(compileExperiment.mock.calls[0][0].groups[0].ruleId).toBe('9007199254740993')
+    expect(ctx.$message.error).toHaveBeenCalledWith(expect.stringContaining('重新编译'))
+    expect(ctx.compileVisible).toBeFalsy()
+    expect(saveExperiment).not.toHaveBeenCalled()
+  })
+
+  test('发布只提交已预检的当前草稿及其摘要，阻止重复提交', async () => {
+    ctx.configurationHasUnsavedChanges = true
+    await ctx.handlePublish()
+    expect(preflight).not.toHaveBeenCalled()
+    ctx.configurationHasUnsavedChanges = false
+    preflight.mockResolvedValueOnce({ data: { valid: false, errors: [{ message: '依赖未发布' }] } })
+    await ctx.handlePublish()
+    expect(ctx.$message.error).toHaveBeenCalledWith('依赖未发布')
+    expect(submit).not.toHaveBeenCalled()
+    ctx.$confirm.mockRejectedValueOnce('cancel')
+    await ctx.handlePublish()
+    expect(submit).not.toHaveBeenCalled()
+    await ctx.handlePublish()
+    await ctx.handlePublish()
+    expect(preflight).toHaveBeenCalledWith(23)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(submit).toHaveBeenCalledWith(23, '提交分流实验发布审批', 'draft-a')
+  })
+
+  test('只读版本禁止写入和误测，只有可执行版本按所选快照 ID 打开离线测试', async () => {
+    ctx.detailVersion = { row: { id: '9007199254740997' }, testable: false }
+    await ctx.handleSave()
+    await ctx.handlePublish()
+    await ctx.handleTest()
+    expect(saveExperiment).not.toHaveBeenCalled()
+    expect(preflight).not.toHaveBeenCalled()
+    expect(ctx.$router.push).not.toHaveBeenCalled()
+    ctx.detailVersion.testable = true
+    await ctx.handleTest()
+    expect(ctx.$router.push).toHaveBeenCalledWith({ path: '/test', query: {
+      targetId: 42, projectId: 4, targetType: 'EXPERIMENT', mode: 'OFFLINE', versionId: '9007199254740997',
+    } })
+  })
+})
 
 describe('ExperimentDetail — 从旧列表迁移的分组行为', () => {
   beforeEach(() => vi.clearAllMocks())

@@ -10,6 +10,10 @@ export function getExperiment(id) {
   return request({ ...metadataResponse, url: `/rule/experiment/${id}`, method: 'get' })
 }
 
+export function compileExperiment(data) {
+  return request({ ...metadataResponse, url: '/rule/experiment/compile', method: 'post', data })
+}
+
 export function listExperimentLogs(params) {
   return request({ ...metadataResponse, url: '/rule/experiment/logs', method: 'get', params })
 }

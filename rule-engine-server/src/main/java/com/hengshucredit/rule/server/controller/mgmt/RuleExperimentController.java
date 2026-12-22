@@ -11,6 +11,7 @@ import com.hengshucredit.rule.model.entity.RuleExperimentVersion;
 import com.hengshucredit.rule.server.governance.GovernanceRequestView;
 import com.hengshucredit.rule.server.governance.GovernedProjectionMutation;
 import com.hengshucredit.rule.server.governance.LegacyGovernanceRestoreService;
+import com.hengshucredit.rule.server.security.ConsoleResourceAccess;
 import com.hengshucredit.rule.server.security.RequirePermission;
 import com.hengshucredit.rule.server.service.ConsoleOperatorResolver;
 import com.hengshucredit.rule.server.service.RuleExperimentService;
@@ -34,6 +35,9 @@ public class RuleExperimentController {
 
     @Resource
     private RuleExperimentService experimentService;
+
+    @Resource
+    private ConsoleResourceAccess resources;
 
     @Resource
     private LegacyGovernanceRestoreService legacyRestoreService;
@@ -105,6 +109,18 @@ public class RuleExperimentController {
                                                      @RequestParam(required = false) Long projectId) {
         return ApiResponse.ok(experimentService.pageExecutionLogs(pageNum, pageSize, experimentId, experimentCode,
                 requestKey, traceId, stage, groupCode, success, projectId));
+    }
+
+    /** 仅编译编辑区内容。已有实验还要核验原归属，不能用请求中的项目替代。 */
+    @PostMapping("/compile")
+    @RequirePermission("experiment:view")
+    public ApiResponse<List<RuleExperimentService.CompiledGroup>> compile(@RequestBody RuleExperiment experiment) {
+        if (experiment.getId() != null) resources.require("EXPERIMENT", experiment.getId(), "edit");
+        try {
+            return ApiResponse.ok(experimentService.compileExperiment(experiment));
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            return ApiResponse.fail(error);
+        }
     }
 
     /**

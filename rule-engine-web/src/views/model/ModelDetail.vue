@@ -11,9 +11,13 @@
           title="返回模型列表"
           to="/model"
         />
-        <h2 style="margin: 0">{{ model.modelName || '模型详情' }}</h2>
+        <h2 style="margin: 0">{{ (detailVersion ? detailVersion.snapshot.modelName : model.modelName) || '模型详情' }}</h2>
       </div>
       <div class="uiue-detail-header__actions model-detail-actions">
+        <detail-version-select v-if="model.id" resource-type="MODEL" :resource-id="model.id"
+          :selected="detailVersion" :draft-id="workspaceDraft?.id" :dirty="configurationHasUnsavedChanges"
+          :disabled="versionSwitchBusy" @change="detailVersion = $event" />
+        <template v-if="!detailVersion">
         <template v-if="isPythonModel && canEditPython && hasReplacePermission">
           <el-dropdown v-for="source in (canReadSftpInbox ? ['LOCAL','SFTP'] : ['LOCAL'])" :key="source"
             trigger="click" @command="target => choosePythonReplacement(source, target)">
@@ -60,10 +64,15 @@
           @click="openTestDialog"
           >模型测试</el-button
         >
+        </template>
       </div>
       <input ref="replaceFile" type="file" :accept="replaceAccept" hidden @change="handleReplaceFile" />
     </div>
 
+    <version-snapshot-panel v-if="detailVersion" :key="detailVersion.value" resource-type="MODEL"
+      :snapshot="detailVersion.snapshot" :modified-label="detailVersion.label" :modified-version="detailVersion.row" />
+    <!-- 保持工作区挂载，以保留 Python 文件编辑器内尚未保存的内容。 -->
+    <div v-show="!detailVersion" :inert="!!detailVersion">
     <!-- 基本信息 -->
     <el-descriptions
       :column="2"
@@ -889,6 +898,7 @@
       :from-sftp="replaceFromSftp"
       @confirmed="handleImpactConfirmed"
     />
+    </div>
   </div>
 </template>
 
@@ -904,6 +914,8 @@ import { getWorkspaceDraft, submitGovernanceRequest } from '@/api/governance'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { getResourceVersions } from '@/api/resourceVersions'
+import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
+import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import { versionDisplayLabel } from '@/utils/versionRestore'
 import ResourcePicker from '@/components/common/ResourcePicker.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
@@ -974,6 +986,7 @@ export default {
       activeModelTab: 'inputs',
       loading: false,
       detailActivated: false,
+      detailVersion: null,
       model: {},
       modelSaving: false,
       modelPublishing: false,
@@ -1048,6 +1061,7 @@ export default {
     }
   },
   components: { SftpDialog, ResourceTestCases, DismissibleGuidance,
+    DetailVersionSelect, VersionSnapshotPanel,
     ResourcePicker,
     OperandPicker,
     OperandValueDisplay,
@@ -1065,6 +1079,11 @@ export default {
   mixins: [pageTabState('activeModelTab', ['inputs', 'outputs', 'files']), configurationDraftMixin(vm => ({ model: vm.model,
     pythonFilesDirty: vm.pythonFilesDirty, pythonConfigDirty: vm.pythonConfigDirty }), vm => vm.pythonFilesBusy || vm.pythonConfigBusy), workspaceTabTitleMixin(vm => vm.model.modelName)],
   computed: {
+    versionSwitchBusy() {
+      return this.loading || this.modelSaving || this.modelPublishing || this.pythonFilesBusy || this.pythonConfigBusy
+        || this.testVisible || this.impactVisible || !!this.configMode
+        || [...(this.model.inputFields || []), ...(this.model.outputFields || [])].some(field => field._saving)
+    },
     isPythonModel() { return this.model.modelFormat === PYTHON_PACKAGE },
     productionActive() { return !!this.productionModel?.publishedVersion && this.productionModel.status !== 0 },
     productionRuntime() { return pythonRuntimeLabel(this.productionModel, this.pythonRuntime, this.runtimeError) },
@@ -1273,6 +1292,7 @@ export default {
   },
   activated() {
     if (!this.detailActivated) { this.detailActivated = true; return }
+    if (this.detailVersion || this.configurationHasUnsavedChanges) return
     if (this.loading || this.pythonFilesDirty || this.pythonFilesBusy || this.testVisible || [...(this.model.inputFields || []), ...(this.model.outputFields || [])].some(field => field._editing)) return
     this.load()
   },
@@ -1526,6 +1546,7 @@ export default {
       await this.$refs.modelPreflight?.runCheck?.()
     },
     async saveModelDraft() {
+      if (this.detailVersion) return
       if (this.pythonFilesDirty) { await this.$refs.pythonFiles?.save(); return }
       if (this.modelSaving || !this.model.id || this.skipUnchangedConfiguration(this.model.id)) return
       this.modelSaving = true
@@ -1542,7 +1563,7 @@ export default {
       }
     },
     async publishModelDraft() {
-      if (this.modelPublishing || !this.model.id) return
+      if (this.detailVersion || this.modelPublishing || !this.model.id) return
       if ((this.pythonFilesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
       this.modelPublishing = true
       try {
@@ -1821,6 +1842,7 @@ export default {
 
     // ========== 输入字段编辑 ==========
     editInputField(row) {
+      if (this.detailVersion) return
       if (this.model.inputFields) {
         this.model.inputFields.forEach((f) => {
           if (f !== row) f['_editing'] = false
@@ -1838,6 +1860,7 @@ export default {
       }
     },
     async saveInputField(row, index) {
+      if (this.detailVersion) return
       row['_saving'] = true
       try {
         const response = await api.updateModelInputField(
@@ -1889,6 +1912,7 @@ export default {
 
     // ========== 输出字段编辑 ==========
     editOutputField(row) {
+      if (this.detailVersion) return
       if (this.model.outputFields) {
         this.model.outputFields.forEach((f) => {
           if (f !== row) f['_editing'] = false
@@ -1901,11 +1925,12 @@ export default {
         fieldLabel: row.fieldLabel,
         scriptName: row.scriptName,
         transformOperand: this.parseOperand(row.transformOperand),
-        recordResult: row.recordResult === true,
+        recordResult: row.recordResult,
         targetOperand: row.targetOperand,
       }
     },
     async saveOutputField(row, index) {
+      if (this.detailVersion) return
       row['_saving'] = true
       try {
         const response = await api.updateModelOutputField(
@@ -1947,6 +1972,7 @@ export default {
           row._origin.transformOperand
         )
         row['targetOperand'] = row._origin.targetOperand
+        row['recordResult'] = row._origin.recordResult
       }
       row['_editing'] = false
     },

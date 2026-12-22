@@ -367,6 +367,7 @@ vi.mock('@/api/billing', () => ({
 vi.mock('@/api/experiment', () => ({
   listExperiments: vi.fn(),
   getExperiment: vi.fn(),
+  compileExperiment: vi.fn(),
   listExperimentLogs: vi.fn(),
   saveExperiment: vi.fn(),
   deleteExperiment: vi.fn(),

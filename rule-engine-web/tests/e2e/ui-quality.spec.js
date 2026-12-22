@@ -336,10 +336,11 @@ test('列表操作使用稳定且可区分的主题提示色', async ({
     {
       route: '/project/1',
       tab: '项目规则',
+      noVersionEntry: true,
       actions: [
         ['详情', 'primary'],
         ['查看', 'info'],
-        ['版本', 'primary'],
+        ['发布', 'success'],
         ['删除', 'danger'],
       ],
     },
@@ -398,6 +399,9 @@ test('列表操作使用稳定且可区分的主题提示色', async ({
       '.el-table__body .el-button.is-link:visible'
     )
     await expect(visibleActions.first()).toBeVisible()
+    if (item.noVersionEntry) {
+      await expect(page.getByRole('main').getByRole('button', { name: '版本', exact: true })).toHaveCount(0)
+    }
     await expect(page.getByRole('button', { name: '发布', exact: true }).filter({ visible: true }).first()).toBeEnabled()
 
     for (const [label, type] of item.actions) {

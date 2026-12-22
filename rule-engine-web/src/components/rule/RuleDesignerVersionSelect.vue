@@ -1,14 +1,15 @@
 <template>
   <div class="rule-designer-version-select" data-testid="designer-version-control">
-    <span>规则版本</span>
+    <span>{{ label }}</span>
     <el-select
       :model-value="modelValue"
       :loading="loading"
       :disabled="disabled"
       size="small"
-      aria-label="选择规则版本"
-      data-testid="designer-version-select"
-      placeholder="选择规则版本"
+      :aria-label="'选择' + label"
+      :data-testid="testId"
+      :placeholder="'选择' + label"
+      @visible-change="$emit('visible-change', $event)"
       @change="$emit('change', $event)"
     >
       <el-option-group v-for="group in optionGroups" :key="group.label" :label="group.label">
@@ -36,13 +37,15 @@
 export default {
   name: 'RuleDesignerVersionSelect',
   props: {
+    label: { type: String, default: '规则版本' },
+    testId: { type: String, default: 'designer-version-select' },
     options: { type: Array, default: () => [] },
     modelValue: { type: String, default: '' },
     loading: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     allowDelete: { type: Boolean, default: true },
   },
-  emits: ['change', 'delete'],
+  emits: ['change', 'delete', 'visible-change'],
   computed: {
     revisionOptions() {
       return this.options.filter((item) => item.group === 'REVISION')
@@ -63,6 +66,8 @@ export default {
 <style scoped>
 .rule-designer-version-select {
   display: flex;
+  max-width: 100%;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   color: var(--tianshu-text-secondary);
@@ -72,6 +77,7 @@ export default {
 
 .rule-designer-version-select .el-select {
   width: 184px;
+  min-width: 0;
 }
 .version-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 100%; }
 .version-option__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

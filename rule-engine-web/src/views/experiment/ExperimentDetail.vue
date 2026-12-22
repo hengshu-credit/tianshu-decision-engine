@@ -8,24 +8,42 @@
           {{ form.id ? '分流实验详情' : '新建分流实验' }}
         </div>
         <div class="detail-meta">
-          {{ form.experimentName || '未命名实验' }} /
-          {{ form.experimentCode || '待填写编码' }}
+          {{ displayedExperiment.experimentName || '未命名实验' }} /
+          {{ displayedExperiment.experimentCode || '待填写编码' }}
         </div>
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
-        <el-button
-          v-permission="form.scope === 'GLOBAL' || form.projectId ? { code: (form.id ? 'experiment:edit' : 'experiment:create'), projectId: form.projectId, scope: form.scope } : (form.id ? 'experiment:edit' : 'experiment:create')"
-          size="small"
-          type="primary"
-          :loading="saving"
-          @click="handleSave"
-          >保存</el-button
-        >
+        <detail-version-select v-if="form.id" resource-type="EXPERIMENT" :resource-id="form.id"
+          :selected="detailVersion" :draft-id="workspaceDraft?.id" :dirty="configurationHasUnsavedChanges"
+          :disabled="actionBusy" @change="detailVersion = $event" />
+        <rule-designer-action-bar v-if="!detailVersion" label="分流实验操作" :permissions="actionPermissions"
+          :titles="actionTitles" :busy="actionBusy" can-edit :can-publish="!!form.id && !submitted"
+          :can-test="!!form.id && workspaceDraft?.action !== 'CREATE'"
+          @check="handleCheck" @compile="handleCompile" @save="handleSave" @publish="handlePublish" @test="handleTest" />
+        <el-button v-else-if="detailVersion.testable" v-permission="actionPermissions.test" size="small"
+          @click="handleTest">测试</el-button>
       </div>
     </div>
 
+    <version-snapshot-panel v-if="detailVersion" :key="detailVersion.value" resource-type="EXPERIMENT"
+      :snapshot="detailVersion.snapshot" :modified-label="detailVersion.label" :modified-version="detailVersion.row" />
+    <div v-show="!detailVersion" :inert="!!detailVersion || refreshing">
     <guidance-group guide-id="experiment-detail.steps" label="实验配置引导" :items="experimentGuideCards" />
+    <el-dialog v-model="compileVisible" title="分流编译结果" width="min(800px, 96vw)" destroy-on-close>
+      <p>当前配置已通过编译。下表显示各组的分流条件和规则版本，未执行规则或调用外数。</p>
+      <el-table :data="compiledGroups" size="small" border>
+        <el-table-column label="组类型" width="90"><template #default="{ row }">{{ groupTypeLabel(row.groupType) }}</template></el-table-column>
+        <el-table-column prop="groupCode" label="组编码" min-width="120" />
+        <el-table-column label="分流条件" min-width="200">
+          <template #default="{ row }">{{ row.ratio != null ? row.ratio + '%' : row.fallback ? '兜底' : row.expression || '条件规则' }}</template>
+        </el-table-column>
+        <el-table-column label="执行规则" min-width="150">
+          <template #default="{ row }">{{ ruleName(row.ruleId) }} · v{{ row.ruleVersion }}</template>
+        </el-table-column>
+      </el-table>
+      <template #footer><el-button @click="compileVisible = false">关闭</el-button></template>
+    </el-dialog>
 
     <el-form
       ref="form"
@@ -763,7 +781,7 @@
         </div>
       </div>
     </el-drawer>
-
+    </div>
 
   </div>
 </template>
@@ -773,8 +791,13 @@ import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
+import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
+import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
+import RuleDesignerActionBar from '@/components/rule/RuleDesignerActionBar.vue'
+import { experimentTestLocation } from './experimentTestLocation'
 import { hasPermission } from '@/security/permissionState'
-import { editableResource } from '@/api/governance'
+import { getWorkspaceDraft, preflightGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
+import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
@@ -783,6 +806,7 @@ import { Plus as ElIconPlus } from '@element-plus/icons-vue'
 import { listProjectDefinitions } from '@/api/definition'
 import {
   getExperiment,
+  compileExperiment,
   listExperimentLogs,
   saveExperiment,
 } from '@/api/experiment'
@@ -833,6 +857,15 @@ export default {
         },
       ],
       activeTab: 'champion',
+      detailVersion: null,
+      workspaceDraft: null,
+      productionProjectId: null,
+      compiling: false,
+      compileVisible: false,
+      compiledGroups: [],
+      publishing: false,
+      submitted: false,
+      refreshing: false,
       saving: false,
       contentLoaded: true,
       contextProjectId: null,
@@ -879,6 +912,7 @@ export default {
   },
   name: 'ExperimentDetail',
   components: { GuidanceGroup,
+    DetailVersionSelect, VersionSnapshotPanel, RuleDesignerActionBar,
     ConditionGroupEditor,
     OperandPicker,
     ProjectResourceSelect,
@@ -888,6 +922,26 @@ export default {
   },
   mixins: [pageTabState('activeTab', ['champion', 'test', 'inputFields', 'outputFields', 'logs']), configurationDraftMixin(vm => ({ form: vm.form, inputValidationConfigMap: vm.inputValidationConfigMap })), varPickerMixin, workspaceTabTitleMixin(vm => vm.form.experimentName)],
   computed: {
+    displayedExperiment() { return this.detailVersion?.snapshot || this.form },
+    actionBusy() { return this.configurationBaseline === null || this.refreshing || this.saving || this.compiling || this.publishing },
+    actionPermissions() {
+      const action = this.form.id ? 'experiment:edit' : 'experiment:create'
+      const scope = this.form.scope === 'GLOBAL' || this.form.projectId
+        ? { projectId: this.form.projectId, scope: this.form.scope } : {}
+      const edit = { code: action, ...scope }
+      return {
+        check: edit, save: edit, compile: { allOf: [action, 'rule:view'], ...scope },
+        publish: { allOf: [action, 'experiment:submit', 'approval:submit'], ...scope },
+        test: { allOf: ['experiment:edit', 'rule:view'], ...scope },
+      }
+    },
+    actionTitles() {
+      return {
+        check: '检查当前实验配置', compile: '编译当前分流条件并核对执行规则', save: '保存工作区草稿',
+        publish: this.submitted ? '已提交发布审批' : '提交已保存的草稿进行发布审批',
+        test: this.form.id && this.workspaceDraft?.action !== 'CREATE' ? '离线测试当前生产版本' : '首次发布后可离线测试',
+      }
+    },
     canCreateGlobal() { return hasPermission('experiment:edit', { scope: 'GLOBAL' }) },
     editorFunctions() {
       return this.$data.projectFunctions || []
@@ -1027,12 +1081,23 @@ export default {
     await this.loadDetail()
     await this.loadLogs()
   },
-  activated() {
-    if (this.isCreateMode && this.form.id) this.initializeNewExperiment()
+  async activated() {
+    if (this.isCreateMode && this.form.id) return this.initializeNewExperiment()
+    // 从审批页切回缓存的详情时，已生效的 CREATE 草稿不能继续禁用测试。
+    if (!this.submitted || this.actionBusy || this.configurationHasUnsavedChanges || this.detailVersion) return
+    this.refreshing = true
+    try {
+      await this.loadDetail()
+      this.submitted = false
+    } finally { this.refreshing = false }
   },
   methods: {
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     async initializeNewExperiment() {
+      this.detailVersion = null
+      this.workspaceDraft = null
+      this.productionProjectId = null
+      this.submitted = false
       this.form = this.emptyForm()
       this.ruleVersionFields = {}
       this.inputValidationConfigMap = {}
@@ -1132,11 +1197,15 @@ export default {
     },
     async loadDetail() {
       const res = await getExperiment(this.experimentId)
-        if (res.data?.id && hasPermission('experiment:edit')) res.data = await editableResource('EXPERIMENT', res.data.id, res.data)
-      const data = res.data || {}
+      this.productionProjectId = res.data?.projectId
+      this.workspaceDraft = res.data?.id && hasPermission('experiment:edit', res.data)
+        ? (await getWorkspaceDraft('EXPERIMENT', res.data.id))?.data : null
+      const snapshot = this.workspaceDraft?.draftSnapshotJson
+      const data = snapshot ? parseMetadataResponse(snapshot) : res.data || {}
       this.form = {
         ...this.emptyForm(),
         ...JSON.parse(JSON.stringify(data)),
+        id: res.data.id,
         scope: normalizeProjectId(data.projectId) ? 'PROJECT' : 'GLOBAL',
         routingErrorPolicy: data.routingErrorPolicy || 'FALLBACK',
         requestKeyOperand: this.parseRequestKeyOperand(data.requestKeyPath),
@@ -1414,69 +1483,122 @@ export default {
       }
       this.form.groups = this.form.groups.filter((group) => !isTarget(group))
     },
-    handleSave() {
-      return new Promise((resolve) => {
-        this.$refs.form.validate(async (valid) => {
-          if (!valid) return resolve(false)
-          if (this.skipUnchangedConfiguration(this.form.id)) return resolve(true)
-          if (this.ruleCatalogState === 'error' || this.ruleCatalogState === 'loading') {
-            this.$message.error('请等执行规则目录加载成功后再保存')
-            return resolve(false)
-          }
-          if (this.form.scope === 'GLOBAL') {
-            const available = new Set(this.rulesForProject.filter(rule => !rule.disabled).map(rule => String(rule.id)))
-            const missing = this.form.groups.find(group => group.ruleId != null && !available.has(String(group.ruleId)))
-            if (missing) {
-              this.$message.error('分组 ' + missing.groupCode + ' 的执行规则不可用，请重新选择已发布的全局规则')
-              return resolve(false)
-            }
-          }
-          for (const group of this.form.groups) {
-            if (!this.isConditionModeForGroup(group) || this.isFallbackGroup(group) || !group.conditionConfig) continue
-            const error = this.conditionError(group)
-            if (error) {
-              this.$message.error('分组 ' + group.groupCode + '：' + error)
-              return resolve(false)
-            }
-          }
-          if (this.form.requestKeyOperand) {
-            const operandErrors = validateOperand(this.form.requestKeyOperand, {
-              allowedKinds: this.requestKeyKinds,
-            })
-            if (operandErrors.length) {
-              this.$message.error('请求键：' + operandErrors[0].message)
-              return resolve(false)
-            }
-          }
-          this.saving = true
-          const submittedFingerprint = this.configurationFingerprint
-          try {
-            const data = { ...this.form, groups: this.prepareGroupsForSave() }
-            delete data.scope
-            if (this.form.scope === 'GLOBAL') {
-              data.projectId = null
-              data.projectCode = ''
-            }
-            data.inputValidationConfig = JSON.stringify(this.prepareInputValidationConfig())
-            data.requestKeyPath = data.requestKeyOperand
-              ? JSON.stringify(data.requestKeyOperand)
-              : ''
-            delete data.requestKeyOperand
-            const res = await saveExperiment(data)
-            await completeResourceChange(this, res)
-            this.markConfigurationSaved(submittedFingerprint)
-            if (!this.form.id && res.data?.resourceId) {
-              this.form.id = res.data.resourceId
-              await this.$router.replace('/experiment/detail/' + this.form.id)
-            }
-            resolve(true)
-          } catch {
-            resolve(false)
-          } finally {
-            this.saving = false
-          }
+    ruleName(id) {
+      const rule = this.rulesForProject.find(item => String(item.id) === String(id))
+      return rule?.ruleName || rule?.ruleCode || '#' + id
+    },
+    // 保存允许暂存尚未配齐的组。检查、编译和发布要求可执行的完整配置。
+    async validateEditor(strict) {
+      if (this.detailVersion || this.actionBusy) return false
+      const valid = await new Promise(resolve => this.$refs.form.validate(resolve))
+      if (!valid) return false
+      let error = ''
+      if (this.ruleCatalogState !== 'ready') error = '请等执行规则目录加载成功后再操作'
+      if (!error && strict) error = this.validateGroups()
+      if (!error && (strict || this.form.scope === 'GLOBAL')) {
+        const available = new Set(this.rulesForProject.filter(rule => !rule.disabled).map(rule => String(rule.id)))
+        const missing = this.form.groups.find(group => group.ruleId != null && !available.has(String(group.ruleId)))
+        if (missing) error = '分组 ' + missing.groupCode + ' 的执行规则不可用，请重新选择已发布的规则'
+      }
+      if (!error && !strict) {
+        for (const group of this.form.groups) {
+          if (!this.isConditionModeForGroup(group) || this.isFallbackGroup(group) || !group.conditionConfig) continue
+          const issue = this.conditionError(group)
+          if (issue) { error = '分组 ' + group.groupCode + '：' + issue; break }
+        }
+      }
+      if (!error && this.form.requestKeyOperand) {
+        const issues = validateOperand(this.form.requestKeyOperand, { allowedKinds: this.requestKeyKinds })
+        if (issues.length) error = '请求键：' + issues[0].message
+      }
+      if (error) this.$message.error(error)
+      return !error && !this.detailVersion && !this.actionBusy
+    },
+    experimentPayload() {
+      const data = { ...this.form, groups: this.prepareGroupsForSave() }
+      delete data.scope
+      if (this.form.scope === 'GLOBAL') {
+        data.projectId = null
+        data.projectCode = ''
+      }
+      data.inputValidationConfig = JSON.stringify(this.prepareInputValidationConfig())
+      data.requestKeyPath = data.requestKeyOperand ? JSON.stringify(data.requestKeyOperand) : ''
+      delete data.requestKeyOperand
+      return data
+    },
+    async handleCheck() {
+      if (await this.validateEditor(true)) this.$message.success('实验配置检查通过')
+    },
+    async handleCompile() {
+      if (!await this.validateEditor(true)) return
+      const fingerprint = this.configurationFingerprint
+      this.compiling = true
+      try {
+        const { data } = await compileExperiment(this.experimentPayload())
+        if (fingerprint !== this.configurationFingerprint) throw new Error('实验配置已变化，请重新编译')
+        if (!Array.isArray(data) || !data.length) throw new Error('未返回分组编译结果')
+        this.compiledGroups = data
+        this.compileVisible = true
+      } catch (error) {
+        if (!error.requestErrorNotified) this.$message.error(error.message || '实验编译失败')
+      } finally { this.compiling = false }
+    },
+    async handleSave() {
+      if (!await this.validateEditor(false)) return false
+      if (this.skipUnchangedConfiguration(this.form.id)) return true
+      this.saving = true
+      const submittedFingerprint = this.configurationFingerprint
+      try {
+        const res = await saveExperiment(this.experimentPayload())
+        this.workspaceDraft = res.data
+        this.submitted = false
+        await completeResourceChange(this, res)
+        this.markConfigurationSaved(submittedFingerprint)
+        if (!this.form.id && res.data?.resourceId) {
+          this.form.id = res.data.resourceId
+          await this.$router.replace('/experiment/detail/' + this.form.id)
+        }
+        return true
+      } catch (error) {
+        if (!error.requestErrorNotified) this.$message.error(error.message || '实验草稿保存失败')
+        return false
+      } finally { this.saving = false }
+    },
+    async handlePublish() {
+      if (this.submitted || !this.form.id || !await this.validateEditor(true)) return
+      const draft = this.workspaceDraft
+      if (this.configurationHasUnsavedChanges || !draft?.id || !draft.snapshotDigest || draft.status !== 'EDITING'
+        || !['CREATE', 'UPDATE', 'RESTORE', 'ENABLE'].includes(draft.action)) {
+        this.$message.warning('请先保存当前修改，再提交发布审批')
+        return
+      }
+      this.publishing = true
+      try {
+        const { data } = await preflightGovernanceRequest(draft.id)
+        if (data?.valid !== true) throw new Error(data?.errors?.map(issue => issue.message).join('；') || '实验发布前检查未通过')
+        if (this.configurationHasUnsavedChanges) throw new Error('配置已变化，请保存后重新发布')
+        await this.$confirm('提交实验“' + this.form.experimentName + '”的已保存草稿？审批通过后才会生效。', '提交发布审批', {
+          confirmButtonText: '提交审批', cancelButtonText: '取消',
         })
-      })
+        if (this.configurationHasUnsavedChanges || this.workspaceDraft !== draft) throw new Error('草稿已变化，请重新检查后发布')
+        await submitGovernanceRequest(draft.id, '提交分流实验发布审批', draft.snapshotDigest)
+        this.submitted = true
+        this.$message.success('分流实验已提交发布审批')
+      } catch (error) {
+        if (error !== 'cancel' && error !== 'close' && !error.requestErrorNotified) this.$message.error(error.message || '提交发布审批失败')
+      } finally { this.publishing = false }
+    },
+    async handleTest() {
+      if (this.actionBusy || !this.form.id || (this.detailVersion && !this.detailVersion.testable)) return
+      if (!this.detailVersion && this.workspaceDraft?.action === 'CREATE') return
+      if (!this.detailVersion && (this.workspaceDraft || this.configurationHasUnsavedChanges)) {
+        try {
+          await this.$confirm('离线测试将使用当前已发布的实验版本，草稿和未保存的修改不参与本次测试。', '确认测试版本', {
+            confirmButtonText: '测试生产版本', cancelButtonText: '取消',
+          })
+        } catch { return }
+      }
+      return this.$router.push(experimentTestLocation({ id: this.form.id, projectId: this.productionProjectId }, this.detailVersion?.row.id))
     },
     validateGroups() {
       for (const group of this.form.groups) {
@@ -1531,12 +1653,12 @@ export default {
       return ''
     },
     findDuplicateGroupCode() {
-      const seen = {}
+      const seen = new Set()
       for (const group of this.form.groups) {
         const code = group.groupCode
         if (!code) continue
-        if (seen[code]) return code
-        seen[code] = true
+        if (seen.has(code)) return code
+        seen.add(code)
       }
       return ''
     },
