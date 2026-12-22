@@ -18,7 +18,7 @@
       <el-tag v-if="dirty" size="small" type="warning">{{ changes.length }} 项待保存</el-tag>
       <button v-if="dirty" type="button" class="tool" :disabled="saving" @click="discard">放弃本地修改</button>
       <el-button v-if="canWrite" type="primary" size="small" :disabled="!dirty || uploading" :loading="saving"
-        title="保存全部修改至草稿 (Ctrl+Shift+S)" @click="save">保存至草稿</el-button>
+        title="保存全部修改至草稿 (Ctrl+S)" @click="save">保存至草稿</el-button>
       <button type="button" class="tool file-fullscreen" :aria-pressed="fullscreen" @click="toggleFullscreen">
         <app-icon name="FullScreen" />{{ fullscreen ? '退出全屏' : '全屏' }}
       </button>
@@ -83,7 +83,7 @@
           <p v-if="reading" class="file-info" role="status">正在读取文件…</p>
           <python-package-editor v-else-if="textReady" ref="editor" :key="path" :tab="activeTab" :language="language"
             :value="buffer" :snippets="customSnippets" :fullscreen="fullscreen" :show-outline="fullscreen && sidebar"
-            :writable="canWrite" :read-only="!textEditable"
+            :writable="canWrite" :read-only="!textEditable" :has-source="hasPythonSource" @definition="goToDefinition"
             :modified="textEditable && pending[path]?.text !== undefined" :wrap="wrap" :minimap="minimap"
             @edit="editText" @diff="diffVisible = true" @ready="activeTab.model = $event" @outline="outline = $event"
             @toggle-wrap="wrap = !wrap" @toggle-minimap="minimap = !minimap" />
@@ -151,6 +151,7 @@ import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue
 import PythonSnippetLibrary from './PythonSnippetLibrary.vue'
 import { downloadPythonModelFile, readPythonModelFile, savePythonModelFiles, stagePythonModelFile } from '@/api/pythonModel'
 import { packageTree, plainPythonSnippet, pythonAdapter, pythonFileLanguage } from '@/utils/pythonEditor'
+import { followPythonDefinition } from '@/utils/pythonDefinition'
 import { hasPermission } from '@/security/permissionState'
 
 const status = { ADD_FILE: '新增', ADD_TEXT: '新增', REPLACE_FILE: '替换', REPLACE_TEXT: '修改', MOVE: '移动', REMOVE: '移除' }
@@ -185,13 +186,17 @@ export default {
       return [...files.values()]
     },
     matchingFiles() { return this.files.filter(file => file.path.toLowerCase().includes(this.filter.toLowerCase())) },
+    pythonSources() {
+      return new Map(this.files.filter(file => pythonFileLanguage(file.path) === 'python'
+        && (file.status ? this.pending[file.path]?.text !== undefined : file.size <= 524288))
+        .map(file => [file.path, file]))
+    },
     tree() { return packageTree(this.matchingFiles) },
     activeTab() { return this.tabs.find(tab => tab.path === this.path) },
     entryPath() {
       const module = (this.entrypoint || this.config.entrypoint)?.target?.split(':')[0]?.replaceAll('.', '/')
       if (!module) return ''
-      return [module + '.py', module + '/__init__.py'].find(path =>
-        this.files.some(file => file.path === path && file.size <= 524288 && !['MOVE', 'REMOVE'].includes(this.pending[path]?.op)))
+      return [module + '.py', module + '/__init__.py'].find(this.hasPythonSource)
     },
     selected() { return this.files.find(file => file.path === this.path) || null },
     language() { return pythonFileLanguage(this.path) || 'plaintext' },
@@ -230,7 +235,8 @@ export default {
       const command = event.ctrlKey || event.metaKey
       if (command && !event.shiftKey && !event.altKey && event.code === 'KeyB') this.sidebar = !this.sidebar
       else if (command && !event.shiftKey && !event.altKey && event.code === 'KeyP') this.focusSearch()
-      else if (command && event.shiftKey && !event.altKey && event.code === 'KeyS') this.save()
+      // 在共享 Monaco 的格式化快捷键之前处理。兼容原先的 Ctrl+Shift+S。
+      else if (command && !event.altKey && event.code === 'KeyS') this.save()
       else if (!command && event.altKey && event.code === 'KeyZ') this.wrap = !this.wrap
       else return
       event.preventDefault()
@@ -285,7 +291,44 @@ export default {
       this.pending = Object.create(null); this.originals = Object.create(null); this.entrypoint = null
       this.revision = null; this.operation = null; this.diffVisible = false; this.adapterVisible = false; this.uploadVisible = false; this.snippetsVisible = false
     },
-    async selectFile(path) {
+    hasPythonSource(path) { return this.pythonSources.has(path) },
+    async readText(file, request) {
+      const { path } = file
+      if (!Object.hasOwn(this.originals, path)) {
+        const { data } = await readPythonModelFile(this.modelId, this.draft?.id || null, this.version, path)
+        if (request !== this.request) return null
+        if (data?.path !== path || data?.sha256 !== file.sha256 || typeof data.text !== 'string') throw new Error('文件内容与所选修订不一致，请刷新')
+        this.originals[path] = data
+      }
+      return this.pending[path]?.text ?? this.originals[path].text
+    },
+    async goToDefinition(target) {
+      if (this.saving || this.uploading || !this.activeTab?.model) return
+      const request = ++this.request
+      const source = this.activeTab.model
+      const version = source.getVersionId()
+      const current = () => request === this.request && !this.saving && !this.uploading
+        && this.activeTab?.model === source && source.getVersionId() === version
+      try {
+        // 先验证目标，找不到定义或读取失败时保留当前标签与光标。
+        const location = await followPythonDefinition(target, path => {
+          const file = this.pythonSources.get(path)
+          if (!current() || !file) return null
+          return this.tabs.find(tab => tab.path === path)?.model || this.readText(file, request)
+        }, this.hasPythonSource)
+        if (!current()) return
+        if (!location || !this.hasPythonSource(location.path)) {
+          this.$message.info('当前模型包中未找到对应定义')
+          return
+        }
+        if (location.path === this.path) return this.$refs.editor?.jump(location)
+        if (!this.matchingFiles.some(file => file.path === location.path)) this.filter = ''
+        await this.selectFile(location.path, location)
+      } catch (cause) {
+        if (current()) this.error = cause.message || '读取函数定义失败'
+      }
+    },
+    async selectFile(path, definition = null) {
       const request = ++this.request
       if (path !== this.path) {
         this.rememberView()
@@ -296,14 +339,15 @@ export default {
       if (!file) return
       if (!this.activeTab) this.tabs.push(markRaw({ path }))
       for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) this.expanded.add(path.slice(0, i))
-      this.$nextTick(() => this.$refs.tabs?.querySelector('.active')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' }))
+      this.$nextTick(() => {
+        if (request !== this.request) return
+        this.$refs.tabs?.querySelector('.active')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+        if (definition) this.$refs.editor?.jump(definition)
+      })
       if (Object.hasOwn(this.originals, path) || file.status || !pythonFileLanguage(path) || file.size > 524288) return
       this.reading = true
       try {
-        const { data } = await readPythonModelFile(this.modelId, this.draft?.id || null, this.version, path)
-        if (request !== this.request) return
-        if (data?.path !== path || data?.sha256 !== file.sha256 || typeof data.text !== 'string') throw new Error('文件内容与所选修订不一致，请刷新')
-        this.originals[path] = data
+        await this.readText(file, request)
       } catch (cause) { if (request === this.request) this.error = cause.message || '读取文件失败' }
       finally { if (request === this.request) this.reading = false }
     },

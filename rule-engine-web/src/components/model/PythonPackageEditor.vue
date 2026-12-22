@@ -4,7 +4,7 @@
       <span class="file-path" :title="tab.path" dir="auto">{{ tab.path }}</span>
       <div class="editor-commands">
         <template v-if="python && writable">
-          <button type="button" :disabled="!editor || readOnly || formatting" title="格式化当前文件 (Ctrl+S / Shift+Alt+F)" @click="run('editor.action.formatDocument')">
+          <button type="button" :disabled="!editor || readOnly || formatting" title="格式化当前文件 (Shift+Alt+F)" @click="run('editor.action.formatDocument')">
             <app-icon :name="formatting ? 'Loading' : 'Finished'" />格式化
           </button>
           <button type="button" :disabled="!editor || readOnly" title="代码提示 (Ctrl+Space)" @click="run('editor.action.triggerSuggest')">
@@ -42,8 +42,8 @@
         <app-icon name="CircleClose" />第 {{ issue.lineNumber }} 行，第 {{ issue.column }} 列 · 语法错误
       </button>
       <span v-else-if="!editor" role="status">正在加载编辑器…</span>
-      <span v-else-if="!writable">只读</span>
-      <span v-else-if="python" class="shortcuts">Ctrl+S 格式化 · Ctrl+Shift+S 保存至草稿 · Ctrl+Space 补全</span>
+      <span v-else-if="!writable">只读<span v-if="python" class="shortcuts"> · Ctrl+单击 跳转定义</span></span>
+      <span v-else class="shortcuts">Ctrl+S 保存至草稿<template v-if="python"> · Shift+Alt+F 格式化 · Ctrl+单击 跳转定义 · Ctrl+Space 补全</template></span>
       <button v-if="editor" class="cursor-position" type="button" title="转到行 (Ctrl+G)" @click="run('editor.action.gotoLine')">
         第 {{ cursor.lineNumber }} 行，第 {{ cursor.column }} 列<span v-if="cursor.selected">（已选 {{ cursor.selected }}）</span>
       </button>
@@ -60,13 +60,15 @@ import AppIcon from '@/components/common/AppIcon.vue'
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import { pythonCompletions, pythonHover, pythonOutline, pythonSignatureHelp } from '@/utils/pythonIntelligence'
 import { pythonSnippets } from '@/utils/pythonEditor'
+import { pythonDefinitionLink } from '@/utils/pythonDefinition'
 
 const props = defineProps({
   tab: { type: Object, required: true }, language: { type: String, required: true },
   value: { type: String, required: true }, snippets: { type: Array, required: true },
+  hasSource: { type: Function, required: true },
   fullscreen: Boolean, showOutline: Boolean, writable: Boolean, readOnly: Boolean, modified: Boolean, wrap: Boolean, minimap: Boolean,
 })
-const emit = defineEmits(['edit', 'diff', 'ready', 'outline', 'toggle-wrap', 'toggle-minimap'])
+const emit = defineEmits(['edit', 'diff', 'ready', 'outline', 'toggle-wrap', 'toggle-minimap', 'definition'])
 const editor = shallowRef(null)
 const failed = ref(false)
 const formatting = ref(false)
@@ -146,6 +148,56 @@ async function format(model, options, token) {
 
 let outlineTimer
 const bindings = []
+function bindDefinitions(view, model, monaco) {
+  let pointer, pressed, link
+  let decorations = []
+  const modified = event => (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+  const resolve = position => position && pythonDefinitionLink(model, position, props.tab.path, props.hasSource)
+  function highlight(position) {
+    const next = resolve(position)
+    if (link?.from === next?.from && link?.to === next?.to) return
+    link = next
+    decorations = view.deltaDecorations(decorations, link ? [{
+      range: monaco.Range.fromPositions(model.getPositionAt(link.from), model.getPositionAt(link.to)),
+      options: { description: 'python-definition', inlineClassName: 'python-definition-link' },
+    }] : [])
+  }
+  function clear() {
+    pointer = pressed = null
+    highlight(null)
+  }
+  const position = target => target.type === monaco.editor.MouseTargetType.CONTENT_TEXT ? target.position : null
+  bindings.push(
+    view.onMouseMove(({ event, target }) => {
+      pointer = position(target)
+      highlight(modified(event) && !event.buttons ? pointer : null)
+    }),
+    view.onKeyDown(event => highlight(modified(event) && ['Control', 'Meta'].includes(event.browserEvent.key) ? pointer : null)),
+    view.onKeyUp(() => highlight(null)),
+    view.onMouseDown(({ event, target }) => {
+      pressed = modified(event) && event.leftButton ? position(target) : null
+    }),
+    view.onMouseUp(({ event, target }) => {
+      const click = pressed && event.leftButton && modified(event) && pressed.equals(position(target))
+      clear()
+      if (click) {
+        const ref = resolve(target.position)
+        if (ref) emit('definition', ref.target)
+      }
+    }),
+    view.onMouseLeave(clear), view.onDidBlurEditorWidget(clear), view.onDidChangeModelContent(clear),
+    view.addAction({
+      id: 'tianshu.python.definition', label: '转到定义', keybindings: [monaco.KeyCode.F12],
+      contextMenuGroupId: 'navigation', contextMenuOrder: 1,
+      run() {
+        const ref = resolve(view.getPosition())
+        if (ref) emit('definition', ref.target)
+        else ElMessage.info('当前模型包中未找到对应定义')
+      },
+    }),
+    { dispose: clear },
+  )
+}
 function ready(view) {
   const monaco = window.monaco
   const model = props.tab.model || monaco.editor.createModel(props.value, props.language)
@@ -161,6 +213,7 @@ function ready(view) {
   bindings.push(view.onDidChangeCursorSelection(trackCursor))
   if (props.fullscreen) view.focus()
   if (!python.value) return
+  bindDefinitions(view, model, monaco)
   const selector = { language: 'python', scheme: model.uri.scheme, pattern: model.uri.path }
   if (props.writable) {
     bindings.push(monaco.languages.registerDocumentFormattingEditProvider(selector, {
@@ -212,6 +265,7 @@ button { display: inline-flex; align-items: center; gap: 5px; font: inherit; bac
 button:disabled { opacity: .55; cursor: default; }
 button:not(:disabled):is(:hover, :focus-visible, [aria-pressed="true"]) { color: var(--tianshu-primary-text); background-color: var(--tianshu-bg-muted); }
 .package-editor :deep(.monaco-editor-container) { border: 0; border-radius: 0; font-variation-settings: normal; }
+.package-editor :deep(.python-definition-link) { cursor: pointer; color: var(--tianshu-primary-text); text-decoration: underline; text-underline-offset: 2px; }
 .python-files--fullscreen .package-editor :deep(.monaco-editor-container),
 .python-files--fullscreen .file-fallback { flex: 1; min-height: 160px; }
 .file-fallback :deep(textarea) { height: 100%; }

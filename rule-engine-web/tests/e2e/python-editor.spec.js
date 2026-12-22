@@ -5,24 +5,33 @@ const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const source = 'from tianshu import model\n\n@model\ndef predict(data):\n    return {"score":len(data)}\n'
 
-async function openFiles(page, { readOnly = false } = {}) {
+async function openFiles(page, { readOnly = false, sources = {}, onRead } = {}) {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const apiData = createDetailApiData()
-  const file = { path: 'entry.py', size: source.length, sha256: 'original' }
-  const other = { path: 'payload.py', size: 10, sha256: 'other' }
+  const texts = { 'entry.py': source, 'payload.py': 'value = 1\n', ...sources }
+  const entries = Object.entries(texts).map(([path, text]) => ({
+    path, size: text.length, sha256: path === 'entry.py' ? 'original' : 'original-' + path,
+  }))
   const model = { ...apiData.get('/api/rule/model/41'), modelFormat: 'PYTHON_PACKAGE',
-    modelConfig: { entrypoint: { kind: 'FUNCTION', target: 'entry:predict' }, files: [file, other], fileTreeDigest: 'tree' } }
+    modelConfig: { entrypoint: { kind: 'FUNCTION', target: 'entry:predict' }, files: entries, fileTreeDigest: 'tree' } }
   const draft = { id: 95, action: 'UPDATE', status: 'EDITING', snapshotDigest: 'revision', draftSnapshotJson: JSON.stringify(model) }
   apiData.set('/api/rule/model/41', model)
   apiData.set('/api/rule/model/41/runtime-status', {})
   apiData.set('/api/rule/governance/workspaces/MODEL/41', readOnly ? null : draft)
-  apiData.set('/api/rule/model/version/41/2/python-file', { ...file, text: source })
   const saved = []
-  apiData.set('/api/rule/model/draft/41/95/python-file', ({ url }) => url.searchParams.get('path') === other.path
-    ? { ...other, text: 'value = 1\n' } : { ...file, text: saved.at(-1)?.changes[0].text ?? source })
+  const reads = []
+  apiData.set(readOnly ? '/api/rule/model/version/41/2/python-file' : '/api/rule/model/draft/41/95/python-file', async ({ url }) => {
+    const path = url.searchParams.get('path')
+    reads.push(path)
+    const result = await onRead?.(path)
+    return result ?? { ...entries.find(file => file.path === path), text: texts[path] }
+  })
   apiData.set('POST /api/rule/model/draft/41/95/python-files', ({ request }) => {
     saved.push(request.postDataJSON())
-    file.sha256 = 'saved'
+    for (const change of saved.at(-1).changes) {
+      entries.find(file => file.path === change.path).sha256 = 'saved-' + change.path
+      texts[change.path] = change.text
+    }
     model.modelConfig.fileTreeDigest = 'new-tree'
     return { ...draft, snapshotDigest: 'saved-revision', draftSnapshotJson: JSON.stringify(model) }
   })
@@ -31,7 +40,7 @@ async function openFiles(page, { readOnly = false } = {}) {
   await page.getByRole('tab', { name: '文件与代码' }).click()
   const files = page.getByRole('region', { name: '模型文件与代码' })
   const editor = files.locator('.file-content .monaco-editor[role="code"]')
-  return { files, editor, saved, assertClean }
+  return { files, editor, saved, reads, assertClean }
 }
 
 test('Python 模型先全屏再打开文件，编辑器填满工作区且切换后保留编辑', async ({ page }) => {
@@ -121,7 +130,7 @@ test('全屏内语法错误保留原文，修复后格式化并显式保存草�
   await page.keyboard.press('Control+a')
   await page.keyboard.insertText('def predict(x):return x+1')
   await expect(files.locator('.syntax-issue')).toHaveCount(0)
-  await page.keyboard.press('Control+s')
+  await page.keyboard.press('Shift+Alt+f')
   await expect(editor).toContainText('return x + 1')
   expect(saved).toHaveLength(0)
   const uri = await editor.getAttribute('data-uri')
@@ -282,5 +291,136 @@ test('只读版本可浏览大纲、跳转行与切换缩略图，不能格式�
   await button(files, '退出全屏').click()
   await expect(editor.locator('.minimap')).toBeHidden()
   expect(saved).toHaveLength(0)
+  assertClean()
+})
+
+test('Ctrl+S 原样保存全部修改至草稿，格式化快捷键只编辑当前文件', async ({ page }) => {
+  const { files, editor, saved, assertClean } = await openFiles(page)
+  await files.locator('.file-tree').getByText('entry.py').click()
+  await editor.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('def predict(x):return x+1')
+  await page.keyboard.press('Shift+Alt+f')
+  await expect(editor).toContainText('return x + 1')
+  expect(saved).toHaveLength(0)
+  await files.locator('.file-tree').getByText('payload.py').click()
+  await editor.click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('score=1+2')
+  await page.keyboard.press('Control+s')
+  await expect.poll(() => saved.length).toBe(1)
+  expect(saved[0].changes).toMatchObject([
+    { path: 'entry.py', text: 'def predict(x):\n    return x + 1\n' },
+    { path: 'payload.py', text: 'score=1+2' },
+  ])
+  await expect(button(files, '保存至草稿')).toBeDisabled()
+  await expect(editor).toContainText('score=1+2')
+  assertClean()
+})
+
+const code = {
+  'entry.py': 'from executor.score import evaluate as calculate\n\ndef local(data):\n    return data\n\ndef predict(data):\n    return calculate(local(data))\n',
+  'executor/score.py': 'from . import helpers as h\n\ndef evaluate(data):\n    return h.normalize(data)\n',
+  'executor/helpers.py': '# 嵌套模块\n\ndef normalize(data):\n    return float(data)\n',
+}
+
+test('Ctrl 点击按作用域和导入链定位，保留未保存的源文件和目标文件', async ({ page }) => {
+  const { files, editor, saved, reads, assertClean } = await openFiles(page, { sources: code })
+  await button(files, '全屏').click()
+  const cursor = files.locator('.cursor-position')
+  const word = name => editor.locator('.view-lines').getByText(name, { exact: true }).last()
+  await word('local').click({ modifiers: ['Control'] })
+  await expect(cursor).toContainText('第 3 行，第 5 列')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('# pending')
+  await page.keyboard.down('Control')
+  await word('calculate').hover()
+  await expect(editor.locator('.python-definition-link')).toHaveText('calculate')
+  expect(reads).toEqual(['entry.py'])
+  await word('calculate').click()
+  await page.keyboard.up('Control')
+  await expect(files.locator('.file-path')).toHaveText('executor/score.py')
+  await expect(cursor).toContainText('第 3 行，第 5 列')
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.press('Enter')
+  await button(files, '切换到 entry.py').click()
+  await expect(editor).toContainText('# pending')
+  await word('calculate').click({ modifiers: ['Control'] })
+  await expect(cursor).toContainText('第 4 行，第 5 列')
+  await editor.locator('.view-lines').getByText(/normalize/).hover()
+  await page.keyboard.down('Control')
+  await expect(editor.locator('.python-definition-link')).toHaveText('normalize')
+  await editor.locator('.python-definition-link').click()
+  await page.keyboard.up('Control')
+  await expect(files.locator('.file-path')).toHaveText('executor/helpers.py')
+  await expect(cursor).toContainText('第 3 行，第 5 列')
+  expect(reads).toEqual(['entry.py', 'executor/score.py', 'executor/helpers.py'])
+  await expect(files.getByText('2 项待保存')).toBeVisible()
+  expect(saved).toHaveLength(0)
+  assertClean()
+})
+
+test('只读模型从导入语句跳到同版本文件，Ctrl+S 不产生写请求', async ({ page }) => {
+  const { files, editor, saved, assertClean } = await openFiles(page, { sources: code, readOnly: true })
+  await files.locator('.file-tree').getByText('entry.py').click()
+  await editor.locator('.view-lines').getByText('evaluate', { exact: true }).click({ modifiers: ['Control'] })
+  await expect(files.locator('.file-path')).toHaveText('executor/score.py')
+  await expect(files.locator('.cursor-position')).toContainText('第 3 行，第 5 列')
+  await page.keyboard.press('Control+s')
+  await expect(button(files, '创建编辑草稿')).toBeVisible()
+  expect(saved).toHaveLength(0)
+  assertClean()
+})
+
+test('跨文件定义读取期间切换标签，迟到的响应不抢回焦点', async ({ page }) => {
+  let resume
+  const wait = new Promise(resolve => { resume = resolve })
+  const { files, editor, reads, assertClean } = await openFiles(page, {
+    sources: code, onRead: path => path === 'executor/score.py' ? wait : undefined,
+  })
+  await button(files, '全屏').click()
+  const response = page.waitForResponse(r => new URL(r.url()).searchParams.get('path') === 'executor/score.py')
+  await editor.locator('.view-lines').getByText('calculate', { exact: true }).last().click({ modifiers: ['Control'] })
+  await expect.poll(() => reads).toContain('executor/score.py')
+  await files.locator('.file-tree').getByText('payload.py').click()
+  await expect(editor).toContainText('value = 1')
+  resume()
+  await (await response).finished()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.insertText('# stay')
+  await expect(files.locator('.file-path')).toHaveText('payload.py')
+  await expect(editor).toContainText('# stay')
+  await expect(button(files, '切换到 executor/score.py')).toHaveCount(0)
+  assertClean()
+})
+
+test('F12 遇到目标摘要变化时保留当前修改，重新定位时重新读取文件', async ({ page }) => {
+  let mismatch = true
+  const { files, editor, reads, assertClean } = await openFiles(page, {
+    sources: code,
+    onRead(path) {
+      if (path === 'executor/score.py' && mismatch) {
+        mismatch = false
+        return { path, text: code[path], sha256: 'different-revision' }
+      }
+    },
+  })
+  await button(files, '全屏').click()
+  await editor.click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('# unsaved')
+  const call = editor.locator('.view-lines').getByText('calculate', { exact: true }).last()
+  await call.click()
+  expect(reads).toEqual(['entry.py'])
+  await page.keyboard.press('F12')
+  await expect(files.getByText('文件内容与所选修订不一致，请刷新')).toBeVisible()
+  await expect(editor).toContainText('# unsaved')
+  await expect(button(files, '切换到 executor/score.py')).toHaveCount(0)
+  await call.click()
+  await page.keyboard.press('F12')
+  await expect(files.locator('.file-path')).toHaveText('executor/score.py')
+  await expect(files.locator('.cursor-position')).toContainText('第 3 行，第 5 列')
+  expect(reads).toEqual(['entry.py', 'executor/score.py', 'executor/score.py'])
+  await expect(files.getByText('1 项待保存')).toBeVisible()
   assertClean()
 })
