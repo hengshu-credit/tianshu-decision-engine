@@ -289,7 +289,7 @@ public final class AiNativeMarket {
 
     /** 旧部署曾在同一版本号下发布过重复注册路由的代码，不能只检查 package.json。 */
     static boolean contextMatches(Path source, Path installed) throws IOException {
-        for (String name : List.of("package.json", "index.js", "client.js", "cordis.patch.yml")) {
+        for (String name : List.of("package.json", "index.js", "connector.js", "client.js", "cordis.patch.yml")) {
             Path expected = source.resolve(name);
             Path actual = installed.resolve(name);
             if (!Files.isRegularFile(expected) || !Files.isRegularFile(actual) || Files.mismatch(expected, actual) != -1L)

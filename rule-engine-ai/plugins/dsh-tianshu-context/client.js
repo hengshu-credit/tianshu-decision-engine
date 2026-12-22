@@ -103,6 +103,65 @@ window.__ModuleLoader__.load({
         }
         html.tianshu-dsh-context [data-composer-card] { border-color: var(--dsw-alias-border-l1) !important; }
         html.tianshu-dsh-context .tianshu-context-dialog { font-size: 13px; }
+        .ts-engine-connector {
+          display: grid; gap: 12px; min-width: 0;
+          color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 20px;
+        }
+        .ts-engine-connector h3 {
+          margin: 0; font-size: inherit; font-weight: 500; color: var(--dsw-alias-label-secondary);
+        }
+        .ts-engine-row, .ts-engine-actions, .ts-engine-title {
+          display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+        }
+        .ts-engine-row { gap: 10px 14px; padding-block: 8px; }
+        .ts-engine-icon {
+          display: grid; place-items: center; width: 48px; height: 48px; flex: none;
+          border-radius: var(--dsw-radius-lg); border: 1px solid var(--dsw-alias-border-l3);
+          color: var(--ts-picker-text);
+        }
+        .ts-engine-info { min-width: 0; flex: 1 1 215px; }
+        .ts-engine-info p, .ts-engine-connector small {
+          margin: 2px 0 0; font-size: 13px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere;
+        }
+        .ts-engine-title { font-weight: 500; gap: 4px 10px; }
+        .ts-engine-status { display: inline-flex; align-items: center; gap: 5px; font-weight: 400; font-size: 12px; }
+        .ts-engine-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+        .ts-engine-status[data-state="connected"]::before { background: var(--dsw-alias-state-success-primary, #16a34a); }
+        .ts-engine-status[data-state="disabled"] { color: var(--dsw-alias-label-tertiary); }
+        .ts-engine-status[data-state="failed"], .ts-engine-connector [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+        .ts-engine-actions { margin-inline-start: auto; }
+        @media (max-width: 560px) {
+          .ts-engine-actions { margin-inline-start: 0; }
+        }
+        .ts-engine-connector button, .ts-engine-connector input {
+          color: inherit; font: inherit; font-size: 13px; border: 1px solid var(--dsw-alias-border-l2);
+          border-radius: var(--dsw-radius-md); padding: 5px 11px; background: transparent;
+        }
+        .ts-engine-connector button, .ts-engine-connector summary { cursor: pointer; }
+        .ts-engine-connector button:not([role="switch"]):enabled:hover, .ts-engine-connector summary:hover { background: var(--dsw-alias-interactive-bg-hover); }
+        .ts-engine-connector :focus-visible { outline: 2px solid var(--ts-picker-text); outline-offset: 2px; }
+        .ts-engine-connector button:disabled { opacity: .5; cursor: not-allowed; }
+        .ts-engine-connector button[role="switch"] {
+          width: 36px; border-radius: 12px; padding: 3px; border: 0;
+          background: var(--dsw-alias-label-tertiary);
+        }
+        .ts-engine-connector button[role="switch"][aria-checked="true"] { background: var(--tianshu-button-primary-bg, var(--dsw-alias-brand-primary)); }
+        .ts-engine-connector [role="switch"]::before {
+          display: block; content: ''; width: 16px; height: 16px; border-radius: 50%;
+          background: var(--dsw-alias-bg-layer-1); box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
+        }
+        .ts-engine-connector [role="switch"][aria-checked="true"]::before { margin-inline-start: auto; background: var(--tianshu-button-primary-text); }
+        .ts-engine-details {
+          display: grid; gap: 10px; padding: 14px; min-width: 0;
+          border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);
+        }
+        .ts-engine-details input { min-width: 0; background: var(--dsw-alias-bg-layer-1); }
+        .ts-engine-tools { overflow: auto; max-height: min(390px, 44dvh); overscroll-behavior: contain; }
+        .ts-engine-tools details { border-top: 1px solid var(--dsw-alias-border-l1); padding: 4px; overflow-wrap: anywhere; }
+        .ts-engine-tools summary { padding: 7px 4px; }
+        .ts-engine-tools summary small { margin-inline-start: 10px; }
+        .ts-engine-tools p { margin: 5px 4px 9px; font-size: 13px; }
+        .ts-engine-tools ul { margin: 4px 0 8px; padding-inline-start: 20px; }
         html.tianshu-dsh-compact { --dsh-composer-card-max-width: 880px; --dsh-composer-text-max-height: 180px; }
         html.tianshu-dsh-context,
         html.tianshu-dsh-context body,
@@ -571,6 +630,162 @@ window.__ModuleLoader__.load({
       pending.delete(message.requestId)
       callback(message)
     })
+
+    const engineModes = {
+      read: '授权查询', inspect: '业务查询', draft: '草稿', create: '新建', check: '预检',
+      submit: '送审', review: '审批', test: '离线试算', trial: '模型试算', live: '生产联调',
+      export: '导出', import: '导入',
+    }
+
+    function EngineTools() {
+      const [tools, setTools] = useState(null)
+      const [scope, setScope] = useState(null)
+      const [query, setQuery] = useState('')
+      const [error, setError] = useState('')
+      useEffect(() => {
+        let active = true
+        requestHost('engine-catalog').then(result => {
+          if (!active) return
+          if (result.ok) {
+            setScope(result.scope)
+            setTools(result.tools)
+          }
+          else setError(result.error || '读取工具目录失败')
+        })
+        return () => { active = false }
+      }, [])
+      const term = query.trim().toLowerCase()
+      const exact = tools?.find(tool => tool.name === term)
+      const matches = exact ? [exact] : tools?.filter(tool =>
+        [tool.name, tool.description, tool.permission, engineModes[tool.mode]].join(' ').toLowerCase().includes(term))
+      return h('div', { className: 'ts-engine-details' },
+        h('small', null, scope && ('账户范围：' + (scope.projects === 'ALL' ? '全部项目' : scope.projects + ' 个授权项目') +
+          ' · ' + ({ NONE: '不可访问全局内容', READ: '全局只读', EDIT: '全局可编辑' })[scope.global] + '。'),
+        '工具按模块权限列出，调用时还会核验目标项目和资源权限。'),
+        error ? h('span', { role: 'alert' }, error) : !tools ? h('span', { role: 'status' }, '正在读取工具目录…') :
+          h(React.Fragment, null,
+            h('input', { type: 'search', value: query, placeholder: '搜索工具名、功能或权限', 'aria-label': '搜索天枢工具',
+              onChange: e => setQuery(e.target.value) }),
+            h('small', null, '显示 ' + matches.length + ' / ' + tools.length + ' 个业务工具'),
+            h('div', { className: 'ts-engine-tools' }, matches.map(tool =>
+              h('details', { key: tool.name },
+                h('summary', null, tool.name, h('small', null, engineModes[tool.mode] || tool.mode)),
+                h('p', null, tool.description),
+                h('p', null, '所需权限　', tool.permission?.split('|').join(' 或 ') || '按目标资源核验'),
+                tool.parameters.length ? h('ul', null, tool.parameters.map(param =>
+                  h('li', { key: param.key }, h('code', null, param.key), ' · ', param.type,
+                    param.required ? ' · 必填' : ' · 可选',
+                    param.description && param.description !== param.key ? '　' + param.description : ''))) : h('p', null, '无需参数'),
+              )))),
+      )
+    }
+
+    function EngineConnector({ remote }) {
+      const [settings, setSettings] = useState(null)
+      const [state, setState] = useState('connecting')
+      const [expanded, setExpanded] = useState(false)
+      const [busy, setBusy] = useState('')
+      const [message, setMessage] = useState('')
+      const [error, setError] = useState('')
+      const lifetime = React.useRef()
+      const enabled = settings?.value.engineEnabled === true
+      useEffect(() => {
+        const controller = new AbortController()
+        lifetime.current = controller
+        const stream = remote.$stream({
+          name: '天枢决策引擎 MCP', open: signal => remote.mcpManager.watch(signal),
+          ended: () => Error('连接状态已中断'),
+        })
+        async function follow() {
+          for await (const item of stream) {
+            const row = item.value.find(entry => entry.name === 'tianshu' && entry.configured)
+            setState(row?.status.state || 'disabled')
+            item.accept()
+          }
+        }
+        async function read() {
+          const result = await remote.settings.describe()
+          const config = result.ok && result.value.namespaces.find(n => n.ns === 'dsh-tianshu-context')
+          if (!config) throw Error('未能读取天枢连接器配置')
+          if (!controller.signal.aborted) setSettings(prior =>
+            prior && prior.revision > config.revision ? prior : config)
+        }
+        function unavailable() {
+          if (!controller.signal.aborted) setError('无法读取天枢连接器状态，请重新打开连接器页。')
+        }
+        const unsubscribe = remote.$on('settings/document-updated', ns => {
+          if (ns === 'dsh-tianshu-context') void read().catch(unavailable)
+        })
+        Promise.all([read(), follow()]).catch(unavailable)
+        return () => { unsubscribe(); controller.abort(); void stream.dispose() }
+      }, [remote])
+      useEffect(() => {
+        if (!enabled) { setExpanded(false); setMessage('') }
+      }, [enabled])
+      async function run(action) {
+        if (busy) return
+        setBusy(action); setMessage(''); setError('')
+        try {
+          if (action === 'toggle') {
+            const result = await remote.settings.mutate('dsh-tianshu-context',
+              [{ op: 'set', path: ['engineEnabled'], value: !enabled }], settings.revision)
+            if (!result.ok) throw Error('切换失败，配置可能已变化，请重新打开连接器页。')
+            setSettings(result.value)
+            setExpanded(false)
+          } else {
+            const result = await remote.mcpManager.probe('tianshu', lifetime.current.signal)
+            const probe = result.ok && result.value
+            if (!probe?.ok || probe.serverInfo?.name !== 'tianshu' ||
+                !['engine_catalog', 'engine'].every(name => probe.toolNames.includes(name))) {
+              throw Error('连接测试失败，请检查当前登录会话和天枢服务。')
+            }
+            setMessage('连接成功，工具发现正常，耗时 ' + probe.durationMs + ' ms')
+          }
+        } catch (failure) {
+          if (!lifetime.current.signal.aborted) setError(failure.message || '连接器操作失败')
+        } finally { setBusy('') }
+      }
+      const status = !settings ? '读取中' : !enabled ? '已停用' :
+        ({ connected: '已连接', connecting: '连接中', reconnecting: '重连中', failed: '连接失败' })[state] || '未连接'
+      return h('section', { className: 'ts-engine-connector', 'aria-label': '天枢内置连接器' },
+        h('h3', null, '内置连接器'),
+        h('div', { className: 'ts-engine-row' },
+          h('span', { className: 'ts-engine-icon', 'aria-hidden': true },
+            h('svg', { viewBox: '0 0 32 32', width: 32, height: 32, fill: 'none', stroke: 'currentColor', strokeWidth: 2 },
+              h('path', { d: 'M8 12v8M12 7h8M11 22l10-12M24 12v8' }),
+              ...[[8,7],[24,7],[8,25],[24,25]].map(([cx,cy]) => h('circle',{ key: cx+'-'+cy,cx,cy,r:4 })))),
+          h('div', { className: 'ts-engine-info' },
+            h('div', { className: 'ts-engine-title' }, '天枢决策引擎 MCP',
+              h('span', { className: 'ts-engine-status', role: 'status', 'data-state': enabled ? state : 'disabled' }, status)),
+            h('p', null, '查询项目与规则、配置草稿、预检和离线试算。')),
+          h('div', { className: 'ts-engine-actions' },
+            h('button', { type: 'button', disabled: !enabled, 'aria-expanded': expanded,
+              onClick: () => setExpanded(!expanded) }, expanded ? '收起工具' : '查看工具'),
+            h('button', { type: 'button', disabled: !enabled || !!busy, onClick: () => run('probe') },
+              busy === 'probe' ? '测试中…' : '测试连接'),
+            h('button', { type: 'button', role: 'switch', 'aria-checked': enabled, 'aria-label': '启用天枢决策引擎 MCP',
+              disabled: !settings || !!busy, onClick: () => run('toggle') }))),
+        error && h('span', { role: 'alert' }, error),
+        message && h('span', { role: 'status' }, message),
+        enabled && expanded && h(EngineTools),
+      )
+    }
+
+    // connectors.custom 是官方单槽，保留其原有表单。通过列表页的 actions 槽管理同生命周期的内置区域。
+    function ConnectorSection({ remote }) {
+      const anchor = React.useRef(null)
+      const [container, setContainer] = useState(null)
+      React.useLayoutEffect(() => {
+        const tab = anchor.current?.closest('[data-connectors]')
+        if (!tab) return
+        const node = document.createElement('div')
+        tab.insertBefore(node, tab.querySelector(':scope > [data-slot="connectors.custom"]'))
+        setContainer(node)
+        return () => node.remove()
+      }, [])
+      return h(React.Fragment, null, h('span', { hidden: true, ref: anchor }),
+        container && ReactDOM.createPortal(h(EngineConnector, { remote }), container))
+    }
 
     function notice(inputActions, text, level = 'info') {
       inputActions?.notify?.(level, text)
@@ -1663,6 +1878,14 @@ window.__ModuleLoader__.load({
         runtime = ctx
         registerMessageTags(ctx)
         installUiCustomization()
+        if (ReactDOM?.createPortal && window.parent !== window) {
+          ctx.inject(['remote.settings', 'remote.mcpManager'], scope => {
+            scope.slots.inject('connectors.actions', () => scope.slots.register({
+              name: 'connectors.actions', id: 'tianshu-connector', order: 10,
+              inject: () => ({ remote: scope.remote }),
+            }, ConnectorSection))
+          })
+        }
         // 原生下拉展开后由 option 接收按键。保留浏览器的取消动作，避免同时关闭设置弹窗。
         ctx.effect(() => {
           const keepPickerEscape = event => {

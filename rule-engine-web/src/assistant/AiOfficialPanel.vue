@@ -41,6 +41,7 @@ import { assistant } from './session'
 import { clearQuote, pendingQuotes } from './nativeContext'
 import { engineFontFace } from '@/system/engineFont'
 import { aiNativePluginMarket } from '@/api/assistant'
+import { getCurrentUser } from '@/security/permissionState'
 
 const props = defineProps({ full: Boolean, fallbackOnError: Boolean })
 const emit = defineEmits(['close', 'unavailable'])
@@ -140,6 +141,10 @@ function onContextMessage(event) {
   const message = event.data
   if (!message || message.channel !== 'tianshu-dsh-context') return
   if (event.source !== frame.value?.contentWindow || event.origin !== nativeOrigin()) return
+  if (message.type === 'engine-catalog' && typeof message.requestId === 'string') {
+    void sendEngineCatalog(event.source, event.origin, message.requestId)
+    return
+  }
   if (message.type === 'consumed') return clearQuote(message.requestId, assistant().key)
   if (message.type === 'ready') {
     syncThemeToNative()
@@ -161,6 +166,34 @@ function onContextMessage(event) {
       },
     },
   }))
+}
+
+// 只向发起请求的当前工作台返回可见工具元数据。服务地址、凭据、执行参数均不由 iframe 指定。
+async function sendEngineCatalog(target, origin, requestId) {
+  const owner = assistant().key
+  const signal = actions?.signal
+  const reply = { channel: 'tianshu-dsh-context', requestId, ok: false }
+  try {
+    const { engineService, mcpRequest } = await import('./mcp')
+    const tools = await mcpRequest(engineService, '', signal)
+    const user = getCurrentUser()
+    if (user) reply.scope = {
+      projects: user.projectAccessMode === 'SELECTED' ? user.projectIds.length : 'ALL',
+      global: !user.globalAccessible ? 'NONE' : user.globalEditable ? 'EDIT' : 'READ',
+    }
+    reply.tools = tools.map(({ name, description, inputSchema, _meta }) => ({
+      name, description, mode: _meta?.['tianshu/mode'], permission: _meta?.['tianshu/permission'],
+      parameters: Object.entries(inputSchema?.properties || {}).map(([key, spec]) => ({
+        key, type: spec.type, description: spec.description, required: inputSchema.required?.includes(key),
+      })),
+    }))
+    reply.ok = true
+  } catch {
+    reply.error = '无法读取当前账户的工具，请检查登录状态和权限。'
+  }
+  if (!signal?.aborted && owner === assistant().key && target === frame.value?.contentWindow && origin === nativeOrigin()) {
+    target.postMessage(reply, origin)
+  }
 }
 
 function readThemeVars(element) {

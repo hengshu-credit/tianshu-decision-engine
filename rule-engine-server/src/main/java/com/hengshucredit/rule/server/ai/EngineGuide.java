@@ -130,7 +130,7 @@ final class EngineGuide {
                     "annotations", Map.of("readOnlyHint",Set.of("read","inspect").contains(mode),"destructiveHint",Set.of("prepare_delete","prepare_review","prepare_live","prepare_resume_import").contains(name)),
                     "inputSchema",Map.of("type","object","properties",properties,"required",required,
                             "additionalProperties",false,"examples",List.of(example)),
-                    "_meta", Map.of("tianshu/mode",mode));
+                    "_meta", Map.of("tianshu/mode",mode, "tianshu/permission",permission));
         }
 
         private boolean runId() {
@@ -154,7 +154,8 @@ final class EngineGuide {
                 case "fields","settings","python","testInput","inputSchema","outputSchema","version","start" -> false;
                 case "page","offset","keyword","eventId","direction","depth","matchTime","itemTypes",
                      "matchMode","occurredAt","eventIds","module","orderId","startTime",
-                     "endTime","limit","ruleCode","modelType","source","targetRefId" -> false;
+                     "endTime","limit","source","targetRefId" -> false;
+                case "ruleCode","modelType" -> name.equals("prepare_rule");
                 default -> true;
             };
         }

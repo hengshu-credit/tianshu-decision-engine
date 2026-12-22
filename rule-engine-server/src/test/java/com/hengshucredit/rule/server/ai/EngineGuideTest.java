@@ -8,6 +8,20 @@ import java.util.*;
 import static org.junit.Assert.*;
 
 public class EngineGuideTest {
+    @Test public void connectorReportsPermissionsAndDistinguishesCreateFromOptionalFilters() {
+        var create = EngineGuide.BOOK.tools().stream().filter(t -> t.name().equals("prepare_rule")).findFirst().orElseThrow();
+        var schema = EngineGuide.JSON.valueToTree(create.schema());
+        assertEquals("rule:create", schema.path("_meta").path("tianshu/permission").asText());
+        assertEquals("create", schema.path("_meta").path("tianshu/mode").asText());
+        assertArrayEquals(new String[]{"projectId", "ruleCode", "ruleName", "modelType"},
+                EngineGuide.JSON.convertValue(schema.at("/inputSchema/required"), String[].class));
+        var input = EngineGuide.JSON.createObjectNode().put("projectId","9").put("ruleName","新规则");
+        assertThrows(EngineGuide.ArgumentError.class, () -> create.arguments(input));
+        input.put("ruleCode","Rating");
+        assertThrows(EngineGuide.ArgumentError.class, () -> create.arguments(input));
+        assertEquals("SCORE_ADV", create.arguments(input.put("modelType","SCORE_ADV")).path("modelType").asText());
+    }
+
     @Test public void registryAndPromptFollowAccountPermissions(){
         var scope=new ConsoleProjectAccess.Scope(2L,Set.of(1L),Set.of(AiController.USE,"rule:view","lineage:view"));
         var names=EngineGuide.visible(scope).stream().map(EngineGuide.Tool::name).toList();

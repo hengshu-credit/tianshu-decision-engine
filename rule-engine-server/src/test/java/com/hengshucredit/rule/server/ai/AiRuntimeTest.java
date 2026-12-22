@@ -108,7 +108,7 @@ public class AiRuntimeTest {
     @Test public void samePluginVersionCannotMaskAnObsoleteRouteRegistration() throws Exception {
         var source = root.newFolder("runtime").toPath();
         var installed = root.newFolder("installed").toPath();
-        for (String name : java.util.List.of("package.json", "index.js", "client.js", "cordis.patch.yml")) {
+        for (String name : java.util.List.of("package.json", "index.js", "connector.js", "client.js", "cordis.patch.yml")) {
             Files.writeString(source.resolve(name), name);
             Files.copy(source.resolve(name), installed.resolve(name));
         }
@@ -116,6 +116,10 @@ public class AiRuntimeTest {
         Files.writeString(installed.resolve("index.js"), "ctx.connection.fetch.register({path:'/api/tianshu-sftp'})");
         assertFalse(AiNativeMarket.contextMatches(source, installed));
         Files.copy(source.resolve("index.js"), installed.resolve("index.js"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.delete(installed.resolve("connector.js"));
+        assertFalse(AiNativeMarket.contextMatches(source, installed));
+        Files.copy(source.resolve("connector.js"), installed.resolve("connector.js"));
+        assertTrue(AiNativeMarket.contextMatches(source, installed));
         Files.delete(installed.resolve("client.js"));
         assertFalse(AiNativeMarket.contextMatches(source, installed));
     }

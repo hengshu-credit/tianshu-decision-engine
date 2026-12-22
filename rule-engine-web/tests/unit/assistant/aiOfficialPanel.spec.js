@@ -4,9 +4,14 @@ import AiOfficialPanel from '@/assistant/AiOfficialPanel.vue'
 const api = vi.hoisted(() => ({
   aiNativePluginMarket: vi.fn(),
   stopAiNativePluginMarket: vi.fn(),
+  mcpRequest: vi.fn(),
+  engineService: Object.freeze({ name: '天枢 MCP' }),
+  identity: { key: 'user-7-1' },
 }))
 
 vi.mock('@/api/assistant', () => api)
+vi.mock('@/assistant/mcp', () => ({ mcpRequest: api.mcpRequest, engineService: api.engineService }))
+vi.mock('@/assistant/session', () => ({ assistant: () => api.identity }))
 
 describe('AiOfficialPanel', () => {
   beforeEach(() => {
@@ -22,6 +27,50 @@ describe('AiOfficialPanel', () => {
     wrapper.unmount()
 
     expect(api.stopAiNativePluginMarket).not.toHaveBeenCalled()
+  })
+
+  test('内置连接器只读当前账户的工具元数据，拒绝外来窗口、地址注入及切换账户后的迟到响应', async () => {
+    const wrapper = mount(AiOfficialPanel)
+    await flushPromises()
+    const frame = wrapper.get('iframe').element
+    const sender = { postMessage: vi.fn() }
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: sender })
+    const origin = 'https://harness.example.test'
+    const request = (source, from) => window.dispatchEvent(new MessageEvent('message', {
+      source, origin: from, data: { channel: 'tianshu-dsh-context', type: 'engine-catalog',
+        requestId: 'req', url: 'https://untrusted.example', tool: 'prepare_delete' },
+    }))
+    try {
+      request(window, origin)
+      request(sender, 'https://untrusted.example')
+      await flushPromises()
+      expect(api.mcpRequest).not.toHaveBeenCalled()
+      api.mcpRequest.mockResolvedValueOnce([{ name: 'rule_revision', description: '读取修订',
+        _meta: { 'tianshu/mode': 'read', 'tianshu/permission': 'rule:view', extra: 'excluded' },
+        inputSchema: { properties: { ruleId: { type: 'string', description: '规则主键' } },
+          required: ['ruleId'], examples: [{ private: 'excluded' }] },
+      }])
+      request(sender, origin)
+      await vi.waitFor(() => expect(sender.postMessage).toHaveBeenCalledTimes(1))
+      expect(api.mcpRequest).toHaveBeenCalledWith(api.engineService, '', expect.any(AbortSignal))
+      expect(sender.postMessage).toHaveBeenCalledWith({
+        channel: 'tianshu-dsh-context', requestId: 'req', ok: true, tools: [{
+          name: 'rule_revision', description: '读取修订', mode: 'read', permission: 'rule:view',
+          parameters: [{ key: 'ruleId', type: 'string', description: '规则主键', required: true }],
+        }],
+      }, origin)
+      const pending = Promise.withResolvers()
+      api.mcpRequest.mockReturnValueOnce(pending.promise)
+      request(sender, origin)
+      await vi.waitFor(() => expect(api.mcpRequest).toHaveBeenCalledTimes(2))
+      api.identity.key = 'user-8-1'
+      pending.resolve([])
+      await flushPromises()
+      expect(sender.postMessage).toHaveBeenCalledTimes(1)
+    } finally {
+      api.identity.key = 'user-7-1'
+      wrapper.unmount()
+    }
   })
 
   test('新窗口由天枢工作台重新获取当前账户的 Harness 地址，不传递原生令牌', async () => {

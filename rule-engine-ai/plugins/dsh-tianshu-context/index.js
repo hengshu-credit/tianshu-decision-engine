@@ -1,6 +1,10 @@
 import { approveEscalation } from '@deepseek-ai/dsh-sandbox'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { setTimeout as sleep } from 'node:timers/promises'
+import z from '@deepseek-ai/schemastery'
+import { engineName, mountConnector } from './connector.js'
+
+export const Config = z.object({ engineEnabled: z.boolean().default(true).volatile() })
 
 const bridgeUrl = String(process.env.TIANSHU_AI_NATIVE_SFTP_URL || '').replace(/\/+$/u, '')
 const engineBridgeUrl = String(process.env.TIANSHU_AI_NATIVE_ENGINE_URL || bridgeUrl.replace(/\/native-sftp$/u, '/native-engine')).replace(/\/+$/u, '')
@@ -136,6 +140,37 @@ const engineCatalogTool = defineTool({
   },
 })
 
+async function queryEngine(args, signal) {
+  const call = { tool: args.tool, arguments: args.arguments || {} }
+  let result = await bridge('query', call, signal, engineBridgeUrl)
+  if (call.tool === 'transfer_plan' && args.waitSeconds > 0) {
+    const until = Date.now() + Math.min(180, args.waitSeconds) * 1000
+    while (!result.restricted && ['READY', 'STAGED'].includes(result.planStatus) && Date.now() < until) {
+      await sleep(Math.min(until - Date.now(), 6000), undefined, { signal })
+      result = await bridge('query', call, signal, engineBridgeUrl)
+    }
+  }
+  return result
+}
+
+async function completeEngine(ctx, args, exec, result) {
+  if (result.operation !== args.tool || result.executed !== false) return result
+  if (result.blocked) throw Error(result.blocked)
+  const call = { tool: args.tool, arguments: result.arguments || args.arguments || {} }
+  if (result.mode !== 'inspect') {
+    if (args.execute !== true) return result
+    const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
+    if (policy.mode === 'read-only') throw Error('当前会话为只读，仅允许查询与预检')
+    await approveEscalation({
+      requestedMode: 'danger-full-access', effectiveMode: policy.mode, subject: '天枢业务操作',
+      justification: '执行天枢操作 ' + call.tool + ' ' + JSON.stringify(call.arguments),
+    }, { approver: ctx.get('approval'), agent: exec.agent, callId: exec.callId,
+      toolName: exec.name || 'tianshu_engine', signal: exec.signal })
+  }
+  exec.signal.throwIfAborted()
+  return bridge('execute', call, exec.signal, engineBridgeUrl)
+}
+
 function engineTool(ctx) {
   return defineTool({
     name: 'tianshu_engine',
@@ -153,30 +188,7 @@ function engineTool(ctx) {
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args, exec) {
-      const call = { tool: args.tool, arguments: args.arguments || {} }
-      let result = await bridge('query', call, exec.signal, engineBridgeUrl)
-      if (call.tool === 'transfer_plan' && args.waitSeconds > 0) {
-        const until = Date.now() + Math.min(180, args.waitSeconds) * 1000
-        while (!result.restricted && ['READY', 'STAGED'].includes(result.planStatus) && Date.now() < until) {
-          await sleep(Math.min(until - Date.now(), 6000), undefined, { signal: exec.signal })
-          result = await bridge('query', call, exec.signal, engineBridgeUrl)
-        }
-      }
-      if (result.operation !== call.tool || result.executed !== false) return result
-      if (result.blocked) throw Error(result.blocked)
-      if (result.arguments) call.arguments = result.arguments
-      if (result.mode !== 'inspect') {
-        if (args.execute !== true) return result
-        const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
-        if (policy.mode === 'read-only') throw Error('当前会话为只读，仅允许查询与预检')
-        await approveEscalation({
-          requestedMode: 'danger-full-access', effectiveMode: policy.mode, subject: '天枢业务操作',
-          justification: '执行天枢操作 ' + call.tool + ' ' + JSON.stringify(call.arguments),
-        }, { approver: ctx.get('approval'), agent: exec.agent, callId: exec.callId,
-          toolName: 'tianshu_engine', signal: exec.signal })
-      }
-      exec.signal.throwIfAborted()
-      return bridge('execute', call, exec.signal, engineBridgeUrl)
+      return completeEngine(ctx, args, exec, await queryEngine(args, exec.signal))
     },
   })
 }
@@ -189,7 +201,7 @@ function pendingRuleCall(messages) {
   if (content?.length !== 1 || content[0]?.type !== 'text') return
   try {
     const item = JSON.parse(content[0].text)
-    if (item.kind !== 'tool-call' || item.name !== 'tianshu_engine' || item.role !== 'fact') return
+    if (item.kind !== 'tool-call' || !['tianshu_engine', engineName].includes(item.name) || item.role !== 'fact') return
     const { tool, arguments: args, execute } = JSON.parse(item.arguments)
     if (execute === true && ruleChecks.has(tool) && args && (tool === 'prepare_rule' || args.ruleId)) {
       return { tool, arguments: args }
@@ -217,8 +229,8 @@ async function* reviewRule(llm, request, call) {
   yield* llm.stream(Object.freeze(request))
 }
 
-export const inject = ['tools', 'sandboxPolicy']
-export function apply(ctx) {
+export const inject = ['tools', 'sandboxPolicy', 'mcpManager']
+export function apply(ctx, config) {
   // 重新分发冻结请求时仅补充事实，保持审核策略、最后一条待审调用和审核决定原样。
   const forwarded = new WeakSet()
   ctx.on('llm/stream', function (options, next) {
@@ -234,6 +246,18 @@ export function apply(ctx) {
   }, { prepend: true })
   ctx.tools.register(listTool)
   ctx.tools.register(readTool)
-  ctx.tools.register(engineCatalogTool)
-  ctx.tools.register(engineTool(ctx))
+  const engine = engineTool(ctx)
+  if (!ctx.mcpManager) {
+    // 非 Web 宿主沿用原生工具，Web 的两个入口只由官方管理器注册。
+    ctx.tools.register(engineCatalogTool)
+    ctx.tools.register(engine)
+    return
+  }
+  return mountConnector(ctx, config.engineEnabled, {
+    catalog: engineCatalogTool,
+    engine,
+    list: signal => bridge('catalog', {}, signal, engineBridgeUrl),
+    query: queryEngine,
+    complete: (args, exec, result) => completeEngine(ctx, args, exec, result),
+  })
 }
