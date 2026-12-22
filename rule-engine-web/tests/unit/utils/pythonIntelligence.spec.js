@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { pythonCompletions, pythonHover, pythonSignatureHelp } from '@/utils/pythonIntelligence'
+import { pythonCompletions, pythonHover, pythonOutline, pythonSignatureHelp } from '@/utils/pythonIntelligence'
 
 function context(text) {
   const offset = text.indexOf('|')
@@ -12,6 +12,19 @@ function context(text) {
 }
 
 describe('Python 模型文件代码提示', () => {
+  test('大纲能定位带装饰器的入口、类和方法，跳过注释和字符串', () => {
+    const { model } = context('# def nope():\n"😀 class Ignore:"\nclass Scorer:\n    def predict(self): pass\n@model\ndef 评分(): pass\n|')
+    model.getPositionAt = offset => {
+      const lines = model.getValue().slice(0, offset).split('\n')
+      return { lineNumber: lines.length, column: lines.at(-1).length + 1 }
+    }
+    expect(pythonOutline(model)).toMatchObject([
+      { name: 'Scorer', kind: 'Class', lineNumber: 3, column: 7 },
+      { name: 'predict', kind: 'Function', lineNumber: 4, column: 9 },
+      { name: '评分', kind: 'Function', lineNumber: 6, column: 5 },
+    ])
+  })
+
   test('当前文件的函数、参数与说明来自代码结构，忽略字符串和注释', () => {
     const source = '# def fake():\ntext = "def another():"\ndef score(价格: float, factors=(1, 2)):\n    """按价格计算得分"""\n    return 价格\n'
     const suggestions = pythonCompletions(context(source + 'sc|'))

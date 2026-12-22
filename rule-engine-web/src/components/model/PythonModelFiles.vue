@@ -1,69 +1,107 @@
 <template>
-  <section class="python-files" :class="{ 'python-files--fullscreen': fullscreen }" aria-label="模型文件与代码" @keydown.esc.capture="exitFullscreen">
+  <section class="python-files" :class="{ 'python-files--fullscreen': fullscreen }" aria-label="模型文件与代码"
+    @keydown.esc.capture="exitFullscreen" @keydown.capture="shortcut">
     <div class="file-toolbar">
+      <button type="button" class="tool" :aria-label="sidebar ? '隐藏文件目录' : '显示文件目录'" :aria-expanded="sidebar"
+        title="切换文件目录 (Ctrl+B)" @click="sidebar = !sidebar">
+        <app-icon :name="sidebar ? 'Fold' : 'Expand'" />
+      </button>
       <template v-if="canWrite">
-        <el-button size="small" @click="addFile">新建文件</el-button>
-        <el-button size="small" @click="openUpload(false)">上传文件</el-button>
-        <el-button size="small" @click="previewAdapter">快捷改造</el-button>
-        <el-button size="small" :disabled="!textEditable || language !== 'python'" @click="openSnippets">代码片段</el-button>
+        <button type="button" class="tool" @click="addFile"><app-icon name="DocumentAdd" />新建文件</button>
+        <button type="button" class="tool" @click="openUpload(false)"><app-icon name="Upload" />上传文件</button>
+        <button type="button" class="tool" @click="previewAdapter"><app-icon name="Connection" />快捷改造</button>
+        <button type="button" class="tool" :disabled="!textEditable || language !== 'python'" @click="openSnippets"><app-icon name="Tickets" />代码片段</button>
       </template>
       <el-button v-else-if="editable && !draft" size="small" type="primary" @click="$emit('create-draft')">创建编辑草稿</el-button>
       <slot name="history" />
       <span class="file-status" role="status">{{ draft ? '草稿 #' + draft.id : '版本 ' + version + ' · 只读' }}</span>
       <el-tag v-if="dirty" size="small" type="warning">{{ changes.length }} 项待保存</el-tag>
-      <el-button v-if="canWrite" type="primary" size="small" :disabled="!dirty || uploading" :loading="saving" @click="save">保存至草稿</el-button>
-      <el-button v-if="dirty" size="small" :disabled="saving" @click="discard">放弃本地修改</el-button>
-      <el-button size="small" class="file-fullscreen" :aria-pressed="fullscreen" @click="toggleFullscreen">
-        <el-icon><el-icon-full-screen /></el-icon>{{ fullscreen ? '退出全屏' : '全屏' }}
-      </el-button>
+      <button v-if="dirty" type="button" class="tool" :disabled="saving" @click="discard">放弃本地修改</button>
+      <el-button v-if="canWrite" type="primary" size="small" :disabled="!dirty || uploading" :loading="saving"
+        title="保存全部修改至草稿 (Ctrl+Shift+S)" @click="save">保存至草稿</el-button>
+      <button type="button" class="tool file-fullscreen" :aria-pressed="fullscreen" @click="toggleFullscreen">
+        <app-icon name="FullScreen" />{{ fullscreen ? '退出全屏' : '全屏' }}
+      </button>
     </div>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
-    <div class="file-layout">
-      <div class="file-tree">
-        <el-input v-model="filter" size="small" clearable aria-label="查找包内文件" placeholder="按文件路径查找" />
-        <el-tree v-if="tree.length" :data="tree" node-key="path" :current-node-key="path" highlight-current
-          :default-expanded-keys="[...expanded]" @node-expand="node => expanded.add(node.path)" @node-collapse="node => expanded.delete(node.path)"
-          @node-click="node => node.file && selectFile(node.path)">
-          <template #default="{ data }"><span :title="data.path">{{ data.label }}</span>
-            <el-tag v-if="data.file?.status" size="small" type="info">{{ data.file.status }}</el-tag>
-          </template>
-        </el-tree>
-        <el-empty v-else description="没有匹配的文件" :image-size="48" />
-      </div>
+    <div class="file-layout" :class="{ 'is-collapsed': !sidebar }">
+      <aside v-show="sidebar" class="file-tree" aria-label="文件目录">
+        <div class="explorer-title">资源管理器</div>
+        <el-input ref="search" v-model="filter" size="small" clearable aria-label="查找包内文件" placeholder="按文件路径查找"
+          @keyup.enter="openMatch" @keydown.esc="filter = ''; $refs.editor?.getEditor()?.focus()">
+          <template #prefix><app-icon name="Search" /></template>
+        </el-input>
+        <div class="tree-scroll">
+          <el-tree v-if="tree.length" :key="!!filter" :data="tree" node-key="path" :current-node-key="path" highlight-current
+            :default-expand-all="!!filter" :default-expanded-keys="[...expanded]"
+            @node-expand="node => expanded.add(node.path)" @node-collapse="node => expanded.delete(node.path)"
+            @node-click="node => node.file && selectFile(node.path)">
+            <template #default="{ data, node }">
+              <app-icon v-if="!data.file" :name="node.expanded ? 'FolderOpened' : 'Folder'" />
+              <span v-else class="file-type" aria-hidden="true">{{ fileIcon(data.path) }}</span>
+              <span class="file-label" :title="data.path">{{ data.label }}</span>
+              <span v-if="data.file?.status" class="changed">{{ data.file.status }}</span>
+              <span v-else-if="entryPath === data.path" class="entry-tag">入口</span>
+            </template>
+          </el-tree>
+          <el-empty v-else description="没有匹配的文件" :image-size="48" />
+        </div>
+        <details v-if="fullscreen && sidebar && outline.length" class="outline" open>
+          <summary class="explorer-title">大纲</summary>
+          <button v-for="symbol of outline" :key="symbol.lineNumber + '-' + symbol.column" type="button" class="outline-item"
+            :aria-label="'转到 ' + symbol.name" :title="symbol.name" @click="$refs.editor.jump(symbol)">
+            <span class="symbol-kind">{{ symbol.kind === 'Class' ? 'C' : 'ƒ' }}</span>
+            <span class="file-label">{{ symbol.name }}</span><span class="line">{{ symbol.lineNumber }}</span>
+          </button>
+        </details>
+      </aside>
       <section class="file-content" :aria-busy="reading">
         <template v-if="selected">
-          <div class="file-toolbar">
-            <strong class="file-path">{{ path }}</strong>
-            <template v-if="canWrite && textReady && language === 'python' && !editorFailed">
-              <el-button size="small" :disabled="!textEditable || !editorReady" :loading="formatting" @click="$refs.editor.format()">格式化</el-button>
-              <el-button size="small" :disabled="!textEditable || !editorReady" @click="showSuggestions">代码提示</el-button>
-            </template>
-            <el-button v-if="canWrite && !selected.status" size="small" @click="openUpload(true)">替换</el-button>
-            <el-button v-if="canWrite && !selected.status" size="small" @click="moveFile">移动</el-button>
-            <el-button v-if="canWrite && !selected.status" size="small" type="danger" plain @click="removeFile">移除</el-button>
-            <el-button v-if="canDownload && !selected.status" size="small" data-action="download-python-file" @click="download">下载</el-button>
-            <el-button v-if="textEditable && dirty && pending[path]?.text !== undefined" size="small" @click="diffVisible = true">查看差异</el-button>
-          </div>
-          <p v-if="reading" role="status">正在读取文件…</p>
-          <template v-else-if="textReady">
-            <monaco-editor v-if="!editorFailed" ref="editor" :key="path" :value="buffer" :language="language" :read-only="!textEditable"
-              :show-reference-decorations="false" v-bind="editorBindings" :height="fullscreen ? '100%' : '370px'"
-              @editor-ready="onEditorReady" @update:value="editText" @load-error="editorFailed = true" />
-            <el-input v-else class="file-fallback" :model-value="buffer" type="textarea" :readonly="!textEditable" :rows="16" aria-label="模型文件编辑器" @update:model-value="editText" />
-            <small>
-              UTF-8 · {{ language }}
-              <template v-if="language === 'python' && editorReady">
-                · 悬停查看说明<span v-if="canWrite"> · Ctrl+Space 补全 · 输入左括号查看参数</span>
+          <div class="tab-bar">
+            <div ref="tabs" class="file-tabs" aria-label="已打开的文件">
+              <div v-for="tab in tabs" :key="tab.path" class="file-tab" :class="{ active: tab.path === path }">
+                <button type="button" class="tab-name" :aria-label="'切换到 ' + tab.path" :aria-pressed="tab.path === path"
+                  :title="tab.path" @click="selectFile(tab.path)">
+                  <span class="file-type" aria-hidden="true">{{ fileIcon(tab.path) }}</span>
+                  <span class="file-label">{{ tab.path.split('/').at(-1) }}</span>
+                </button>
+                <button type="button" class="tab-close" :class="{ modified: pending[tab.path] }" :aria-label="'关闭 ' + tab.path"
+                  :title="pending[tab.path] ? '关闭标签并保留未保存的修改' : '关闭标签'" @click="closeTab(tab)">
+                  <app-icon name="Close" />
+                </button>
+              </div>
+            </div>
+            <div v-if="!selected.status && (canWrite || canDownload)" class="file-actions">
+              <template v-if="canWrite">
+                <button type="button" class="tool" title="替换文件" aria-label="替换" @click="openUpload(true)"><app-icon name="Upload" /></button>
+                <button type="button" class="tool" title="移动或重命名" aria-label="移动" @click="moveFile"><app-icon name="EditPen" /></button>
+                <button type="button" class="tool" title="移除文件" aria-label="移除" @click="removeFile"><app-icon name="Delete" /></button>
               </template>
-            </small>
-          </template>
-          <el-descriptions v-else :column="1" size="small" border>
-            <el-descriptions-item label="文件大小">{{ selected.size }} B</el-descriptions-item>
-            <el-descriptions-item label="SHA-256"><code>{{ selected.sha256 || '待保存' }}</code></el-descriptions-item>
-            <el-descriptions-item label="预览">{{ selected.status ? selected.status : '此文件提供元信息与下载' }}</el-descriptions-item>
-          </el-descriptions>
+              <button v-if="canDownload" type="button" class="tool" title="下载文件" aria-label="下载" data-action="download-python-file" @click="download"><app-icon name="Download" /></button>
+            </div>
+          </div>
+          <p v-if="reading" class="file-info" role="status">正在读取文件…</p>
+          <python-package-editor v-else-if="textReady" ref="editor" :key="path" :tab="activeTab" :language="language"
+            :value="buffer" :snippets="customSnippets" :fullscreen="fullscreen" :show-outline="fullscreen && sidebar"
+            :writable="canWrite" :read-only="!textEditable"
+            :modified="textEditable && pending[path]?.text !== undefined" :wrap="wrap" :minimap="minimap"
+            @edit="editText" @diff="diffVisible = true" @ready="activeTab.model = $event" @outline="outline = $event"
+            @toggle-wrap="wrap = !wrap" @toggle-minimap="minimap = !minimap" />
+          <div v-else class="file-info">
+            <strong>{{ path }}</strong>
+            <el-descriptions :column="1" size="small" border>
+              <el-descriptions-item label="文件大小">{{ selected.size }} B</el-descriptions-item>
+              <el-descriptions-item label="SHA-256"><code>{{ selected.sha256 || '待保存' }}</code></el-descriptions-item>
+              <el-descriptions-item label="预览">{{ selected.status || '此文件提供元信息与下载' }}</el-descriptions-item>
+            </el-descriptions>
+          </div>
         </template>
-        <el-empty v-else description="从目录选择文件查看内容" :image-size="64" />
+        <div v-else class="file-empty">
+          <app-icon name="Files" />
+          <button v-if="entryPath" type="button" class="tool" @click="selectFile(entryPath)">打开入口文件 {{ entryPath }}</button>
+          <span v-else>从目录选择文件查看内容</span>
+          <button type="button" class="tool" @click="focusSearch">查找文件 <kbd>Ctrl+P</kbd></button>
+        </div>
       </section>
     </div>
     <el-dialog v-model="uploadVisible" title="更新包内文件" width="min(640px, 94vw)" :close-on-click-modal="false" :before-close="done => { if (!uploading) done() }">
@@ -105,15 +143,15 @@
 </template>
 
 <script>
-import { FullScreen as ElIconFullScreen } from '@element-plus/icons-vue'
+import { markRaw } from 'vue'
+import AppIcon from '@/components/common/AppIcon.vue'
 import SftpDialog from '@/components/sftp/SftpDialog.vue'
-import MonacoEditor from '@/components/MonacoEditor.vue'
+import PythonPackageEditor from './PythonPackageEditor.vue'
 import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue'
 import PythonSnippetLibrary from './PythonSnippetLibrary.vue'
 import { downloadPythonModelFile, readPythonModelFile, savePythonModelFiles, stagePythonModelFile } from '@/api/pythonModel'
-import { packageTree, plainPythonSnippet, pythonAdapter, pythonFileLanguage, pythonSnippets } from '@/utils/pythonEditor'
+import { packageTree, plainPythonSnippet, pythonAdapter, pythonFileLanguage } from '@/utils/pythonEditor'
 import { hasPermission } from '@/security/permissionState'
-import { pythonCompletions, pythonHover, pythonSignatureHelp } from '@/utils/pythonIntelligence'
 
 const status = { ADD_FILE: '新增', ADD_TEXT: '新增', REPLACE_FILE: '替换', REPLACE_TEXT: '修改', MOVE: '移动', REMOVE: '移除' }
 const validPath = value => typeof value === 'string' && value.length > 0 && value.length <= 1024
@@ -122,16 +160,16 @@ const validPath = value => typeof value === 'string' && value.length > 0 && valu
 const operationId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 export default {
   name: 'PythonModelFiles',
-  components: { ElIconFullScreen, SftpDialog, MonacoEditor, MonacoDiffEditor, PythonSnippetLibrary },
+  components: { AppIcon, SftpDialog, PythonPackageEditor, MonacoDiffEditor, PythonSnippetLibrary },
   props: {
     modelId: { type: [Number, String], required: true }, config: { type: Object, required: true }, draft: { type: Object, default: null },
     version: { type: [Number, String], default: null }, projectId: { type: [Number, String], default: null }, editable: Boolean, sftp: Boolean,
   },
   emits: ['saved', 'create-draft', 'dirty', 'busy'],
   data() { return {
-    fullscreen: false, editorReady: false, formatting: false,
+    fullscreen: false, sidebar: true, wrap: true, minimap: false, tabs: [], outline: [],
     path: '', filter: '', expanded: new Set(), pending: Object.create(null), originals: Object.create(null), revision: null,
-    revisionTree: null, operation: null, entrypoint: null, reading: false, saving: false, error: '', request: 0, editorFailed: false,
+    revisionTree: null, operation: null, entrypoint: null, reading: false, saving: false, error: '', request: 0,
     uploadVisible: false, uploadPath: '', uploadFile: null, source: 'LOCAL', sftpPath: '', uploading: false, uploadError: '', progress: 0,
     diffVisible: false, adapterVisible: false, adapter: '', adapterError: '', declarations: [], snippetsVisible: false, snippetSelection: '', customSnippets: [],
   } },
@@ -146,21 +184,21 @@ export default {
       for (const change of this.changes) files.set(change.path, { ...files.get(change.path), path: change.path, status: status[change.op] })
       return [...files.values()]
     },
-    tree() { return packageTree(this.files.filter(file => file.path.toLowerCase().includes(this.filter.toLowerCase()))) },
+    matchingFiles() { return this.files.filter(file => file.path.toLowerCase().includes(this.filter.toLowerCase())) },
+    tree() { return packageTree(this.matchingFiles) },
+    activeTab() { return this.tabs.find(tab => tab.path === this.path) },
+    entryPath() {
+      const module = (this.entrypoint || this.config.entrypoint)?.target?.split(':')[0]?.replaceAll('.', '/')
+      if (!module) return ''
+      return [module + '.py', module + '/__init__.py'].find(path =>
+        this.files.some(file => file.path === path && file.size <= 524288 && !['MOVE', 'REMOVE'].includes(this.pending[path]?.op)))
+    },
     selected() { return this.files.find(file => file.path === this.path) || null },
     language() { return pythonFileLanguage(this.path) || 'plaintext' },
     textReady() { return Boolean(this.originals[this.path]) && (!this.pending[this.path] || ['ADD_TEXT','REPLACE_TEXT'].includes(this.pending[this.path].op)) },
     textEditable() { return this.canWrite && this.textReady && !this.saving && !this.uploading },
     original() { return this.originals[this.path]?.text ?? '' },
     buffer() { return this.pending[this.path]?.text ?? this.original },
-    editorBindings() {
-      const options = { ariaLabel: '模型文件编辑器' }
-      if (this.language !== 'python') return { options }
-      return {
-        options: { ...options, tabSize: 4, wordBasedSuggestions: false },
-        completionProvider: this.suggestPython, hoverProvider: pythonHover, signatureHelpProvider: pythonSignatureHelp,
-      }
-    },
   },
   watch: {
     identity(after, before) {
@@ -174,80 +212,92 @@ export default {
     'config.fileTreeDigest'() { if (!this.dirty && !this.saving) this.reset() },
     'config.treeDigest'() { if (!this.dirty && !this.saving) this.reset() },
   },
-  beforeUnmount() { this.request++ },
+  beforeUnmount() { this.request++; this.disposeTabs() },
   methods: {
-    suggestPython(context) {
-      return this.textEditable ? pythonCompletions(context, [...pythonSnippets, ...this.customSnippets]) : []
+    fileIcon(path) {
+      const language = pythonFileLanguage(path)
+      return language === 'python' ? 'Py' : language === 'json' ? '{}' : '≡'
     },
-    showSuggestions() {
-      const editor = this.$refs.editor.getEditor()
-      editor.focus()
-      editor.trigger('python-files', 'editor.action.triggerSuggest')
+    focusSearch() {
+      this.sidebar = true
+      this.$nextTick(() => this.$refs.search.select())
     },
-    onEditorReady(editor) {
-      this.editorReady = true
-      editor.onDidDispose(() => { this.editorReady = false; this.formatting = false })
-      if (this.language !== 'python' || !this.canWrite) return
-      const model = editor.getModel()
-      const provider = window.monaco.languages.registerDocumentFormattingEditProvider({
-        language: 'python', scheme: model.uri.scheme, pattern: model.uri.path,
-      }, {
-        provideDocumentFormattingEdits: async (target, options, token) => {
-          if (target !== model || !this.textEditable || this.formatting) return []
-          const current = () => !token.isCancellationRequested && this.textEditable && this.$refs.editor?.getEditor() === editor
-          this.formatting = true
-          try {
-            const { formatPython } = await import('@/utils/pythonFormatter')
-            if (!current()) return []
-            const source = model.getValue()
-            const text = await formatPython(source)
-            if (!current()) return []
-            if (source === text) { this.$message.info('当前文件已符合格式规范'); return [] }
-            return [{ range: model.getFullModelRange(), text }]
-          } catch (cause) {
-            if (current()) this.$message.error('格式化失败，原文已保留。' + cause.message)
-            return []
-          } finally {
-            if (this.$refs.editor?.getEditor() === editor) this.formatting = false
-          }
-        },
-      })
-      editor.onDidDispose(() => provider.dispose())
+    openMatch() {
+      if (this.matchingFiles.length) this.selectFile(this.matchingFiles[0].path)
+    },
+    shortcut(event) {
+      if (event.defaultPrevented || event.isComposing || this.uploadVisible || this.diffVisible || this.adapterVisible || this.snippetsVisible) return
+      const command = event.ctrlKey || event.metaKey
+      if (command && !event.shiftKey && !event.altKey && event.code === 'KeyB') this.sidebar = !this.sidebar
+      else if (command && !event.shiftKey && !event.altKey && event.code === 'KeyP') this.focusSearch()
+      else if (command && event.shiftKey && !event.altKey && event.code === 'KeyS') this.save()
+      else if (!command && event.altKey && event.code === 'KeyZ') this.wrap = !this.wrap
+      else return
+      event.preventDefault()
+      event.stopPropagation()
     },
     toggleFullscreen() {
       this.fullscreen = !this.fullscreen
-      if (!this.fullscreen || this.selected || this.filter) return
-      const module = this.config.entrypoint?.target?.split(':')[0]?.replaceAll('.', '/')
-      if (!module) return
-      const entry = [module + '.py', module + '/__init__.py'].find(path =>
-        this.files.some(file => file.path === path && !file.status && file.size <= 524288))
-      if (!entry) return
-      for (let i = entry.indexOf('/'); i >= 0; i = entry.indexOf('/', i + 1)) this.expanded.add(entry.slice(0, i))
-      this.selectFile(entry)
+      if (this.fullscreen && !this.selected && !this.filter && this.entryPath) this.selectFile(this.entryPath)
+      else this.$refs.editor?.getEditor()?.focus()
     },
     exitFullscreen(event) {
       if (!this.fullscreen || event.defaultPrevented || event.isComposing || this.uploadVisible || this.diffVisible || this.adapterVisible || this.snippetsVisible) return
-      if (this.$el.querySelector('.suggest-widget.visible, .find-widget.visible, .rename-box.visible, .parameter-hints-widget.visible')) return
+      if (event.target.closest('.quick-input-widget, .el-input') || this.$el.querySelector('.suggest-widget.visible, .find-widget.visible, .rename-box.visible, .parameter-hints-widget.visible')) return
       this.fullscreen = false
+    },
+    rememberView() {
+      const editor = this.$refs.editor?.getEditor?.()
+      if (editor && this.activeTab && editor.getModel() === this.activeTab.model) this.activeTab.view = editor.saveViewState()
+    },
+    disposeTabs() {
+      for (const tab of this.tabs) tab.model?.dispose()
+      this.tabs = []
+      this.outline = []
+    },
+    closeTab(tab) {
+      const index = this.tabs.indexOf(tab)
+      if (index < 0) return
+      this.tabs.splice(index, 1)
+      tab.model?.dispose()
+      if (this.path !== tab.path) return
+      this.selectFile((this.tabs[index] || this.tabs.at(-1))?.path || '')
     },
     async reloadDraft(draft, path) {
       const identity = this.identity
+      this.rememberView()
+      const open = this.tabs.map(tab => markRaw({
+        path: (this.saving && this.pending[tab.path]?.target) || tab.path, view: tab.view,
+      }))
       this.reset()
       this.$emit('saved', draft)
       await this.$nextTick()
+      if (this.identity !== identity) return
+      const paths = new Set(this.files.map(file => file.path))
+      this.tabs = open.filter(tab => paths.has(tab.path))
       // 保存已完成，重新读取当前文件不应阻塞模型测试与发布。
-      if (this.identity === identity && path && this.files.some(file => file.path === path)) void this.selectFile(path)
+      if (paths.has(path)) void this.selectFile(path)
+      else if (this.tabs.length) void this.selectFile(this.tabs.at(-1).path)
     },
     reset() {
+      this.disposeTabs()
       this.request++; this.path = ''; this.error = ''; this.reading = false
       this.pending = Object.create(null); this.originals = Object.create(null); this.entrypoint = null
       this.revision = null; this.operation = null; this.diffVisible = false; this.adapterVisible = false; this.uploadVisible = false; this.snippetsVisible = false
     },
     async selectFile(path) {
       const request = ++this.request
-      this.path = path; this.error = ''; this.reading = false; this.editorFailed = false
+      if (path !== this.path) {
+        this.rememberView()
+        this.outline = []
+      }
+      this.path = path; this.error = ''; this.reading = false
       const file = this.selected
-      if (!file || Object.hasOwn(this.originals, path) || file.status || !pythonFileLanguage(path) || file.size > 524288) return
+      if (!file) return
+      if (!this.activeTab) this.tabs.push(markRaw({ path }))
+      for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) this.expanded.add(path.slice(0, i))
+      this.$nextTick(() => this.$refs.tabs?.querySelector('.active')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' }))
+      if (Object.hasOwn(this.originals, path) || file.status || !pythonFileLanguage(path) || file.size > 524288) return
       this.reading = true
       try {
         const { data } = await readPythonModelFile(this.modelId, this.draft?.id || null, this.version, path)
@@ -261,6 +311,7 @@ export default {
       if (!this.canWrite || this.saving) return
       if (!this.dirty) { this.revision = this.draft.snapshotDigest; this.revisionTree = this.config.fileTreeDigest || this.config.treeDigest }
       this.operation = null; this.error = ''; this.pending[change.path] = change
+      if (change.path === this.path && !this.textReady) this.outline = []
     },
     editText(text) {
       if (!this.textEditable) return
@@ -397,6 +448,7 @@ export default {
 /* 在当前工作区展开，保留导航、页签及同一个 Monaco 实例。 */
 .uiue-list-page:has(.python-files--fullscreen) {
   height: 100%;
+  padding: 0;
   overflow: auto;
   > .model-detail-header { display: none; }
 }
@@ -408,33 +460,94 @@ export default {
     height: 100%;
     box-sizing: border-box;
   }
-  > .el-tabs { min-height: 420px; }
-  @media (max-width: 1024px) { > .el-tabs { min-height: 640px; } }
+  > .el-tabs { min-height: 420px; border: 0; box-shadow: none; }
+  > .el-tabs > .el-tabs__content { padding: 0; }
+  @media (max-width: 720px) { > .el-tabs { min-height: 640px; } }
 }
 </style>
 <style scoped>
-.python-files { min-width: 0; container: python-files / inline-size; }
-.file-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-end: 12px; }
-.file-toolbar .el-button + .el-button { margin-inline-start: 0; }
-.file-toolbar .el-button.file-fullscreen { margin-inline-start: auto; gap: 4px; }
-.file-status, .file-content small { color: var(--tianshu-text-secondary); }
-.file-content small { display: block; margin-block-start: 8px; }
-.file-layout { display: grid; grid-template-columns: minmax(180px, 250px) minmax(0, 1fr); gap: 12px; }
-.file-tree, .file-content { min-width: 0; padding: 12px; border: 1px solid var(--tianshu-border); border-radius: 4px; }
-.file-tree { align-self: start; max-height: 480px; overflow: auto; }
-.file-tree .el-input { margin-block-end: 8px; }
-.file-tree :deep(.el-tree-node__content) { width: max-content; min-width: 100%; }
-.file-path, .file-content code { overflow-wrap: anywhere; }
+.python-files {
+  container: python-files / inline-size;
+  min-width: 0;
+  border: 1px solid var(--tianshu-border);
+  border-radius: 5px;
+  overflow: hidden;
+  color: var(--tianshu-text-primary);
+  background: var(--tianshu-bg-surface);
+  --active-bg: color-mix(in srgb, var(--el-color-primary) 10%, var(--tianshu-bg-surface));
+}
 .python-files--fullscreen { height: 100%; display: flex; flex-direction: column; }
-.python-files--fullscreen .file-layout { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
-.python-files--fullscreen .file-tree { align-self: stretch; max-height: none; }
-.python-files--fullscreen .file-content { display: flex; flex-direction: column; overflow: auto; }
-.python-files--fullscreen .file-content > :not(.monaco-editor-frame, .file-fallback) { flex-shrink: 0; }
-.python-files--fullscreen :deep(.monaco-editor-container), .python-files--fullscreen .file-fallback { flex: 1; min-height: 160px; }
-.python-files--fullscreen .file-fallback :deep(textarea) { height: 100%; resize: none; }
+button {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+button:disabled { opacity: .5; cursor: default; }
+button:not(:disabled):hover, button:focus-visible { background: var(--active-bg); color: var(--tianshu-primary-text); }
+.tool { height: 30px; gap: 6px; font-size: 13px; padding-inline: 8px; border-radius: 4px; white-space: nowrap; }
+.tool .el-icon { font-size: 16px; }
+.file-toolbar, .tab-bar, .file-actions, .file-tabs, .file-tab, .tab-name { display: flex; align-items: center; }
+.file-toolbar { flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--tianshu-border); }
+.file-status { font-size: 13px; color: var(--tianshu-text-secondary); margin-inline-start: auto; padding-inline: 6px; }
+.file-fullscreen { margin-inline-start: 4px; }
+.file-layout { flex: 1; display: grid; min-height: 0; grid-template-columns: clamp(210px, 20%, 300px) minmax(0, 1fr); }
+.file-layout.is-collapsed { grid-template-columns: minmax(0, 1fr); }
+.python-files--fullscreen .file-layout { grid-template-rows: minmax(0, 1fr); }
+.file-tree {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 490px;
+  padding-block-end: 8px;
+  border-inline-end: 1px solid var(--tianshu-border);
+  background: var(--tianshu-bg-soft);
+}
+.python-files--fullscreen .file-tree { max-height: none; }
+.explorer-title { padding: 10px 14px; font-weight: 600; font-size: 13px; color: var(--tianshu-text-secondary); }
+.file-tree .el-input { margin: 0 10px 8px; width: auto; }
+.tree-scroll { flex: 1; min-height: 70px; overflow: auto; }
+.tree-scroll :deep(.el-tree) { background: transparent; }
+.tree-scroll :deep(.el-tree-node__content) { height: 30px; padding-inline-end: 10px; gap: 6px; }
+.tree-scroll :deep(.el-tree-node__expand-icon) { padding-inline: 4px; }
+.tree-scroll :deep(.el-tree-node.is-current > .el-tree-node__content) { background: var(--active-bg); color: var(--tianshu-primary-text); }
+.file-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-type, .symbol-kind { flex: none; color: var(--tianshu-primary-text); font: bold 13px/1 Consolas, monospace; }
+.changed, .entry-tag, .line { margin-inline-start: auto; color: var(--tianshu-text-secondary); font-size: 12px; }
+.changed { color: var(--tianshu-primary-text); }
+.outline { overflow: auto; max-height: 35%; border-top: 1px solid var(--tianshu-border); }
+.outline summary { cursor: pointer; position: sticky; top: 0; background: var(--tianshu-bg-soft); }
+.outline-item { display: flex; gap: 10px; width: 100%; height: 28px; padding-inline: 18px; font-family: Consolas, monospace; }
+.symbol-kind { color: var(--tianshu-success-text); }
+.file-content { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
+.tab-bar { flex-shrink: 0; background: var(--tianshu-bg-muted); border-bottom: 1px solid var(--tianshu-border); }
+.file-tabs { flex: 1; overflow: auto; min-width: 0; scrollbar-width: thin; }
+.file-tab { flex: none; padding: 0 6px 0 0; height: 38px; border-right: 1px solid var(--tianshu-border); color: var(--tianshu-text-secondary); }
+.file-tab.active { background: var(--tianshu-bg-surface); color: var(--tianshu-text-primary); box-shadow: inset 0 2px var(--el-color-primary); }
+.tab-name { padding: 0 8px 0 14px; gap: 8px; height: 100%; max-width: 210px; font-size: 13px; }
+.tab-close { width: 22px; height: 22px; justify-content: center; border-radius: 4px; padding: 0; }
+.tab-close.modified:not(:hover, :focus-visible) .el-icon { display: none; }
+.tab-close.modified:not(:hover, :focus-visible)::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--tianshu-primary-text); }
+.file-actions { padding-inline: 6px; color: var(--tianshu-text-secondary); }
+.file-info { padding: 16px; overflow-wrap: anywhere; }
+.file-info .el-descriptions { margin-block-start: 12px; }
+.file-empty { flex: 1; min-height: 320px; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--tianshu-text-secondary); }
+.file-empty > .el-icon { font-size: 36px; }
+.file-empty kbd { border: 1px solid var(--tianshu-border); border-radius: 4px; padding: 1px 6px; }
+@container python-files (max-width: 860px) {
+  .file-toolbar { gap: 4px; }
+  .file-toolbar .tool { padding-inline: 5px; }
+  .file-toolbar .file-status { margin-inline-start: 0; }
+  .file-toolbar .file-fullscreen { margin-inline-start: auto; }
+}
 @container python-files (max-width: 720px) {
-  .file-layout { grid-template-columns: minmax(0, 1fr); }
-  .file-tree { max-height: 220px; }
-  .python-files--fullscreen .file-layout { grid-template-rows: minmax(96px, 24%) minmax(0, 1fr); }
+  .file-layout:not(.is-collapsed) { grid-template-columns: minmax(0, 1fr); grid-template-rows: 156px minmax(0, 1fr); }
+  .file-tree { border-inline-end: none; border-bottom: 1px solid var(--tianshu-border); padding-block: 8px; }
+  .file-tree > .explorer-title, .outline { display: none; }
+  .file-actions .tool { padding-inline: 6px; }
+  .file-tab { max-width: 100%; }
 }
 </style>

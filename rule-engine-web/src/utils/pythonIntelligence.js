@@ -54,7 +54,7 @@ const keywords = 'and as assert async await break class continue def del elif el
 
 // 同一次输入的补全、签名和悬停共享语法树。关闭文件后不保留其源码。
 const parsed = new WeakMap()
-function inspect({ model, position }) {
+function syntax(model) {
   const version = model.getVersionId()
   let state = parsed.get(model)
   if (!state) {
@@ -76,8 +76,28 @@ function inspect({ model, position }) {
     state.fragments = TreeFragment.addTree(state.tree)
     state.read = node => source.slice(node.from, node.to)
   }
+  return state
+}
+
+function inspect({ model, position }) {
+  const state = syntax(model)
   const offset = model.getOffsetAt(position)
   return { ...state, offset, node: state.tree.resolveInner(offset, -1) }
+}
+
+// 目录和 Monaco 符号跳转共用补全的语法树，位置按编辑器的 UTF-16 偏移量计算。
+export function pythonOutline(model) {
+  const { tree, read } = syntax(model)
+  const entries = []
+  tree.iterate({ enter(ref) {
+    if (ref.name !== 'FunctionDefinition' && ref.name !== 'ClassDefinition') return
+    const name = ref.node.getChild('VariableName')
+    if (!name) return
+    const { lineNumber, column } = model.getPositionAt(name.from)
+    entries.push({ name: read(name), kind: ref.name === 'ClassDefinition' ? 'Class' : 'Function',
+      lineNumber, column, endLine: model.getPositionAt(ref.to).lineNumber })
+  } })
+  return entries
 }
 
 function parameters(params, read) {

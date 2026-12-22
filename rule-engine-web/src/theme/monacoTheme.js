@@ -84,6 +84,7 @@ export function syncMonacoTheme(
       defaults.secondaryText
     ),
   }
+  const pythonString = stripHash(readColor(styles, '--tianshu-warning-text', colors.secondaryText))
   const name = dark ? 'tianshu-dark' : 'tianshu-light'
 
   monaco.editor.defineTheme(name, {
@@ -97,6 +98,8 @@ export function syncMonacoTheme(
       { token: 'number', foreground: stripHash(colors.secondaryText) },
       { token: 'string', foreground: stripHash(colors.activePrimary) },
       { token: 'string.escape', foreground: stripHash(colors.activePrimary) },
+      { token: 'string.python', foreground: pythonString },
+      { token: 'string.escape.python', foreground: pythonString },
       { token: 'comment', foreground: stripHash(colors.tertiary), fontStyle: 'italic' },
       { token: 'operator', foreground: stripHash(colors.activePrimary) },
       { token: 'delimiter', foreground: stripHash(colors.secondary) },
