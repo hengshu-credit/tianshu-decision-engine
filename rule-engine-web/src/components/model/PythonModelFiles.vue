@@ -13,7 +13,7 @@
       <el-tag v-if="dirty" size="small" type="warning">{{ changes.length }} 项待保存</el-tag>
       <el-button v-if="canWrite" type="primary" size="small" :disabled="!dirty || uploading" :loading="saving" @click="save">保存至草稿</el-button>
       <el-button v-if="dirty" size="small" :disabled="saving" @click="discard">放弃本地修改</el-button>
-      <el-button size="small" class="file-fullscreen" :aria-pressed="fullscreen" @click="fullscreen = !fullscreen">
+      <el-button size="small" class="file-fullscreen" :aria-pressed="fullscreen" @click="toggleFullscreen">
         <el-icon><el-icon-full-screen /></el-icon>{{ fullscreen ? '退出全屏' : '全屏' }}
       </el-button>
     </div>
@@ -34,6 +34,10 @@
         <template v-if="selected">
           <div class="file-toolbar">
             <strong class="file-path">{{ path }}</strong>
+            <template v-if="canWrite && textReady && language === 'python' && !editorFailed">
+              <el-button size="small" :disabled="!textEditable || !editorReady" :loading="formatting" @click="$refs.editor.format()">格式化</el-button>
+              <el-button size="small" :disabled="!textEditable || !editorReady" @click="showSuggestions">代码提示</el-button>
+            </template>
             <el-button v-if="canWrite && !selected.status" size="small" @click="openUpload(true)">替换</el-button>
             <el-button v-if="canWrite && !selected.status" size="small" @click="moveFile">移动</el-button>
             <el-button v-if="canWrite && !selected.status" size="small" type="danger" plain @click="removeFile">移除</el-button>
@@ -43,10 +47,15 @@
           <p v-if="reading" role="status">正在读取文件…</p>
           <template v-else-if="textReady">
             <monaco-editor v-if="!editorFailed" ref="editor" :key="path" :value="buffer" :language="language" :read-only="!textEditable"
-              :show-reference-decorations="false" :completion-items="language === 'python' && textEditable ? completions : []"
-              :options="{ ariaLabel: '模型文件编辑器' }" :height="fullscreen ? '100%' : '370px'" @update:value="editText" @load-error="editorFailed = true" />
+              :show-reference-decorations="false" v-bind="editorBindings" :height="fullscreen ? '100%' : '370px'"
+              @editor-ready="onEditorReady" @update:value="editText" @load-error="editorFailed = true" />
             <el-input v-else class="file-fallback" :model-value="buffer" type="textarea" :readonly="!textEditable" :rows="16" aria-label="模型文件编辑器" @update:model-value="editText" />
-            <small>UTF-8 · {{ language }}</small>
+            <small>
+              UTF-8 · {{ language }}
+              <template v-if="language === 'python' && editorReady">
+                · 悬停查看说明<span v-if="canWrite"> · Ctrl+Space 补全 · 输入左括号查看参数</span>
+              </template>
+            </small>
           </template>
           <el-descriptions v-else :column="1" size="small" border>
             <el-descriptions-item label="文件大小">{{ selected.size }} B</el-descriptions-item>
@@ -104,6 +113,7 @@ import PythonSnippetLibrary from './PythonSnippetLibrary.vue'
 import { downloadPythonModelFile, readPythonModelFile, savePythonModelFiles, stagePythonModelFile } from '@/api/pythonModel'
 import { packageTree, plainPythonSnippet, pythonAdapter, pythonFileLanguage, pythonSnippets } from '@/utils/pythonEditor'
 import { hasPermission } from '@/security/permissionState'
+import { pythonCompletions, pythonHover, pythonSignatureHelp } from '@/utils/pythonIntelligence'
 
 const status = { ADD_FILE: '新增', ADD_TEXT: '新增', REPLACE_FILE: '替换', REPLACE_TEXT: '修改', MOVE: '移动', REMOVE: '移除' }
 const validPath = value => typeof value === 'string' && value.length > 0 && value.length <= 1024
@@ -119,7 +129,7 @@ export default {
   },
   emits: ['saved', 'create-draft', 'dirty', 'busy'],
   data() { return {
-    fullscreen: false,
+    fullscreen: false, editorReady: false, formatting: false,
     path: '', filter: '', expanded: new Set(), pending: Object.create(null), originals: Object.create(null), revision: null,
     revisionTree: null, operation: null, entrypoint: null, reading: false, saving: false, error: '', request: 0, editorFailed: false,
     uploadVisible: false, uploadPath: '', uploadFile: null, source: 'LOCAL', sftpPath: '', uploading: false, uploadError: '', progress: 0,
@@ -143,7 +153,14 @@ export default {
     textEditable() { return this.canWrite && this.textReady && !this.saving && !this.uploading },
     original() { return this.originals[this.path]?.text ?? '' },
     buffer() { return this.pending[this.path]?.text ?? this.original },
-    completions() { return [...pythonSnippets, ...this.customSnippets].map(item => ({ ...item, insertText: item.code })) },
+    editorBindings() {
+      const options = { ariaLabel: '模型文件编辑器' }
+      if (this.language !== 'python') return { options }
+      return {
+        options: { ...options, tabSize: 4, wordBasedSuggestions: false },
+        completionProvider: this.suggestPython, hoverProvider: pythonHover, signatureHelpProvider: pythonSignatureHelp,
+      }
+    },
   },
   watch: {
     identity(after, before) {
@@ -159,6 +176,55 @@ export default {
   },
   beforeUnmount() { this.request++ },
   methods: {
+    suggestPython(context) {
+      return this.textEditable ? pythonCompletions(context, [...pythonSnippets, ...this.customSnippets]) : []
+    },
+    showSuggestions() {
+      const editor = this.$refs.editor.getEditor()
+      editor.focus()
+      editor.trigger('python-files', 'editor.action.triggerSuggest')
+    },
+    onEditorReady(editor) {
+      this.editorReady = true
+      editor.onDidDispose(() => { this.editorReady = false; this.formatting = false })
+      if (this.language !== 'python' || !this.canWrite) return
+      const model = editor.getModel()
+      const provider = window.monaco.languages.registerDocumentFormattingEditProvider({
+        language: 'python', scheme: model.uri.scheme, pattern: model.uri.path,
+      }, {
+        provideDocumentFormattingEdits: async (target, options, token) => {
+          if (target !== model || !this.textEditable || this.formatting) return []
+          const current = () => !token.isCancellationRequested && this.textEditable && this.$refs.editor?.getEditor() === editor
+          this.formatting = true
+          try {
+            const { formatPython } = await import('@/utils/pythonFormatter')
+            if (!current()) return []
+            const source = model.getValue()
+            const text = await formatPython(source)
+            if (!current()) return []
+            if (source === text) { this.$message.info('当前文件已符合格式规范'); return [] }
+            return [{ range: model.getFullModelRange(), text }]
+          } catch (cause) {
+            if (current()) this.$message.error('格式化失败，原文已保留。' + cause.message)
+            return []
+          } finally {
+            if (this.$refs.editor?.getEditor() === editor) this.formatting = false
+          }
+        },
+      })
+      editor.onDidDispose(() => provider.dispose())
+    },
+    toggleFullscreen() {
+      this.fullscreen = !this.fullscreen
+      if (!this.fullscreen || this.selected || this.filter) return
+      const module = this.config.entrypoint?.target?.split(':')[0]?.replaceAll('.', '/')
+      if (!module) return
+      const entry = [module + '.py', module + '/__init__.py'].find(path =>
+        this.files.some(file => file.path === path && !file.status && file.size <= 524288))
+      if (!entry) return
+      for (let i = entry.indexOf('/'); i >= 0; i = entry.indexOf('/', i + 1)) this.expanded.add(entry.slice(0, i))
+      this.selectFile(entry)
+    },
     exitFullscreen(event) {
       if (!this.fullscreen || event.defaultPrevented || event.isComposing || this.uploadVisible || this.diffVisible || this.adapterVisible || this.snippetsVisible) return
       if (this.$el.querySelector('.suggest-widget.visible, .find-widget.visible, .rename-box.visible, .parameter-hints-widget.visible')) return
@@ -329,9 +395,14 @@ export default {
 
 <style>
 /* 在当前工作区展开，保留导航、页签及同一个 Monaco 实例。 */
-.uiue-list-page:has(> .el-tabs .python-files--fullscreen) {
+.uiue-list-page:has(.python-files--fullscreen) {
   height: 100%;
   overflow: auto;
+  > .model-detail-header { display: none; }
+}
+/* 版本切换时保留挂载的工作区也要传递高度。 */
+.uiue-list-page > :has(> .el-tabs .python-files--fullscreen) {
+  height: 100%;
   > :has(~ .el-tabs), > .el-tabs > .el-tabs__header { display: none; }
   > .el-tabs, > .el-tabs > .el-tabs__content, > .el-tabs > .el-tabs__content > .el-tab-pane {
     height: 100%;
@@ -347,6 +418,7 @@ export default {
 .file-toolbar .el-button + .el-button { margin-inline-start: 0; }
 .file-toolbar .el-button.file-fullscreen { margin-inline-start: auto; gap: 4px; }
 .file-status, .file-content small { color: var(--tianshu-text-secondary); }
+.file-content small { display: block; margin-block-start: 8px; }
 .file-layout { display: grid; grid-template-columns: minmax(180px, 250px) minmax(0, 1fr); gap: 12px; }
 .file-tree, .file-content { min-width: 0; padding: 12px; border: 1px solid var(--tianshu-border); border-radius: 4px; }
 .file-tree { align-self: start; max-height: 480px; overflow: auto; }

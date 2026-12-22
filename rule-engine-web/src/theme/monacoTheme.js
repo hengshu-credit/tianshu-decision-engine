@@ -73,7 +73,7 @@ export function syncMonacoTheme(
       defaults.border
     ),
     primary: readColor(styles, '--el-color-primary', defaults.primary),
-    activePrimary: readColor(
+    activePrimary: normalizeColor(styles.getPropertyValue('--tianshu-primary-text')) || readColor(
       styles,
       dark ? '--el-color-primary-light-3' : '--el-color-primary-dark-2',
       defaults.activePrimary
