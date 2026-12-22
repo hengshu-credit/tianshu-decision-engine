@@ -24,6 +24,19 @@ FILES = {"elasticsearch": "/usr/share/elasticsearch/logs/gc.log*",
                          "/offline/logs/*.log* /app/model_platform/logs/*.log*")}
 TIME = re.compile(r"^\[?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d))")
 WINDOW = 7 * 86400
+HEALTH_PATHS = {"/actuator/health", "/actuator/health/**",
+                "/actuator/health/liveness", "/actuator/health/readiness"}
+
+
+def successful_probe(doc):
+    """只忽略明确成功的健康探测，保留业务请求、异常和失败的探测。"""
+    return (doc["event_type"] in {"http_in", "proxy"}
+            and doc.get("http_method") in {"GET", "HEAD"}
+            and doc.get("url_path") in HEALTH_PATHS
+            and 200 <= doc.get("status_code", 0) < 300
+            and doc["level"] in {"INFO", "DEBUG", "TRACE"}
+            and doc["outcome"].lower() == "success"
+            and doc.get("request_success") is not False and not doc.get("error_type"))
 
 
 def docker(*args, merge=False):
@@ -128,7 +141,9 @@ class Collector:
         for stamp, index, text in rows:
             if (stamp, index) <= (last, offset):
                 continue
-            self.enqueue(normalize(svc, cid[:12], stamp, text, f"{cid}:{stamp}:{index}", self.cfg["environment"]))
+            doc = normalize(svc, cid[:12], stamp, text, f"{cid}:{stamp}:{index}", self.cfg["environment"])
+            if not successful_probe(doc):
+                self.enqueue(doc)
             cursor = max(cursor, (stamp, index))
         self.put("time:"+cid, json.dumps(cursor))
 
@@ -177,8 +192,10 @@ class Collector:
             try:
                 with self.db:
                     self.ingest(cid, svc, job.result())
-                    if check or self.get("state:"+cid) != state:
-                        self.notice(svc, cid[:12], state.upper(), "INFO" if state=="running" else "WARN")
+                    changed = self.get("state:"+cid) != state
+                    if state != "running" and (check or changed):
+                        self.notice(svc, cid[:12], state.upper(), "WARN")
+                    if changed:
                         self.put("state:"+cid, state)
                 if state=="running" and svc in FILES:
                     with self.db:
@@ -193,8 +210,11 @@ class Collector:
                 self.db.execute("DELETE FROM links WHERE expires<?", (int(time.time()),))
                 pending = self.db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
                 rejected = self.db.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]
-                self.notice("collector", self.node, "HEARTBEAT", "WARN" if rejected or pending >= 25000 else "INFO",
-                            queue_depth=pending, records=rejected)
+                alert = rejected > 0 or pending >= 25000
+                if alert != (self.get("delivery_alert") == "1"):
+                    self.notice("collector", self.node, "DELIVERY_ALERT" if alert else "DELIVERY_RECOVERED",
+                                "WARN" if alert else "INFO", queue_depth=pending, records=rejected)
+                    self.put("delivery_alert", int(alert))
 
     def capacity(self):
         sizes = storage(self.es, self.prefix)

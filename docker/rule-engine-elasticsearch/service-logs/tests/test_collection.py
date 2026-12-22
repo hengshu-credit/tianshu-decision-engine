@@ -3,8 +3,9 @@ import json
 import sqlite3
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from collector import Collector
@@ -23,6 +24,59 @@ class CollectionTests(unittest.TestCase):
 
     def count(self, table="queue"):
         return self.db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0]
+
+    @patch("collector.console", return_value=[])
+    @patch("collector.discover")
+    def test_regular_scans_are_silent_but_keep_failure_notices(self, discover, _console):
+        discover.return_value = {"node": ("server", "running")}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for check in (True, False, True):
+                self.collector.scan(pool, check)
+            self.assertEqual("running", self.collector.get("state:node"))
+            self.assertEqual(0, self.count())
+            self.db.execute("INSERT INTO rejected VALUES('bad','{}',400)")
+            self.collector.scan(pool, True)
+            discover.return_value = {"node": ("server", "exited")}
+            self.collector.scan(pool, True)
+        events = [json.loads(row[0]) for row in self.db.execute("SELECT doc FROM queue")]
+        self.assertEqual(["DELIVERY_ALERT", "EXITED", "SERVICE_MISSING"], [e["stage"] for e in events])
+        self.assertEqual(1, events[0]["records"])
+        self.assertEqual("WARN", events[0]["level"])
+
+    @patch("collector.console", return_value=[])
+    @patch("collector.discover", return_value={"node": ("server", "running")})
+    def test_delivery_backlog_alert_and_recovery_are_not_periodic(self, _discover, _console):
+        self.db.executemany("INSERT INTO queue(id,doc) VALUES(?, '{}')", ((i,) for i in range(25000)))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            self.collector.scan(pool, True)
+            self.collector.scan(pool, True)
+            self.db.execute("DELETE FROM queue WHERE doc='{}'")
+            self.collector.scan(pool, True)
+            self.collector.scan(pool, True)
+        events = [json.loads(row[0]) for row in self.db.execute("SELECT doc FROM queue ORDER BY rowid")]
+        self.assertEqual(["DELIVERY_ALERT", "DELIVERY_RECOVERED"], [e["stage"] for e in events])
+        self.assertEqual(25000, events[0]["queue_depth"])
+
+    def test_successful_probes_advance_cursor_without_queuing_or_hiding_failures(self):
+        base = {"event_type": "http_in", "http_method": "GET", "status_code": 200,
+                "url_path": "/actuator/health/**"}
+        keep = [{"status_code": 503}, {"status_code": 401}, {"request_success": False},
+                {"level": "WARN"}, {"event_type": "order", "stage": "RUNNING"},
+                {"url_path": "/api/rule/model/health"}, {"http_method": "POST"}, {"url_path": "/"}]
+        skip = [{}, {"http_method": "HEAD", "url_path": "/actuator/health/liveness"},
+                {"url_path": "/actuator/health/readiness"}]
+        rows = [(self.stamp, i, "TIANSHU_EVENT "+json.dumps(dict(base, **values)))
+                for i, values in enumerate(keep + skip)]
+        self.collector.ingest("node", "server", rows)
+        self.collector.ingest("node", "server", rows)
+        self.assertEqual([self.stamp, len(rows)-1], json.loads(self.collector.get("time:node")))
+        events = [json.loads(row[0]) for row in self.db.execute("SELECT doc FROM queue ORDER BY rowid")]
+        self.assertEqual(len(keep), len(events))
+        for event, expected in zip(events, keep):
+            self.assertEqual(expected, {key: event[key] for key in expected})
+        proxy = dict(base, event_type="proxy", seconds=0.1, url_path="/actuator/health")
+        self.collector.ingest("gateway", "web", [(self.stamp, 0, "TIANSHU_EVENT "+json.dumps(proxy))])
+        self.assertEqual(len(keep), self.count())
 
     def test_template_and_source_redaction(self):
         self.assertEqual(set(FIELDS), set(json.loads((HERE/"fields.json").read_text(encoding="utf8"))))
