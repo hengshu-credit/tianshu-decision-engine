@@ -12,7 +12,8 @@ export function offlineDefaults() {
 }
 
 // 任务已停止派发并不代表每笔生产调用都已取得终态回执。
-export const pendingReceipt = run => run?.status === 'COMPLETED' && run.mode === 'PRODUCTION'
+export const pendingReceipt = run => run?.mode === 'PRODUCTION'
+  && (run.status === 'COMPLETED' || run.status === 'INTERRUPTED' && run.canResume === false)
   && (run.hasUnknown || run.recoveries?.some(row => row.status === 'UNKNOWN'))
 
 export const runStatusLabel = status => ({

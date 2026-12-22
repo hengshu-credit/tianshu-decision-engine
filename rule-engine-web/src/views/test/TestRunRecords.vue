@@ -46,6 +46,9 @@
         <div class="recovery-heading">
           <strong>生产订单执行状态</strong>
           <span v-if="appliedTraceId">仅显示追踪号 {{ appliedTraceId }}</span>
+          <span v-if="detail.batch && detail.hasUnknown && appliedTraceId && !recoveryRows.some(row => row.status === 'UNKNOWN')">
+            本批另有回执待核实，请在结果明细中查看。
+          </span>
           <el-button size="small" :disabled="deciding" :loading="refreshing" @click="refreshRecovery">刷新状态</el-button>
         </div>
         <el-alert v-if="recoveryError" :title="recoveryError" type="error" :closable="false" />
@@ -203,6 +206,12 @@ export default {
       this.detail = null
       this.deciding = false
     },
+    updateDetail(data) {
+      this.detail = data
+      // 中断时，详情从加密断点核实的状态比列表摘要更完整。
+      const record = this.records.find(item => item.id === data.id)
+      if (record) Object.assign(record, { status: data.status, hasUnknown: data.hasUnknown, canResume: data.canResume })
+    },
     async inspect(row) {
       const sequence = ++this.detailSequence
       try {
@@ -211,7 +220,7 @@ export default {
         this.inputPage = 1
         this.comment = ''
         this.recoveryError = ''
-        this.detail = data
+        this.updateDetail(data)
         this.visible = true
         clearTimeout(this.recoveryTimer)
         if (!this.review && data.status === 'RUNNING') this.recoveryTimer = setTimeout(() => this.refreshRecovery(), 2500)
@@ -248,10 +257,8 @@ export default {
         const { data } = await getTestRun(id)
         if (sequence !== this.detailSequence) return
         if (data?.id !== id || data.mode !== this.detail.mode || data.batch !== this.detail.batch) throw new Error('返回的测试记录与当前记录不符')
-        this.detail = data
+        this.updateDetail(data)
         this.recoveryError = ''
-        const record = this.records.find(item => item.id === id)
-        if (record) record.status = data.status
         if (data.status === 'RUNNING') this.recoveryTimer = setTimeout(() => this.refreshRecovery(), 2500)
       } catch (error) {
         if (sequence === this.detailSequence) this.recoveryError = error.message || '刷新失败，请重新核对订单状态'
@@ -262,7 +269,8 @@ export default {
       const sequence = this.detailSequence
       const { id, batch, targetName } = this.detail
       const { traceId, rowNo, attemptNo } = row
-      const scope = batch ? '随后继续未派发的订单，跳过已完成的订单。' : ''
+      const scope = batch ? '随后继续未派发的订单，跳过已完成的订单。' +
+        (this.detail.hasUnknown ? '受理状态未知的订单也会跳过，禁止重发。' : '') : ''
       this.deciding = true
       try {
         await this.$confirm(targetName + ' · 第 ' + rowNo + ' 笔 · trace_id ' + traceId +

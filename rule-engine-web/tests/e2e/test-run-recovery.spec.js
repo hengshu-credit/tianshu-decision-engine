@@ -143,6 +143,50 @@ for (const batch of [false, true]) {
   })
 }
 
+test('中断批次只派发排队行，回执未知的订单保留原尝试，详情和列表都提示核实', async ({ page }) => {
+  const apiData = createOperationsApiData()
+  const task = { id: 'mixed', targetType: 'RULE', targetId: 101, targetName: '年龄判断规则',
+    mode: 'PRODUCTION', batch: true, status: 'INTERRUPTED', rowCount: 2 }
+  const uncertain = { rowNo: 1, traceId: 'no-receipt', status: 'UNKNOWN', canResume: false, attemptNo: 1,
+    reason: '无法确认原调用是否已受理，请核对供应商回执，禁止重发' }
+  const queued = { rowNo: 2, traceId: 'not-sent', status: 'QUEUED', canResume: true, attemptNo: 0 }
+  const resumed = []
+  apiData.set(root + '/list', { total: 1, records: [task] })
+  apiData.set(root + '/mixed', () => {
+    const done = resumed.length > 0
+    return { ...task, request: { ...task, rows: [{ age: 30 }, { age: 40 }] },
+      status: done ? 'COMPLETED' : 'INTERRUPTED', hasUnknown: true, canResume: !done,
+      recoveries: [uncertain, done ? { ...queued, status: 'SUCCEEDED', canResume: false, attemptNo: 1 } : queued],
+      results: [{ traceId: uncertain.traceId, executionStatus: 'UNKNOWN', success: false },
+        { traceId: queued.traceId, executionStatus: done ? 'SUCCEEDED' : 'QUEUED', success: done }],
+      summary: { total: 2, success: Number(done), failed: 0, completed: Number(done), remaining: done ? 1 : 2 } }
+  })
+  apiData.set('POST ' + root + '/mixed/resume', ({ request }) => {
+    resumed.push(request.postDataJSON())
+    return { id: 'mixed', status: 'RUNNING' }
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData })
+  await page.goto('http://tianshu.local/index.html#/test')
+  await button(page, '测试记录').click()
+  const records = dialog(page, '测试记录')
+  await button(records, '查看').click()
+  const detail = dialog(page, '测试记录详情')
+  const orders = detail.getByRole('region', { name: '生产订单执行状态' })
+  await expect(button(orders, '恢复执行')).toHaveCount(1)
+  await button(orders.getByRole('row').filter({ hasText: 'not-sent' }), '恢复执行').click()
+  const confirmation = dialog(page, '确认恢复生产测试')
+  await expect(confirmation).toContainText('受理状态未知的订单也会跳过')
+  await button(confirmation, '确认恢复').click()
+  await expect(detail).toContainText('已结束，待核实')
+  await expect(button(orders, '恢复执行')).toHaveCount(0)
+  await expect(button(detail, '载入测试')).toHaveCount(0)
+  await expect(orders.getByRole('row').filter({ hasText: 'no-receipt' })).toContainText('禁止重发')
+  await button(detail, '关闭').click()
+  await expect(records).toContainText('状态待核实')
+  expect(resumed).toEqual([{ traceId: 'not-sent', confirmed: true, attemptNo: 0 }])
+  assertClean()
+})
+
 test('离线批次中断后只能重新执行，每次提交独立请求', async ({ page }) => {
   const apiData = createOperationsApiData()
   const jobs = []

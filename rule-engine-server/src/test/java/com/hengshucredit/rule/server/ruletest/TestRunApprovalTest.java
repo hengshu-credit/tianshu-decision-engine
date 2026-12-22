@@ -283,7 +283,12 @@ public class TestRunApprovalTest {
         assertThrows(IllegalStateException.class,()->execute(id,100,true));
         var resume = confirm(store.results(id).get(0));
         checkpointStatus = "UNKNOWN";
-        assertFalse((Boolean)service.detail(id).get("canResume"));
+        var detail = service.detail(id);
+        assertFalse((Boolean)detail.get("canResume"));
+        assertEquals(Boolean.TRUE, detail.get("hasUnknown"));
+        assertEquals("UNKNOWN", ((TestRunService.RecoveryInfo)((List<?>)detail.get("recoveries")).get(0)).status());
+        assertEquals(1, ((RuleResult)((List<?>)detail.get("results")).get(0)).getAttemptNo());
+        assertTrue(detail.get("error").toString().contains("禁止重发"));
         assertThrows(IllegalArgumentException.class,()->service.resume(id,resume));
         checkpointStatus = null;
         user = new ConsoleProjectAccess.Scope(7L,Set.of(3L),rights);
@@ -384,6 +389,45 @@ public class TestRunApprovalTest {
         assertEquals(2,((Map<?,?>)resumed.get("summary")).get("completed"));
         assertEquals(2,((Number)((Map<?,?>)((Map<?,?>)resumed.get("traceSummary")).get("root")).get("executions")).intValue());
         assertEquals(4,dispatched.get());
+    }
+
+    @Test public void resumingQueuedRowPreservesUnknownReceiptAndDoesNotAdvertiseAnotherRetry() throws Exception {
+        var request = new TestRunRequest("RULE",1L,3L,source,null,"PRODUCTION",true,
+                List.of(Map.of("amount",1),Map.of("amount",2),Map.of("amount",3)),null);
+        String id = service.submit(request,true).get("id").toString();
+        approve(id);
+        interruptRow.set(2);
+        service.execute(new TestRunController.Execute(request,id,true,null,null,null));
+        await(id,"INTERRUPTED");
+        var before = store.results(id);
+        checkpointStatus = "UNKNOWN";
+        var detail = service.detail(id);
+        var statuses = (List<?>) detail.get("recoveries");
+        assertEquals(Boolean.TRUE,detail.get("hasUnknown"));
+        assertTrue((Boolean)detail.get("canResume"));
+        assertFalse(((TestRunService.RecoveryInfo)statuses.get(1)).canResume());
+        assertTrue(((TestRunService.RecoveryInfo)statuses.get(2)).canResume());
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,confirm(before.get(1))));
+        service.resume(id,confirm(before.get(2)));
+        await(id,"COMPLETED");
+        var after = store.results(id);
+        assertEquals(List.of("SUCCEEDED","UNKNOWN","SUCCEEDED"),after.stream().map(TestRunStore.Row::state).toList());
+        assertEquals(List.of(1,1,1),after.stream().map(TestRunStore.Row::attempt).toList());
+        assertEquals(1,after.get(1).result().getAttemptNo());
+        assertFalse(after.get(1).result().isResumed());
+        assertNull(after.get(1).result().getResult());
+        assertEquals(before.get(1).time(),after.get(1).time());
+        assertEquals(before.stream().map(TestRunStore.Row::traceId).toList(),after.stream().map(TestRunStore.Row::traceId).toList());
+        assertEquals(before.stream().map(TestRunStore.Row::traceId).toList(),attempts);
+        assertEquals(2,dispatched.get());
+        var resolved = service.detail(id);
+        assertEquals(Boolean.TRUE,resolved.get("hasUnknown"));
+        assertEquals(Boolean.FALSE,resolved.get("canResume"));
+        assertNull(resolved.get("error"));
+        var list = (List<?>)service.list(false,1,10,null,before.get(1).traceId()).get("records");
+        assertEquals(Boolean.TRUE,((Map<?,?>)list.get(0)).get("hasUnknown"));
+        assertEquals(Map.of("success",2,"failed",0,"remaining",1,"completed",2,"total",3),resolved.get("summary"));
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,confirm(after.get(1))));
     }
 
     @Test public void offlineNoRouteDoesNotAddZeroDurationAndRetainsBusinessTimeOnDownload() throws Exception {

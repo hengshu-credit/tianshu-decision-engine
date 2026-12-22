@@ -19,6 +19,7 @@ import java.util.concurrent.*;
 @Service
 @RequiredArgsConstructor
 class TestRunService {
+    private static final String UNKNOWN_RECEIPT = "无法确认原调用是否已受理，请核对供应商回执，禁止重发";
     private final TestRunStore store;
     private final TestRunAccess access;
     private final TestRunDataService data;
@@ -291,6 +292,11 @@ class TestRunService {
                     if (request.offline()) return offlineRow(work,index,row);
                     var order = orders.get(index);
                     if (!order.pending() && order.number()!=work.resumeRow()) {
+                        // 进程可能在发送后、行结果落库前退出。不能把未确认的外数请求当成待重试行。
+                        if ("RUNNING".equals(order.state()) && isUnknown(recovery.status(work.id(),order.number(),order.traceId()))) {
+                            store.retainUnknown(work.id(),work.lease(),order,UNKNOWN_RECEIPT);
+                            return order.result();
+                        }
                         // 另一行即便已有成功断点，也需要按其追踪号完成结果交接，不能默认为已写回。
                         if (order.unfinished() || "UNKNOWN".equals(order.state())) {
                             order.result().setExecutionStatus(order.state());
@@ -407,6 +413,10 @@ class TestRunService {
 
     record RecoveryInfo(int rowNo,String traceId,String status,boolean canResume,String reason,int attemptNo) {}
 
+    private static boolean isUnknown(String status) {
+        return "UNKNOWN".equals(status) || "OUTCOME_UNKNOWN".equals(status);
+    }
+
     private RecoveryInfo recoveryInfo(TestRunStore.Task task,TestRunStore.Row row) {
         boolean interrupted = "INTERRUPTED".equals(task.status());
         String status = row.state();
@@ -414,7 +424,7 @@ class TestRunService {
         String reason = switch (status) {
             case "SUCCEEDED" -> "已成功，不重复执行";
             case "FAILED_FINAL" -> "执行已终止，不可恢复";
-            case "UNKNOWN" -> "调用结果未知，请先核实原回执";
+            case "UNKNOWN" -> UNKNOWN_RECEIPT;
             case "QUEUED" -> "尚未派发";
             case "RUNNING" -> "执行中";
             case "FINAL" -> "历史任务未保存恢复断点";
@@ -425,10 +435,10 @@ class TestRunService {
             reason = "已取消，不能恢复";
         } else if (allowed && !row.pending()) {
             String checkpoint = "RUNNING".equals(status) ? recovery.status(task.id(),row.number(),row.traceId()) : status;
-            if ("UNKNOWN".equals(checkpoint) || "OUTCOME_UNKNOWN".equals(checkpoint)) {
+            if (isUnknown(checkpoint)) {
                 allowed = false;
                 status = "UNKNOWN";
-                reason = "无法确认原调用是否已受理，请核对供应商回执，禁止重发";
+                reason = UNKNOWN_RECEIPT;
             } else if ("IN_PROGRESS".equals(checkpoint)) {
                 allowed = false;
                 status = "RUNNING";
@@ -476,7 +486,14 @@ class TestRunService {
             if (!request.offline() && !rows.isEmpty()) {
                 info = rows.stream().map(row -> recoveryInfo(task,row)).toList();
                 header.put("recoveries",info);
-                header.put("canResume",info.stream().anyMatch(RecoveryInfo::canResume));
+                boolean canResume = info.stream().anyMatch(RecoveryInfo::canResume);
+                header.put("canResume",canResume);
+                if (info.stream().anyMatch(item -> isUnknown(item.status()))) {
+                    header.put("hasUnknown",true);
+                    if ("INTERRUPTED".equals(task.status()) && !canResume) {
+                        header.put("error",UNKNOWN_RECEIPT);
+                    }
+                }
                 for (int i=0; i<rows.size(); i++) {
                     var row = rows.get(i);
                     if (row.unfinished()) row.result().setExecutionStatus(info.get(i).status());

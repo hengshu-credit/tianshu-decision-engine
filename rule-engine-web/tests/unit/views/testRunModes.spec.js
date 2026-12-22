@@ -12,7 +12,7 @@ import { stringifyExactJson } from '@/utils/exactJson'
 
 vi.mock('@/api/testRuns', () => ({
   getTestRunSchema: vi.fn(), submitTestRun: vi.fn(), executeTestRun: vi.fn(), getTestRun: vi.fn(),
-  listTestRuns: vi.fn(), reviewTestRun: vi.fn(), parseTestRunFile: vi.fn(), testRunHistory: vi.fn(),
+  listTestRuns: vi.fn(), reviewTestRun: vi.fn(), resumeTestRun: vi.fn(), parseTestRunFile: vi.fn(), testRunHistory: vi.fn(),
   testRunTemplate: vi.fn(), cancelTestRun: vi.fn(), downloadTestRun: vi.fn(), changeTestRunRow: vi.fn(),
 }))
 
@@ -367,6 +367,29 @@ test('选择历史查询保留时间边界、数量、零值与空值，重复�
   await vm.handleExecute()
   expect(api.executeTestRun).not.toHaveBeenCalled()
   expect(vm.$message.warning).toHaveBeenCalledWith(expect.stringContaining('重复'))
+})
+
+test('中断详情核实未知回执后，列表跟随状态更新且不再提示恢复', async () => {
+  const record = view('INTERRUPTED', { ...production, batch: true, rows: [...production.rows, { customer: { age: 25 } }] }).data
+  const unknown = { status: 'UNKNOWN', traceId: 'uncertain', canResume: false, rowNo: 1, attemptNo: 1 }
+  api.listTestRuns.mockResolvedValue({ data: { total: 1, records: [{ ...record }] } })
+  api.getTestRun.mockResolvedValueOnce({ data: { ...record, hasUnknown: true, canResume: true,
+    recoveries: [unknown, { status: 'QUEUED', traceId: 'pending', canResume: true, rowNo: 2, attemptNo: 0 }] } })
+  const panel = shallowMount(TestRunRecords)
+  try {
+    await flushPromises()
+    const listed = panel.vm.records[0]
+    await panel.vm.inspect(listed)
+    expect(panel.vm.displayStatus(listed)).toBe('INTERRUPTED')
+    await panel.vm.resume(panel.vm.recoveryRows[0])
+    expect(api.resumeTestRun).not.toHaveBeenCalled()
+    api.getTestRun.mockResolvedValueOnce({ data: { ...record, hasUnknown: true, canResume: false,
+      recoveries: [unknown, { status: 'SUCCEEDED', traceId: 'pending', canResume: false, rowNo: 2, attemptNo: 1 }] } })
+    await panel.vm.refreshRecovery()
+    expect(panel.vm.displayStatus(panel.vm.detail)).toBe('UNKNOWN')
+    expect(panel.vm.displayStatus(listed)).toBe('UNKNOWN')
+    expect(api.resumeTestRun).not.toHaveBeenCalled()
+  } finally { panel.unmount() }
 })
 
 test.each(['APPROVE', 'REJECT'])('审批列表读取生产申请详情后才能审核，%s 不触发执行', async action => {

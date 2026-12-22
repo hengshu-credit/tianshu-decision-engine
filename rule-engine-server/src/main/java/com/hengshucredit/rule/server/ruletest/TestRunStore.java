@@ -52,7 +52,7 @@ class TestRunStore {
                                  AND pending.recovery_status NOT IN ('SUCCEEDED','FAILED_FINAL','UNKNOWN'))
                              THEN 'INTERRUPTED' ELSE 'COMPLETED' END
                         ELSE t.status END AS status,
-                   CASE WHEN t.mode='PRODUCTION' AND (t.status='COMPLETED'
+                   CASE WHEN t.mode='PRODUCTION' AND (t.status IN ('COMPLETED','INTERRUPTED')
                          OR (t.status='RUNNING' AND t.lease_until<=NOW(6)))
                         THEN EXISTS (SELECT 1 FROM rule_test_result unresolved
                                      WHERE unresolved.run_id=t.id AND unresolved.recovery_status='UNKNOWN')
@@ -265,12 +265,25 @@ class TestRunStore {
 
     void saveProduction(String id, String lease, Row row, RuleResult result, String status, boolean batch) {
         String trace = batch && ("SUCCEEDED".equals(status) || "FAILED_FINAL".equals(status)) ? traceCipher(result) : null;
+        finishProductionRow(id,lease,row.number(),row.attempt()+1,result,status,trace);
+    }
+
+    /** 在恢复其他行时保留原尝试的未知回执。没有再次派发，不增加尝试次数或改写断点。 */
+    void retainUnknown(String id, String lease, Row row, String reason) {
+        if (!"RUNNING".equals(row.state()) || row.attempt() < 1) throw new IllegalArgumentException("原订单未派发");
+        row.result().setExecutionStatus("UNKNOWN");
+        row.result().setErrorMessage(reason);
+        finishProductionRow(id,lease,row.number(),row.attempt(),row.result(),"UNKNOWN",null);
+    }
+
+    private void finishProductionRow(String id, String lease, int number, int attempt,
+                                     RuleResult result, String status, String trace) {
         requireChange(jdbc.update("""
                 UPDATE rule_test_result SET success=?,result_cipher=?,recovery_status=?,trace_cipher=?
                 WHERE run_id=? AND row_no=? AND attempt_no=? AND recovery_status='RUNNING'
                   AND EXISTS (SELECT 1 FROM rule_test_run t WHERE t.id=? AND t.lease_owner=?
                           AND (t.lease_until>NOW(6) OR t.status='CANCELLED'))
-                """,result.isSuccess(),compact(result),status,trace,id,row.number(),row.attempt()+1,id,lease));
+                """,result.isSuccess(),compact(result),status,trace,id,number,attempt,id,lease));
     }
 
     /** 从已完成的离线批次派生新记录。原记录、未修改行的执行时间及追踪均保持原样。 */
@@ -318,6 +331,8 @@ class TestRunStore {
             result.setTraceId(trace);
             String status = rs.getString(5);
             if ("RUNNING".equals(status) || "QUEUED".equals(status)) {
+                result.setAttemptNo(rs.getInt(6));
+                result.setResumed(rs.getInt(6)>1);
                 result.setExecutionStatus(status);
                 result.setErrorMessage("RUNNING".equals(status) ? "等待核实执行结果" : "未执行");
                 result.setSuccess(false);
