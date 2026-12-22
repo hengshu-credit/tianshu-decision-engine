@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
 
 import pytest
+from packaging.requirements import Requirement
 
 from tianshu_runtime import wheelhouse
 
@@ -24,6 +25,25 @@ def response(body):
     stream = io.BytesIO(body)
     stream.headers = {"Content-Length": str(len(body))}
     return stream
+
+
+def test_general_cpu_pins_ignore_only_incompatible_template_wheels(download, monkeypatch):
+    store, _ = download
+    tags = {"py3-none-any": 0}
+    records = [{"name": name, "version": version, "tags": [tag], "sha256": name + version}
+               for name, version, tag in [("numpy", "1.26.4", "py3-none-any"), ("pandas", "2.1.4", "py3-none-any"),
+                                          ("numpy", "2.2.6", "cp311-cp311-win_amd64"),
+                                          ("internal", "1", "py3-none-any")]]
+    monkeypatch.setattr(store, "private", lambda project: records)
+    pins = [Requirement("numpy==2.2.6"), Requirement("pandas==2.3.3")]
+    with pytest.raises(ValueError, match="numpy"):
+        store.select_private("0", pins, tags)
+    assert store.select_private("0", pins, tags, profile="general-cpu") == {}
+    with pytest.raises(ValueError, match="internal"):
+        store.select_private("0", [*pins, Requirement("internal==2")], tags, profile="general-cpu")
+    records.append({"name": "numpy", "version": "2.2.6", "tags": list(tags), "sha256": "approved"})
+    selected = store.select_private("0", [Requirement("numpy>=1"), *pins], tags, profile="general-cpu")
+    assert selected == {"numpy": records[-1]}
 
 
 def test_transient_tls_disconnect_reopens_and_validates_wheel(download):

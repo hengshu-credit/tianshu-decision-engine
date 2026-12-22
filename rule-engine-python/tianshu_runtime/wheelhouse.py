@@ -531,14 +531,15 @@ class Wheelhouse:
                 records.append({**json.loads(path.read_bytes()), "projectId": None if owner == "0" else int(owner)})
         return records
 
-    def select_private(self, project, requirements, tags):
+    def select_private(self, project, requirements, tags, *, profile="custom"):
         """在已批准的包中按版本约束和平台优先级选取候选，并递归处理适用的依赖。无本地候选时交给索引继续解析。
-        存在候选但版本或 ABI 不符、最佳候选有多份内容、唯一依赖声明超过 2000 项时抛出 ValueError。
+        内置模板固定的包只考虑匹配模板和平台的候选。其他私有包若版本或 ABI 不符仍拒绝解析。
 
         输入参数
             project (int | str) 项目数字主键或十进制文本，0 表示全局。
             requirements (Iterable[packaging.requirements.Requirement]) 解析完成的依赖要求，包含版本、可选扩展和条件标记。
             tags (dict[str, int]) 目标解释器的兼容标签与优先序号，数值越小越优先。
+            profile (str) 构建模板，自定义环境没有平台预设依赖。
 
         返回值
             dict[str, dict[str, object]] 按规范包名索引的获选文件记录，同一版本优先选择标签排名靠前的文件。
@@ -562,6 +563,10 @@ class Wheelhouse:
                 assert selected[row["name"]]["sha256"] == row["sha256"]
         """
         records = self.private(project)
+        # 先排除与模板冲突的本地包，避免按声明顺序误选旧版本并引入其传递依赖。
+        pins = {canonicalize_name(req.name): req.specifier for req in map(Requirement, CPU_PROFILES[profile])}
+        records = [w for w in records if w["name"] not in pins or
+                   (pins[w["name"]].contains(w["version"], prereleases=True) and any(t in tags for t in w["tags"]))]
         constraints = {}
         result = {}
         queue = list(requirements)

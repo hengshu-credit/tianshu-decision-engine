@@ -23,6 +23,9 @@ from .artifacts import encoded, hash_file, hashed, safe_digest
 from .interpreter_store import base_host, managed_interpreter
 from .wheelhouse import CPU_PROFILES, SCATTER, Wheelhouse, scope, wheel_name
 
+# 目录登记信息不参与环境内容摘要，也不继承到派生环境。
+CATALOG_FIELDS = {"envDigest", "projectId", "id", "name", "catalogRevision"}
+
 
 def atomic_json(path, value):
     """将配置或作业状态编码为 JSON，在目标目录创建临时文件，刷新并同步到磁盘后原子替换目标。
@@ -394,7 +397,7 @@ class Environments:
             config = (folder / "pyproject.toml").read_bytes()
             if hashed(config) != source["pyprojectDigest"]:
                 raise ValueError("源环境项目文件摘要不匹配")
-            env = {k: v for k, v in source.items() if k not in {"envDigest", "id", "projectId", "name"}}
+            env = {k: v for k, v in source.items() if k not in CATALOG_FIELDS}
             env["dependencyChange"] = {**change, "installationId": job_id}
             return self._save(project, source["name"], env, lock, config, source_settings)
 
@@ -467,7 +470,7 @@ class Environments:
             for label in sorted({canonicalize_name(req.name) for req in parsed} & original_names):
                 if label != target and label in installed:
                     parsed.append(Requirement(label + "==" + installed[label]))
-        selected = self.store.select_private(project, parsed, self.tags)
+        selected = self.store.select_private(project, parsed, self.tags, profile=profile)
         selected["tianshu-model"] = self.sdk
         pins = [*requirements, "tianshu-model==" + self.sdk["version"]]
         # uv source bindings belong to project requirements; pin the private transitive closure too.
@@ -575,7 +578,12 @@ class Environments:
         desc = {**env, "id": version_id, "name": name, "projectId": owner, "envDigest": digest}
         if source_settings:
             download_sources.save(self, version_id, source_settings, inherit=True)
-        atomic_json(self.catalog_dir / (version_id + ".json"), desc)
+        # 同名同内容仍共享版本 ID。控制台用递增序号区分删除后的重新构建和旧任务回执。
+        path = self.catalog_dir / (version_id + ".json")
+        with FileLock(str(path) + ".lock"):
+            previous = json.loads(path.read_bytes()) if path.exists() else {}
+            desc["catalogRevision"] = previous.get("catalogRevision", 0) + 1
+            atomic_json(path, desc)
         return desc
 
     def _freeze_wheels(self, lock, inventory, selected):
@@ -819,7 +827,7 @@ class Environments:
         if not path.exists():
             raise ValueError("未找到已发布的环境版本")
         desc = json.loads(path.read_bytes())
-        env = {k: v for k, v in desc.items() if k not in {"envDigest", "projectId", "id", "name"}}
+        env = {k: v for k, v in desc.items() if k not in CATALOG_FIELDS}
         digest = hashed(encoded(env))
         if (desc.get("id") != version_id or desc["envDigest"] != digest or desc["baseProfileDigest"] != self.base_digest
                 or desc["projectId"] not in (None, int(project))

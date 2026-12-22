@@ -37,22 +37,24 @@
           <template #default="{ row }"><el-button link type="primary" aria-label="查看依赖管理" @click="openDetail(row)">{{ row.dependencies?.length ?? '—' }}</el-button></template>
         </el-table-column>
         <el-table-column v-else-if="key === 'state'" label="发布状态" width="108">
-          <template #default="{ row }"><el-tag size="small" :type="stateOf(row) === 'ACTIVE' ? 'success' : 'info'">{{ stateLabels[stateOf(row)] || '未报告' }}</el-tag></template>
+          <template #default="{ row }"><el-tag size="small" :type="stateOf(row) === 'ACTIVE' ? 'success' : 'info'">{{ stateLabel(row) }}</el-tag></template>
         </el-table-column>
         <el-table-column v-else :prop="key" :label="allColumns.find(item => item.key === key)?.label" min-width="150" />
       </template>
-      <el-table-column label="操作" :width="operationColumnWidth(['详情', '克隆', '版本', '查看审批'])"
+      <el-table-column label="操作" :width="operationColumnWidth(['详情', '克隆', '版本', '发布', '删除'])"
         fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button v-if="canBuild" link type="primary" :disabled="busy" @click="openBuild(row)">克隆</el-button>
           <resource-version-manager v-if="row.resourceId" resource-type="PYTHON_ENVIRONMENT" :resource-id="row.resourceId" @changed="load" />
-          <el-button v-if="canSubmit(row) && ['BUILT','EDITING'].includes(stateOf(row))" link type="primary"
-            :loading="publicationId === row.id" @click="publish(row)">发布</el-button>
+          <el-button v-if="canSubmit(row) && ['BUILT','EDITING'].includes(stateOf(row)) && row.approvalAction !== 'DELETE'" link type="primary"
+            :disabled="!!deletingId" :loading="publicationId === row.id" @click="publish(row)">发布</el-button>
           <el-button v-if="canSubmit(row) && stateOf(row) === 'ACTIVE'" link type="warning"
             :loading="publicationId === row.id" @click="publish(row, true)">退役</el-button>
-          <el-button v-if="stateOf(row) === 'PENDING' && (row.requestId || row.approvalRequestId)" link type="primary"
+          <el-button v-if="(stateOf(row) === 'PENDING' || row.approvalAction === 'DELETE') && (row.requestId || row.approvalRequestId)" link type="primary"
             @click="$emit('approval', row.requestId || row.approvalRequestId)">查看审批</el-button>
+          <el-button v-if="canDelete(row)" link type="danger" class="btn-delete" :loading="deletingId === row.id"
+            :disabled="busy || !!publicationId || !!deletingId" @click="removeEnvironment(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -69,7 +71,7 @@
           <el-descriptions-item label="解释器">{{ detail.pythonVersion }}</el-descriptions-item>
           <el-descriptions-item label="版本 ID">{{ detail.id }}</el-descriptions-item>
           <el-descriptions-item label="所属项目">{{ projectName(detail.projectId) }}</el-descriptions-item>
-          <el-descriptions-item label="发布状态">{{ stateLabels[stateOf(detail)] || '未报告' }}</el-descriptions-item>
+          <el-descriptions-item label="发布状态">{{ stateLabel(detail) }}</el-descriptions-item>
           <el-descriptions-item label="包管理器">uv</el-descriptions-item>
           <el-descriptions-item label="环境摘要" :span="2"><code>{{ detail.envDigest }}</code></el-descriptions-item>
           <el-descriptions-item label="基座摘要" :span="2"><code>{{ detail.baseProfileDigest }}</code></el-descriptions-item>
@@ -128,7 +130,7 @@ import ResourceVersionManager from '@/components/common/ResourceVersionManager.v
 import PythonEnvironmentModels from '@/components/model/PythonEnvironmentModels.vue'
 import PythonEnvironmentDependencies from '@/components/model/PythonEnvironmentDependencies.vue'
 import { buildPythonEnvironment, changePythonDependency, createPythonEnvironmentPublication, getPythonEnvironment, getPythonEnvironmentJob, getPythonProfiles, listPythonEnvironments } from '@/api/pythonModel'
-import { submitGovernanceRequest } from '@/api/governance'
+import { deleteResource, submitGovernanceRequest } from '@/api/governance'
 import { hasPermission } from '@/security/permissionState'
 import { operationColumnWidth } from '@/utils/operationColumnWidth'
 
@@ -139,7 +141,9 @@ const query = ref('')
 const stateLabels = { BUILT: '已构建', EDITING: '发布草稿', PENDING: '审批中', ACTIVE: '已发布', RETIRED: '已退役' }
 const stateFilter = ref('')
 const stateOf = env => env.publicationStatus || env.state
+const stateLabel = row => row.approvalAction === 'DELETE' && stateOf(row) === 'EDITING' ? '删除草稿' : stateLabels[stateOf(row)] || '未报告'
 const publicationId = ref('')
+const deletingId = ref('')
 const page = ref(1)
 const pageSize = ref(DEFAULT_TABLE_PAGE_SIZE)
 const allColumns = [
@@ -234,6 +238,36 @@ async function openBuild(row) {
 }
 function canSubmit(row) {
   return hasPermission('model:python-code') && hasPermission({ allOf: ['model:submit','approval:submit'], projectId: row.projectId })
+}
+function canDelete(row) {
+  return !!row.resourceId && hasPermission('model:python-code') && hasPermission('model:delete', { projectId: row.projectId })
+    && (stateOf(row) === 'BUILT' || (stateOf(row) === 'RETIRED' && canSubmit(row)))
+}
+async function removeEnvironment(row) {
+  if (deletingId.value || publicationId.value || busy.value || !canDelete(row)) return
+  const retired = stateOf(row) === 'RETIRED'
+  const title = retired ? '提交环境删除审批' : '删除 Python 环境'
+  const target = projectName(row.projectId) + '的「' + row.name + '」（版本 ' + row.id.slice(0, 12) + '…）'
+  try {
+    await ElMessageBox.confirm((retired ? '提交删除申请，审批通过后移除' : '确认删除') + target + '？仅移除此版本，保留共享制品。',
+      title, { type: 'warning', confirmButtonText: retired ? '提交审批' : '确认删除', cancelButtonText: '取消' })
+  } catch { return }
+  deletingId.value = row.id
+  error.value = ''
+  try {
+    const { data } = await deleteResource('PYTHON_ENVIRONMENT', row.resourceId)
+    if (data.deleted) {
+      if (job.value?.environment?.id === row.id) { stopPolling(); job.value = null }
+      if (detail.value?.id === row.id) { detailSequence++; detailVisible.value = false; detail.value = null }
+      ElMessage.success('环境版本已删除')
+    } else {
+      await submitGovernanceRequest(data.approvalRequestId, '删除 Python 环境版本')
+      ElMessage.success('环境删除申请已提交审批')
+    }
+    await load()
+    page.value = Math.min(page.value, Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
+  } catch (cause) { error.value = cause.message || '环境版本删除失败' }
+  finally { deletingId.value = '' }
 }
 async function publish(row, retire = false) {
   if (publicationId.value || !canSubmit(row)) return

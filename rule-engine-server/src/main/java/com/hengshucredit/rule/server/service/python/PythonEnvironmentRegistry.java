@@ -58,11 +58,17 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
      * @param base 运行基座摘要
      * @param manifest 持久化的规范JSON清单
      * @param state BUILT/ACTIVE/RETIRED治理状态
+     * @param deleted 统一治理流程已删除此登记，冻结制品仍可供历史执行使用
      */
-    private record Version(long id, Long projectId, String key, String env, String base, String manifest, String state) {}
-    private static final String COLUMNS = "id,project_id,version_key,env_digest,base_digest,manifest_json,state";
+    private record Version(long id, Long projectId, String key, String env, String base, String manifest, String state,
+                           boolean deleted) {}
+    private static final String COLUMNS = """
+            id,project_id,version_key,env_digest,base_digest,manifest_json,state,
+            EXISTS (SELECT 1 FROM governed_resource g WHERE g.resource_type='PYTHON_ENVIRONMENT'
+                AND g.resource_id=rule_python_environment_version.id AND g.effective_status='DELETED')
+            """;
     private static final org.springframework.jdbc.core.RowMapper<Version> ROW = (r,n) ->
-            new Version(r.getLong(1), r.getObject(2,Long.class), r.getString(3), r.getString(4), r.getString(5), r.getString(6), r.getString(7));
+            new Version(r.getLong(1), r.getObject(2,Long.class), r.getString(3), r.getString(4), r.getString(5), r.getString(6), r.getString(7), r.getBoolean(8));
 
     /**
      * 对照运行时目录登记首次发现的版本，核对项目和冻结摘要后筛选可见记录。
@@ -89,14 +95,39 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
             if (version == null) version = register(manifest,project);
             if (!Objects.equals(version.projectId,project) || !version.env.equals(manifest.getString("envDigest"))
                     || !version.base.equals(manifest.getString("baseProfileDigest"))) throw new IllegalStateException("环境版本标识与已登记清单不一致");
-            if (!candidates && !"ACTIVE".equals(version.state)) continue;
             JSONObject item = JSON.parseObject(version.manifest);
+            long revision = manifest.getLongValue("catalogRevision");
+            if (revision > item.getLongValue("catalogRevision")) {
+                version = recordRebuild(version, revision);
+            }
+            if (version.deleted || !candidates && !"ACTIVE".equals(version.state)) continue;
+            item.remove("catalogRevision");
             item.put("resourceId",version.id);
             item.put("state",version.state);
             output.add(item);
         }
         if (candidates && !output.isEmpty()) attachApprovals(output, owner);
         return output;
+    }
+
+    /** 按治理锁顺序串行处理重建和删除。旧目录、旧任务均不能恢复删除记录或覆盖较新的登记。 */
+    private Version recordRebuild(Version version, long revision) {
+        var states = jdbc.queryForList("SELECT effective_status FROM governed_resource WHERE resource_type=? AND resource_id=? FOR UPDATE",
+                String.class, TYPE, version.id);
+        Version current = jdbc.queryForObject("SELECT " + COLUMNS + " FROM rule_python_environment_version WHERE id=? FOR UPDATE",
+                ROW, version.id);
+        JSONObject manifest = JSON.parseObject(current.manifest);
+        if (revision <= manifest.getLongValue("catalogRevision")) return current;
+        manifest.put("catalogRevision", revision);
+        // 仅删除后的重建重新成为候选。保留全部历史修订，不沿用删除审批作为新草稿的生效版本。
+        boolean recreated = states.contains("DELETED");
+        jdbc.update("UPDATE rule_python_environment_version SET manifest_json=?,state=? WHERE id=?",
+                CanonicalJson.write(manifest), recreated ? "BUILT" : current.state, version.id);
+        if (recreated) jdbc.update("""
+                UPDATE governed_resource SET effective_status='DRAFT',effective_version_id=NULL,effective_version_no=0,
+                    lock_version=lock_version+1 WHERE resource_type=? AND resource_id=? AND effective_status='DELETED'
+                """, TYPE, version.id);
+        return get(version.id);
     }
 
     /**
@@ -137,14 +168,17 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         var visible = new LinkedHashMap<Long,JSONObject>();
         rows.forEach(value -> { var row=(JSONObject)value; visible.put(row.getLong("resourceId"),row); });
         jdbc.query("""
-                SELECT r.id,r.resource_id,r.status FROM governance_approval_request r
+                SELECT r.id,r.resource_id,r.status,r.action FROM governance_approval_request r
                 WHERE r.resource_type=? AND (r.project_id IS NULL OR r.project_id=0 OR r.project_id=?)
                 AND (? OR r.actor_user_id=?) AND r.status IN ('EDITING','PENDING','APPROVED') ORDER BY r.id
                 """, rs -> {
             JSONObject row = visible.get(rs.getLong(2));
             if (row != null) {
                 row.put("requestId",rs.getLong(1)); row.put("approvalRequestId",rs.getLong(1));
-                if (!"APPROVED".equals(rs.getString(3))) row.put("state",rs.getString(3));
+                if (!"APPROVED".equals(rs.getString(3))) {
+                    row.put("state",rs.getString(3));
+                    row.put("approvalAction",rs.getString(4));
+                }
             }
         },TYPE,owner,scope.globalCan("account:cross-record-view"),scope.userId());
     }
@@ -157,7 +191,7 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
      */
     private Version get(String key) {
         var rows = jdbc.query("SELECT " + COLUMNS + " FROM rule_python_environment_version WHERE version_key=?",ROW,key);
-        if (rows.size()!=1) throw new IllegalArgumentException("未登记的 Python 环境版本");
+        if (rows.size()!=1 || rows.get(0).deleted) throw new IllegalArgumentException("未登记或已删除的 Python 环境版本");
         return rows.get(0);
     }
     /**
@@ -357,6 +391,7 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
      */
     private ResourceSnapshot snapshot(Version version) {
         JSONObject data=JSON.parseObject(version.manifest);
+        data.remove("catalogRevision");
         data.put("environmentVersionId",version.key); data.put("id",version.id);
         data.put("scope",version.projectId == null ? "GLOBAL":"PROJECT");
         return new ResourceSnapshot(CanonicalJson.write(data),switch(version.state) {
@@ -378,6 +413,7 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
     @Override public ResourceSnapshot loadEffective(Long id) {
         Version version = get(id.longValue());
         projects.requirePermission("model:view",version.projectId);
+        if (version.deleted) throw new IllegalArgumentException("环境版本已删除");
         return snapshot(version);
     }
     /**
@@ -400,6 +436,24 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
      * @return 校验通过时的空问题列表
      */
     @Override public List<GovernanceIssue> validate(ResourceSnapshot draft) { normalizeDraft(draft); return List.of(); }
+
+    @Override public List<GovernanceIssue> validate(ResourceSnapshot draft, String action) {
+        normalizeDraft(draft);
+        if ("DELETE".equals(action)) {
+            Version version = get(JSON.parseObject(draft.snapshotJson()).getLongValue("id"));
+            String issue = deletionIssue(version, false);
+            if (issue != null) return List.of(GovernanceIssue.error("ENVIRONMENT_DELETE_BLOCKED", issue, TYPE, version.id, "$"));
+        }
+        return List.of();
+    }
+
+    /** 检查所有项目的冻结引用，只返回是否占用，不能按申请人的模型列表范围漏掉其他项目的引用。 */
+    private String deletionIssue(Version version, boolean draft) {
+        if (!(draft ? "BUILT" : "RETIRED").equals(version.state)) return "仅可删除未发布或已退役的环境，已发布环境请先退役";
+        if (!jdbc.queryForList("SELECT 1 FROM rule_model_version WHERE python_environment_version_key=? LIMIT 1",
+                Integer.class, version.key).isEmpty()) return "环境仍被模型版本引用，无法删除";
+        return null;
+    }
     /**
      * 环境的依赖由运行时锁文件冻结，无需额外引用治理资源。
      *
@@ -426,6 +480,13 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
             throw new IllegalArgumentException("环境审批单与目标资源不一致");
         normalizeDraft(context.snapshot());
         projects.requirePermission("model:python-code",0L);
+        if ("DRAFT_DELETE".equals(context.action()) || "DELETE".equals(context.action())) {
+            Version version = get(context.resourceId().longValue());
+            String issue = deletionIssue(version, "DRAFT_DELETE".equals(context.action()));
+            if (issue != null) throw new IllegalArgumentException(issue);
+            // 由审批服务在同一事务中写入 governed_resource 的 DELETED 状态，保留共享的锁文件和 Wheel。
+            return new AppliedResource(version.id,context.nextVersionNo(),"DELETED",null);
+        }
         String before,after;
         switch(context.action()) {
             case "CREATE" -> { before="BUILT"; after="ACTIVE"; }
@@ -439,7 +500,7 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
                     default -> throw new IllegalArgumentException("历史环境版本的发布状态不可恢复");
                 };
             }
-            default -> throw new IllegalArgumentException("环境版本仅支持发布及退役");
+            default -> throw new IllegalArgumentException("不支持的环境版本操作");
         }
         if (jdbc.update("UPDATE rule_python_environment_version SET state=? WHERE id=? AND state=?",after,context.resourceId(),before)!=1)
             throw new IllegalStateException("环境发布状态已变化，请刷新后重试");

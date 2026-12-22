@@ -7,6 +7,22 @@ import pytest
 from tianshu_runtime.environments import Environments
 
 
+def test_explicit_rebuild_advances_catalog_without_changing_frozen_identity(tmp_path, monkeypatch):
+    envs = Environments(tmp_path / "env", "3.12.12")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    first = envs.build("0", "CPU", [])
+    path = envs.catalog_dir / (first["id"] + ".json")
+    legacy = {k: v for k, v in first.items() if k != "catalogRevision"}
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    assert envs.resolve("0", first["id"])[0] == legacy
+    again = envs.build("0", "CPU", [])
+    last = envs.build("0", "CPU", [])
+    assert first["id"] == again["id"] == last["id"]
+    assert last["catalogRevision"] > again["catalogRevision"] > 0
+    assert envs.catalog("0") == [last]
+    assert envs.verify("0", first["id"])["inventoryVerified"]
+
+
 def test_build_and_offline_restore_pinned_python_environment(tmp_path, monkeypatch):
     envs = Environments(tmp_path / "env", "3.12.12")
     first = envs.build("11", "信用评分", ["packaging==24.2"])

@@ -91,6 +91,7 @@ public class PythonEnvironmentController {
         check("model:upload", projectId);
         if (name.isBlank() || name.length() > 200 || newerThan.length() > 128)
             throw new IllegalArgumentException("请核对依赖包名和版本");
+        if (!sourceId.isBlank()) registry.requireVisible(sourceId);
         return ApiResponse.ok(runtime.packageVersions(projectId, name.strip(), newerThan.strip(), sourceId));
     }
 
@@ -120,6 +121,7 @@ public class PythonEnvironmentController {
         models.requirePythonManagement();
         check("model:view", projectId);
         check("model:upload", projectId);
+        registry.requireVisible(id);
         return ApiResponse.ok(runtime.environmentSources(projectId, id, settings));
     }
 

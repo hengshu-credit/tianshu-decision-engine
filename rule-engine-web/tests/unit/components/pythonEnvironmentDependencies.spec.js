@@ -1,5 +1,7 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
+import { ElMessageBox } from 'element-plus'
+import { deleteResource, submitGovernanceRequest } from '@/api/governance'
 import PythonDownloadSources from '@/components/model/PythonDownloadSources.vue'
 import PythonPackageVersion from '@/components/model/PythonPackageVersion.vue'
 import PythonEnvironmentDependencies from '@/components/model/PythonEnvironmentDependencies.vue'
@@ -9,6 +11,7 @@ import {
   getPythonDownloadSources, savePythonDownloadSources,
 } from '@/api/pythonModel'
 
+vi.mock('@/api/governance', () => ({ deleteResource: vi.fn(), submitGovernanceRequest: vi.fn() }))
 vi.mock('@/api/pythonModel', () => ({
   getPythonDownloadSources: vi.fn(), savePythonDownloadSources: vi.fn(),
   getPythonPackageVersions: vi.fn(), listPythonEnvironments: vi.fn(), getPythonEnvironmentJob: vi.fn(), changePythonDependency: vi.fn(),
@@ -20,6 +23,50 @@ const environment = { id: 'version1', projectId: null, name: '标准库 CPU', re
   dependencies: ['example-pkg==1.2', 'helper==3', 'tianshu-model==1.0.0'] }
 
 afterEach(() => vi.clearAllMocks())
+
+test('删除按治理 ID 确认单个版本，取消不修改，保留同名版本并清除已删除的构建结果', async () => {
+  const built = { ...environment, state: 'BUILT', resourceId: '9007199254740993' }
+  const other = { ...built, state: 'ACTIVE', id: 'version2', resourceId: '2' }
+  listPythonEnvironments.mockResolvedValue({ data: [built, other] })
+  const view = shallowMount(PythonEnvironmentList, { global, props: { active: true, contextProjectId: '17' } })
+  try {
+    await flushPromises()
+    const vm = view.vm
+    expect(vm.canDelete(built)).toBe(true)
+    expect(vm.canDelete(other)).toBe(false)
+    expect(vm.canDelete({ ...built, state: 'PENDING' })).toBe(false)
+    vm.job = { state: 'READY', environment: built }
+    ElMessageBox.confirm.mockRejectedValueOnce('cancel')
+    await vm.removeEnvironment(built)
+    expect(deleteResource).not.toHaveBeenCalled()
+    expect(vm.pageItems).toHaveLength(2)
+    deleteResource.mockResolvedValueOnce({ data: { deleted: true } })
+    listPythonEnvironments.mockResolvedValue({ data: [other] })
+    await vm.removeEnvironment(built)
+    expect(deleteResource).toHaveBeenCalledWith('PYTHON_ENVIRONMENT', '9007199254740993')
+    expect(vm.job).toBeNull()
+    expect(vm.pageItems).toEqual([other])
+    expect(submitGovernanceRequest).not.toHaveBeenCalled()
+  } finally { view.unmount() }
+})
+
+test('退役版本走删除审批，拒绝删除时保留原行并展示原因', async () => {
+  const retired = { ...environment, state: 'RETIRED', resourceId: '34' }
+  listPythonEnvironments.mockResolvedValue({ data: [retired] })
+  const view = shallowMount(PythonEnvironmentList, { global, props: { active: true } })
+  try {
+    await flushPromises()
+    deleteResource.mockRejectedValueOnce(new Error('环境仍被模型版本引用'))
+    await view.vm.removeEnvironment(retired)
+    expect(view.vm.error).toContain('模型版本引用')
+    expect(view.vm.pageItems).toEqual([retired])
+    deleteResource.mockResolvedValueOnce({ data: { deleted: false, approvalRequestId: '25' } })
+    listPythonEnvironments.mockResolvedValue({ data: [{ ...retired, state: 'PENDING' }] })
+    await view.vm.removeEnvironment(retired)
+    expect(submitGovernanceRequest).toHaveBeenCalledWith('25', expect.stringContaining('删除'))
+    expect(view.vm.pageItems[0].state).toBe('PENDING')
+  } finally { view.unmount() }
+})
 
 test('编辑器和表单共用依赖行，修改版本、删除和新增后保留注释、空行及环境标记', () => {
   const view = shallowMount(PythonEnvironmentDependencies, { global, props: { environment, editable: true } })
