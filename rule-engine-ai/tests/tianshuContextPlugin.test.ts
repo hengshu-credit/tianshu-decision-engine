@@ -108,6 +108,7 @@ test('原生工具按会话模式区分只读、预检、单次批准与完全�
     }
     const { apply } = await import('../plugins/dsh-tianshu-context/index.js?fixture=actions')
     apply({
+      on() {},
       tools: { register: (tool: { name: string }) => registered.set(tool.name, tool) },
       sandboxPolicy: { resolve: () => ({ mode }) },
       get: (id: string) => id === 'approval' ? { request: async () => { approvals++; return decision } } : undefined,
@@ -134,6 +135,33 @@ test('原生工具按会话模式区分只读、预检、单次批准与完全�
       if (original[key] === undefined) delete process.env[key]
       else process.env[key] = original[key]
     }
+  }
+})
+
+test('自动审核仅对不接受采样参数的推理模型移除 temperature，审核拒绝与取消信号原样传递', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const { apply } = await import('../plugins/dsh-tianshu-context/index.js')
+  const ctx = new Context()
+  apply({ on: ctx.on.bind(ctx), tools: { register() {} } })
+  const requests: object[] = []
+  const denied = { decision: 'deny', reason: 'keep review' }
+  const runtime = {
+    stream(options: object): unknown {
+      return ctx.waterfall(this, 'llm/stream', options, () => {
+        requests.push(options)
+        return denied
+      })
+    },
+  }
+  const review = Object.freeze({ provider: 'openai', model: 'gpt-6.3-astra', purpose: 'auto-review',
+    sessionId: 'review', messages: [{ role: 'user', content: '检查操作' }], signal: new AbortController().signal, temperature: 0 })
+  assert.equal(runtime.stream(review), denied)
+  assert.equal(requests.length, 1)
+  assert.equal(Object.hasOwn(requests[0], 'temperature'), false)
+  assert.deepEqual({ ...requests[0], temperature: 0 }, review)
+  for (const request of [{ ...review, purpose: undefined }, { ...review, model: 'deepseek-flash' }]) {
+    assert.equal(runtime.stream(request), denied)
+    assert.equal(requests.at(-1), request)
   }
 })
 

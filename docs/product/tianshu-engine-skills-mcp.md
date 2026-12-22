@@ -52,7 +52,7 @@ flowchart TD
 1. 用 `inspect_navigation` 按关键词查当前账户能看到的菜单。返回的 URL 使用当前站点与哈希路由。用 `skill_guide` 列出手册，传入 `skill` 查看业务含义和可用工具。服务端随版本交付手册，助手无法仅凭手册证明某项配置已经生效。
 2. `inspect_resources` 按类型、项目和名称或编码查候选。数据对象和计费项按编码查。名称只用于搜索。用 ID、refType 和相应详情工具核实目标，规则另查 `inspect_revisions`，编辑中的申请查 `inspect_drafts`。确认能否复用已有资源，先评估局部修改。
 3. 用 `resource_lineage` 查看一层上游、下游及边的含义。根据 `nextOffset` 分页，需要时再加深。依据节点类型和 refId 读详情，核对共享资源、项目绑定和冻结版本。静态血缘可能漏掉动态脚本路径。
-4. 新规则用 `prepare_rule` 建定义，再用 `prepare_initial_design` 保存首次设计。已有规则先读修订，再用 `prepare_design` 提供标量路径、旧值和新值，另存草稿。脚本变量绑定需要原始 refCode、refType 和 varId。数据对象字段和分流分组的局部修改按子项 ID 合并，未提及的项保留。
+4. 新规则用 `prepare_rule` 建定义，再用 `prepare_initial_design` 保存首次设计。已有规则先读修订，再用 `prepare_design` 按原值修改标量或按下方评分卡协议新增、绑定，另存草稿。脚本变量绑定需要原始 refCode、refType 和 varId。数据对象字段和分流分组的局部修改按子项 ID 合并，未提及的项保留。
 5. 预检、送审、审批、生效后复查逐步进行。可复原的操作卡按审批快照或锁版本调用原生撤销流程。变更已被他人修改时不强制覆盖。生产进件和第三方调用不支持撤销。台账草稿记录真实时间、对象、版本、审批单、测试单与尚未验证的风险，发布后再查时间线。
 
 ## 离线优先和单笔联调
@@ -149,9 +149,43 @@ flowchart TD
 
 ### 5. 九类规则配置
 
-TABLE 决策表核对每行条件、优先级、命中模式、默认行和多行写入。TREE 决策树核对父子路径及出口。FLOW 决策流先读节点和连线，判断表达式可能在连线上，检查分支、聚合、结束和后续规则。RULE_SET 规则集核对成员版本、执行顺序、短路与子规则输出。CROSS 交叉表看行列交点，CROSS_ADV 复杂交叉表追维度与结果字段 ID。SCORE 评分卡核对分段和总分，SCORE_ADV 复杂评分卡再看多维条件、权重、缺省、舍入。SCRIPT 直接读 QL 及 scriptVarRefs，动态引用不能仅凭静态血缘断言。先拿修订图，再给已有路径的逐叶 before/after。按数组索引时同时核验宿主 id。不得修改绑定主键或整图覆盖。新规则只建定义时必须提示尚需设计、校验和发布。 决策表 hitPolicy 缺省 FIRST，未命中目标不会从同名入参复制。RULE_SET 按优先级及页面顺序，SERIAL 首次命中后停止，PARALLEL 按序评估全部启用项，返回命中列表。CROSS 在未命中时检查默认动作。CROSS_ADV 行列各维度分段组合，首命中即赋值。SCORE 从初始分累加命中分值×权重再映射等级。SCORE_ADV 每维只采纳首条命中，乘维度和分组两级权重，评分项多条件为且，空条件列表直接命中。
+TABLE 决策表核对每行条件、优先级、命中模式、默认行和多行写入。TREE 决策树核对父子路径及出口。FLOW 决策流先读节点和连线，判断表达式可能在连线上，检查分支、聚合、结束和后续规则。RULE_SET 规则集核对成员版本、执行顺序、短路与子规则输出。CROSS 交叉表看行列交点，CROSS_ADV 复杂交叉表追维度与结果字段 ID。SCORE 评分卡核对分段和总分，SCORE_ADV 复杂评分卡再看多维条件、权重、缺省、舍入。SCRIPT 直接读 QL 及 scriptVarRefs，动态引用不能仅凭静态血缘断言。先读修订，再按路径给出 before/after。绑定使用目标项目可见的变量 ID，不能直接改主键或整图覆盖。新规则只建定义时必须提示尚需设计、校验和发布。 决策表 hitPolicy 缺省 FIRST，未命中目标不会从同名入参复制。RULE_SET 按优先级及页面顺序，SERIAL 首次命中后停止，PARALLEL 按序评估全部启用项，返回命中列表。CROSS 在未命中时检查默认动作。CROSS_ADV 行列各维度分段组合，首命中即赋值。SCORE 从初始分累加命中分值×权重再映射等级。SCORE_ADV 每维只采纳首条命中，乘维度和分组两级权重，评分项多条件为且，空条件列表直接命中。
 
 可配合 `rule_summary`、`rule_revision`、`rule_schema`、`resource_lineage`、`prepare_rule`、`prepare_design`、`prepare_offline`、`inspect_revisions`、`inspect_rule_check`、`prepare_initial_design`。
+
+#### 已有评分卡的局部设计
+
+读 `rule_revision` 和项目可见变量后，调用 `prepare_design`。下面的示例把初始分从 100 调到 300，将尚未绑定的总分指向变量 13，并为复杂评分卡增加一组按年龄计分的规则。运行时须替换为实际 ID、原值和列表长度。只调初始分时只提交第一项。
+
+```json
+{
+  "ruleId": "21",
+  "revisionId": "31",
+  "changes": [
+    { "path": ["initialScore"], "before": 100, "after": 300 },
+    { "op": "bind", "path": ["resultVar"], "before": null, "after": "13" },
+    { "op": "append", "path": ["dimensionGroups"], "before": 0, "after": {
+      "groupLabel": "基本信息",
+      "dimensions": [{
+        "varLabel": "年龄",
+        "weight": 1,
+        "rules": [
+          { "score": 20, "conditions": [
+            { "varId": "12", "operator": ">=", "value": 18 },
+            { "varId": "12", "operator": "<", "value": 60 }
+          ] },
+          { "score": 0, "otherwise": true }
+        ]
+      }]
+    } }
+  ]
+}
+```
+
+- `append` 的 `before` 是原列表长度，`after` 可为单项或数组。组、维度权重默认为 1，维度可选 `subScoreVarId`。分箱内条件默认全部满足，可设 `op` 为 `OR`。空值运算符省略 `value`。
+- 对已有组使用路径 `["dimensionGroups",0,"dimensions"]`。对已有维度使用 `["dimensionGroups",0,"dimensions",0,"rules"]`。兜底必须在最后，使用 `insert` 并传从 0 开始的 `index` 可在它之前插入。
+- 普通评分卡用 `["scoreItems"]`，每项提供 `varId`、`operator`、`value`、`score` 和可选的 `weight`、`conditionLabel`。符合多个评分项会分别加分。
+- `bind` 用原变量 ID（未绑定时为 null）和新变量 ID 覆盖总分、等级、子分或已有条件的左值，例如 `["scoreItems",0,"leftOperand"]`。同一位置只操作一次。工具复核来源、变量和修订后另存新草稿。用返回的新修订 ID 做预检和边界试算，送审和发布仍走原流程。
 
 ### 6. 结果与表达式追踪
 

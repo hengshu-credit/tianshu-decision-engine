@@ -2,6 +2,7 @@
 import { ElMessageBox } from 'element-plus'
 import { engineService, mcpRequest } from './mcp'
 import { actionNames, isQuery } from './engineGuide'
+import { changeScorecard, checkScoreBindings, scorecardBindings } from './engineScorecard'
 import { getCurrentUser, isProjectPermission } from '@/security/permissionState'
 import { createExactNumber, parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
@@ -493,23 +494,29 @@ async function prepareResource(kind, args) {
   }
 }
 
-export function patchDesign(model, changes) {
+export function patchDesign(model, changes, bindings) {
   check(Array.isArray(changes) && changes.length > 0 && changes.length <= 25, '需要 1 至 25 个局部路径')
-  const seen = new Set()
+  const seen = []
   for (const change of changes) {
+    check(plain(change), '变更必须为对象')
     const { path, before, after } = change
     check(Array.isArray(path) && path.length > 0 && path.length <= 30, '路径必须为字段名和数组下标组成的数组')
+    check(!seen.some(prior => prior.slice(0, path.length).every((part, i) => part === path[i])),
+      '不能重复或交叉修改同一位置，向同一列表新增多项请使用 after 数组')
+    seen.push(path)
+    if (change.op !== undefined) {
+      check(bindings, '结构化评分操作需要先加载当前规则的引用目录')
+      changeScorecard(model, change, bindings)
+      continue
+    }
     check(
       [before, after].every((v) => v === null || ['string', 'number', 'boolean'].includes(typeof v)),
-      '只允许修改标量，不能覆盖整张图',
+      '局部路径不能覆盖整张图，评分卡新增用 op:append，绑定变量用 op:bind',
     )
-    const key = JSON.stringify(path)
-    check(!seen.has(key), '不能重复改动同一位置')
-    seen.add(key)
     let node = model
     for (const k of path) {
       check(
-        (typeof k === 'string' || Number.isInteger(k)) &&
+        (Array.isArray(node) ? Number.isInteger(k) : typeof k === 'string') &&
           !dangerous(String(k)) &&
           !secret.test(k) &&
           node != null &&
@@ -518,18 +525,21 @@ export function patchDesign(model, changes) {
         '设计路径已变化，请重新读取修订',
       )
       check(
-        !/(^id$|Id$|^_varId$|^refType$|^scriptVarRefs$|^projectCode$|^varCode$|^modelCode$|^scriptName$|^lockVersion$)/i.test(
+        node.kind !== 'REFERENCE' &&
+        !/(^id$|Id$|^_varId$|^_?refType$|^scriptVarRefs$|^projectCode$|^varCode$|^modelCode$|^scriptName$|^lockVersion$)/i.test(
           String(k),
         ),
-        '引用 ID、编码和版本字段须通过原设计器配置',
+        '不能直接改引用 ID、编码和版本，评分卡换绑请用 op:bind',
       )
       node = node[k]
     }
     same(node, before)
+    if (path.length === 1 && path[0] === 'initialScore') check(Number.isFinite(after), '初始分必须是有效数值')
     check(before !== after, '修改前后相同')
     const parent = path.slice(0, -1).reduce((obj, k) => obj[k], model)
     parent[path.at(-1)] = after
   }
+  if (bindings) checkScoreBindings(model)
   return model
 }
 async function design(args) {
@@ -541,7 +551,9 @@ async function design(args) {
     original && String(original.definitionId) === target && String(original.id) === rid,
     '修订不属于当前规则',
   )
-  const model = patchDesign(parseExactJson(original.modelJson), args.changes)
+  const bindings = Array.isArray(args.changes) && args.changes.some(row => row?.op !== undefined)
+    ? await scorecardBindings(target, rid) : null
+  const model = patchDesign(parseExactJson(original.modelJson), args.changes, bindings)
   const body = {
     sourceType: 'REVISION',
     sourceId: rid,
@@ -561,6 +573,7 @@ async function design(args) {
       saveMode: '另存新草稿',
     },
     async commit(guard) {
+      await bindings?.verify()
       same(original, await get())
       guard()
       return saveDesignerDraft(target, body)

@@ -175,7 +175,7 @@
         "inspect_rule_check",
         "prepare_initial_design"
       ],
-      "guide": "TABLE 决策表核对每行条件、优先级、命中模式、默认行和多行写入；TREE 决策树核对父子路径及出口；FLOW 决策流先读节点和连线，判断表达式可能在连线上，检查分支、聚合、结束和后续规则；RULE_SET 规则集核对成员版本、执行顺序、短路与子规则输出。CROSS 交叉表看行列交点，CROSS_ADV 复杂交叉表追维度与结果字段 ID；SCORE 评分卡核对分段和总分，SCORE_ADV 复杂评分卡再看多维条件、权重、缺省、舍入；SCRIPT 直接读 QL 及 scriptVarRefs，动态引用不能仅凭静态血缘断言。先拿修订图，再给已有路径的逐叶 before/after；按数组索引时同时核验宿主 id。不得修改绑定主键或整图覆盖。新规则只建定义时必须提示尚需设计、校验和发布。 决策表 hitPolicy 缺省 FIRST，未命中目标不会从同名入参复制。RULE_SET 按优先级及页面顺序，SERIAL 首次命中后停止，PARALLEL 按序评估全部启用项，返回命中列表。CROSS 在未命中时检查默认动作；CROSS_ADV 行列各维度分段组合，首命中即赋值。SCORE 从初始分累加命中分值×权重再映射等级；SCORE_ADV 每维只采纳首条命中，乘维度和分组两级权重，评分项多条件为且，空条件列表直接命中。"
+      "guide": "TABLE 决策表核对每行条件、优先级、命中模式、默认行和多行写入；TREE 决策树核对父子路径及出口；FLOW 决策流先读节点和连线，判断表达式可能在连线上，检查分支、聚合、结束和后续规则；RULE_SET 规则集核对成员版本、执行顺序、短路与子规则输出。CROSS 交叉表看行列交点，CROSS_ADV 复杂交叉表追维度与结果字段 ID；SCORE 评分卡核对分段和总分，SCORE_ADV 复杂评分卡再看多维条件、权重、缺省、舍入；SCRIPT 直接读 QL 及 scriptVarRefs，动态引用不能仅凭静态血缘断言。先读修订并查询可见变量 ID，再按路径提交局部变更。标量给原值、新值。评分卡可按原列表长度追加分组、维度和有序分箱，或指定 index 在兜底之前插入。每个条件用 varId 绑定变量，区间用两个比较条件；维度可选 subScoreVarId 写子分。换绑用 bind 核对原变量 ID，不直接修改引用主键或覆盖整图。保存后用新修订做预检和边界试算。新规则只建定义时必须提示尚需设计、校验和发布。 决策表 hitPolicy 缺省 FIRST，未命中目标不会从同名入参复制。RULE_SET 按优先级及页面顺序，SERIAL 首次命中后停止，PARALLEL 按序评估全部启用项，返回命中列表。CROSS 在未命中时检查默认动作；CROSS_ADV 行列各维度分段组合，首命中即赋值。SCORE 从初始分累加命中分值×权重再映射等级；SCORE_ADV 每维只采纳首条命中，乘维度和分组两级权重，评分项多条件为且，空条件列表直接命中。"
     },
     {
       "id": "explain-result",
@@ -1458,16 +1458,39 @@
     },
     {
       "name": "prepare_design",
-      "description": "修改规则设计并另存新草稿",
+      "description": "以 rule_revision 为基线另存新草稿。changes 逐项用 path、before、after 修改已有标量。评分卡另支持 op=append 追加或 op=insert 按 index 插入，before 是原列表长度，after 是新增项或数组。SCORE_ADV 列表路径为 [dimensionGroups]、[dimensionGroups,组下标,dimensions] 或其下的 [维度下标,rules]，下标从 0 开始。分箱 {score,conditions:[{varId,operator,value}],op?:AND或OR}，空值判断省略 value，兜底 {score,otherwise:true} 必须最后。SCORE 用 [scoreItems] 和 {varId,operator,value,score,weight}。op=bind 绑定 resultVar、levelVar、维度 subScoreOperand 或条件 leftOperand，before 为原变量 ID 或 null，after 为目标变量 ID。ID 用字符串，禁止传脚本、编码或整图。按需选择操作，不照抄样例。",
       "permission": "rule:edit",
       "example": {
         "ruleId": "",
         "revisionId": "",
         "changes": [
           {
-            "path": [],
+            "path": ["initialScore"],
+            "before": 100,
+            "after": 300
+          },
+          {
+            "op": "bind",
+            "path": ["resultVar"],
             "before": null,
-            "after": null
+            "after": ""
+          },
+          {
+            "op": "append",
+            "path": ["dimensionGroups"],
+            "before": 0,
+            "after": {
+              "groupLabel": "评分分组",
+              "weight": 1,
+              "dimensions": [{
+                "varLabel": "评分维度",
+                "weight": 1,
+                "rules": [
+                  { "score": 10, "conditions": [{ "varId": "", "operator": ">=", "value": 18 }] },
+                  { "score": 0, "otherwise": true }
+                ]
+              }]
+            }
           }
         ]
       },
