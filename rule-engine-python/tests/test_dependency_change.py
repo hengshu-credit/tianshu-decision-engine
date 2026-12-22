@@ -108,6 +108,57 @@ def test_dependency_rpc_uses_authenticated_shared_build_queue(tmp_path):
     asyncio.run(exercise())
 
 
+def test_torch_profile_memory_is_scoped_budgeted_and_not_part_of_frozen_controls(tmp_path, monkeypatch):
+    envs = Environments(tmp_path / "env", "3.12.12")
+    # 仅用本地 Wheel 测试模板解析及调度，原生图算子由 benchmarks.validate_cpu_profile 验收。
+    for name, version in [("torch", "2.5.1+cpu"), ("torch_geometric", "2.6.1"), ("torch_scatter", "2.1.2+pt25cpu"),
+                          ("numpy", "2.2.6"), ("pandas", "2.3.3"), ("pydantic", "2.11.7"), ("pydantic", "2.13.5")]:
+        envs.register_wheel("0", private_wheel(tmp_path, version, name, name))
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES", str(1024 << 20))
+    graph = envs.build("0", "图计算", [], profile="torch-pyg-cpu")
+    assert "pydantic==2.11.7" in graph["dependencies"]
+    other = envs.build("0", "torch-pyg-cpu", [], profile="general-cpu")
+    store = ArtifactStore(tmp_path / "node", tmp_path / "exchange", lambda _: None)
+    store.inbox.mkdir()
+    code = b"def predict(row): return {'score': row['value'] + 1}"
+    digest = hashed(code)
+    (store.inbox / digest).write_bytes(code)
+
+    async def exercise():
+        sup = Supervisor(max_workers=4, max_project_workers=4, worker_memory_bytes=512 << 20,
+                         memory_budget_bytes=1536 << 20)
+        svc = Service(tmp_path, tmp_path / "node", tmp_path / "exchange", envs, sup, "m"*32, "x"*32, store)
+
+        async def load(env, **settings):
+            config = {"entrypoint": {"kind": "FUNCTION", "target": "algorithm:predict", "inputMode": "PAYLOAD"},
+                      **settings}
+            return await svc.load("11", "5", env["id"], "algorithm.py", digest, config)
+
+        try:
+            key, report = await load(graph)
+            assert sup.pools[key].memory == 1024 << 20
+            assert "memoryLimitBytes" not in report["sourceControls"]
+            await svc.restore(key, preview=True)
+            assert svc.preview.pools[key].memory == 1024 << 20
+            ordinary, _ = await load(other)
+            assert sup.pools[ordinary].memory == 512 << 20
+            sup.set_required({key})
+            with pytest.raises(RuntimeFailure, match="budget"):
+                await load(graph, memoryLimitBytes=768 << 20)
+            assert sup.is_ready(ordinary)
+            await sup.drain(key)
+            await svc.restore(key)
+            assert sup.pools[key].memory == 1024 << 20
+            sup.set_required(set())
+            explicit, _ = await load(graph, memoryLimitBytes=768 << 20)
+            assert sup.pools[explicit].memory == 768 << 20
+        finally:
+            await svc.close()
+
+    asyncio.run(exercise())
+
+
 def test_loaded_model_switch_preserves_inflight_call_and_rejects_failed_candidate(tmp_path, monkeypatch):
     envs = Environments(tmp_path / "env", "3.12.12")
     for version, score in [("1.0", 10), ("2.0", 20)]:

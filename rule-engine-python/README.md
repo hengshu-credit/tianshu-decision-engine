@@ -41,6 +41,12 @@ Windows 会优先采用文件系统提供的 8.3 短路径启动 Worker，以兼
 
 构建进程从 `UV_INDEX_ENTERPRISE_USERNAME` 和 `UV_INDEX_ENTERPRISE_PASSWORD` 读取该源凭据。下载器只向对应索引主机和显式授权的 `authHosts` 发送认证。模型进程使用独立的环境变量清单。
 
+### Torch / PyG CPU 的离线构建与预热
+
+在隔离网络中，按 `benchmarks/cpu-environment/uv.lock` 的平台标记、解释器标签和 SHA-256 选取 Wheel，通过上面的 `register-wheel` 登记模板依赖和传递依赖。项目 0 对所有项目可用。注意同时备齐 CPU 版 Torch、对应的原生 torch-scatter，以及 Torch 和 Pydantic 分别要求的 sympy、pydantic-core 版本。构建后用 `verify` 核对制品，再用下方图计算样例验证预热和推理。
+
+Linux 单进程地址空间包含 `libtorch_cpu.so` 等共享库映射。若 512 MiB 下导入失败，可在 `.env.server` 中设置 `PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES=1073741824`，为该模板的线上和预览进程分别预留 1 GiB。只在该值高于进程池默认值且模型未显式设置 `memoryLimitBytes` 时生效。留空或设为 0 沿用原配置。每个进程的预留量计入所属池的内存预算，容量不足时拒绝加载。应按实际模型峰值和容器可用内存调整。
+
 ## 草稿热池回收
 
 控制台的草稿、历史、当前模型和规则试跑使用独立的预览进程与管理 RPC。预览 Worker 使用同一签名契约和环境，每版本加载一份实例。单节点默认有一个预览槽，同一项目最多一个，繁忙时立即拒绝新的试跑。独立设置 `PYTHON_RUNTIME_PREVIEW_WORKERS`、`PYTHON_RUNTIME_PREVIEW_CPU_BUDGET` 和 `PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES` 可调整该节点的试跑资源。在容器 CPU、内存和 PID 总预算中同时计入线上及预览进程。

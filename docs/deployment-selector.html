@@ -500,7 +500,8 @@ function environmentFiles(local, enabled, unified, project, externalNetwork, pro
       'PYTHON_RUNTIME_PREVIEW_WORKERS=1', 'PYTHON_RUNTIME_PREVIEW_CPU_BUDGET=', 'PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES=',
       'PYTHON_RUNTIME_MAX_PROJECT_WORKERS=', 'PYTHON_RUNTIME_POOL_QUEUE_CAPACITY=2', 'PYTHON_RUNTIME_QUEUE_CAPACITY=',
       'PYTHON_RUNTIME_QUEUE_WAIT_MS=25', 'PYTHON_RUNTIME_QUEUE_BYTES=16777216', 'PYTHON_RUNTIME_INFLIGHT_BYTES=33554432',
-      'PYTHON_RUNTIME_CPU_BUDGET=', 'PYTHON_RUNTIME_MEMORY_BUDGET_BYTES=', 'PYTHON_RUNTIME_WORKER_MEMORY_BYTES=')
+      'PYTHON_RUNTIME_CPU_BUDGET=', 'PYTHON_RUNTIME_MEMORY_BUDGET_BYTES=', 'PYTHON_RUNTIME_WORKER_MEMORY_BYTES=',
+      'PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES=')
   }
   optional('全局签名', 'RULE_GLOBAL_ACCESS_ENABLED=false', 'RULE_GLOBAL_ACCESS_KEY_ID=default',
     'RULE_GLOBAL_ACCESS_PUBLIC_KEY=', 'RULE_GLOBAL_ACCESS_TIME_WINDOW_SECONDS=300')
@@ -962,6 +963,7 @@ const fieldNames = {
   UPLOAD_ANTIVIRUS_HOST:'扫描服务地址', UPLOAD_ANTIVIRUS_PORT:'连接端口',
   PYTHON_MANAGEMENT_TOKEN:'管理令牌', PYTHON_EXECUTION_TOKEN:'执行令牌', RULE_PYTHON_ENDPOINTS:'推理节点',
   PYTHON_CLIENT_TLS_DIR:'客户端证书目录', PYTHON_SHARED_EXCHANGE_DIR:'共享交换目录',
+  PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES:'Torch / PyG CPU 单进程内存上限（字节）',
   SDK_ACCESS_TOKEN:'SDK 入口令牌', RUNTIME_RULE_SERVER_URL:'上游服务地址', RUNTIME_CORS_ALLOWED_ORIGINS:'客户端允许来源',
   RULE_AUTH_TYPE:'项目鉴权方式', RUNTIME_PROJECT_ACCESS_TOKEN:'上游项目令牌', RUNTIME_RULE_PROJECT_ID:'项目 ID',
   RUNTIME_RULE_PROJECT_CODE:'项目编码', SDK_RULE_ALLOWED_CODES:'规则白名单',
@@ -981,6 +983,7 @@ const placeholders = {
   KAFKA_SERVER_APPLICATION_JSON:'项目生效后填写认证、主题与项目 ID 映射',
   RULE_SEARCH_API_KEY:'与写入账号和密码二选一', KIBANA_PUBLIC_URL:'https://example.com/es',
   KIBANA_SERVICE_ACCOUNT_TOKEN:'由外部 ES 签发', RULE_PYTHON_ENDPOINTS:'runtime.example.com:50051',
+  PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES:'例如 1073741824（1 GiB），留空沿用默认值',
   RUNTIME_PROJECT_ACCESS_TOKEN:'项目生效后填写已签发的令牌',
   DELIVERY_STORE_KEY:'delivery 模式使用 32 字节密钥的 Base64',
 }
@@ -1118,6 +1121,7 @@ function validateFields(file) {
       if (value && ['PYTHON_MANAGEMENT_TOKEN','PYTHON_EXECUTION_TOKEN','SDK_ACCESS_TOKEN'].includes(key) && value.length < 32) message = '至少 32 位'
       if (value && key === 'KAFKA_PASSWORD' && !/^[A-Za-z0-9_-]{32,}$/.test(value)) message = '至少 32 位，仅用英文、数字、下划线或短横线'
       if (value && key === 'PYTHON_EXECUTION_TOKEN' && value === values.env.PYTHON_MANAGEMENT_TOKEN) message = '执行令牌与管理令牌应使用不同值'
+      if (value && key === 'PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES' && (!/^\d+$/.test(value) || +value > 2 ** 50)) message = '请填写 0 至 1125899906842624 的整数字节数'
       if (value && key === 'TIANSHU_SERVICE_BIND_IP' && field.kind === 'required' &&
         (!/^\d{1,3}(\.\d{1,3}){3}$/.test(value) || value.split('.').some(part => +part > 255 || String(+part) !== part) ||
           /^(0|127)\./.test(value) || +value.split('.')[0] >= 224)) message = '请填写主机实际可用的内网 IPv4 地址'

@@ -273,6 +273,9 @@ class Service(rpc.PythonRuntimeServicer):
         self.root, self.local = root, local
         self.envs, self.supervisor = envs, supervisor
         self.preview = preview_supervisor(supervisor)
+        self.torch_pyg_worker_memory = int(os.getenv("PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES") or 0)
+        if not 0 <= self.torch_pyg_worker_memory <= 1 << 50:
+            raise ValueError("Torch / PyG CPU 单进程内存配置超出范围")
         self.journal = journal if journal is not None else LifecycleJournal(root, local)
         self.journal_reads = asyncio.Semaphore(2)
         self.supervisor.journal = self.preview.journal = self.journal
@@ -901,6 +904,10 @@ class Service(rpc.PythonRuntimeServicer):
             checked = {**source, "contractDigest": frozen["contractDigest"]} if frozen is not None else source
             pool = self.preview if preview else self.supervisor
             options = {**checked, "workers": 1} if preview else checked
+            # Linux 的地址空间限额也包含 libtorch 映射。部署默认值只参与进程调度，不改写冻结执行身份。
+            if (env.get("profile") == "torch-pyg-cpu" and "memoryLimitBytes" not in options
+                    and self.torch_pyg_worker_memory > pool.default_memory):
+                options = {**options, "memoryLimitBytes": self.torch_pyg_worker_memory}
             report = await pool.prepare(key, executable, self.store.trees / tree["treeDigest"], options, disposable=True)
             result = {**source, **report, **tree, "sourceControls": {**source, "environmentVersionId": env_id},
                       "packageDigest": digest, "environmentVersionId": env_id, "workerRevision": self.worker_revision,
