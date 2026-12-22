@@ -1,9 +1,18 @@
 import { isExactNumber } from './exactJson'
 
-const languages = { py: 'python', json: 'json', yaml: 'yaml', yml: 'yaml', md: 'markdown', toml: 'plaintext', txt: 'plaintext',
-  csv: 'plaintext', ini: 'plaintext', cfg: 'plaintext', sql: 'sql', xml: 'xml', lock: 'plaintext' }
+export const MAX_PACKAGE_TEXT_BYTES = 512 * 1024
 
-export function pythonFileLanguage(path) { return languages[(path.split('.').at(-1) || '').toLowerCase()] }
+const languages = {
+  py: 'python', json: 'json', jsonc: 'json', yaml: 'yaml', yml: 'yaml', toml: 'toml', sql: 'sql', xml: 'xml',
+  js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript',
+  md: 'markdown', markdown: 'markdown', html: 'html', htm: 'html', css: 'css', scss: 'scss', less: 'less',
+  txt: 'plaintext', csv: 'plaintext', ini: 'plaintext', cfg: 'plaintext', lock: 'plaintext',
+}
+
+export function pythonFileLanguage(path) {
+  const suffix = path.split('.').at(-1).toLowerCase()
+  return Object.hasOwn(languages, suffix) ? languages[suffix] : undefined
+}
 
 export function packageTree(files) {
   const root = { children: new Map() }

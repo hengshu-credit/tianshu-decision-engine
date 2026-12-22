@@ -52,6 +52,8 @@ ONNX Runtime 与 JPMML 的许可证不同；启用 `onnx-gpu` Maven profile 时�
 
 浏览器按需加载 [Ruff](https://github.com/astral-sh/ruff) 的 `@astral-sh/ruff-wasm-web` 格式化 Python 代码，使用 [Lezer Python](https://github.com/lezer-parser/python) 解析当前文件并提供代码提示。版本见前端锁文件。前端部署包附带 [Ruff 许可和第三方声明](rule-engine-web/public/licenses/ruff-wasm-web.txt)、[Lezer Python 许可](rule-engine-web/public/licenses/lezer-python-MIT.txt) 和 [Lezer 公共组件、解析运行时及高亮组件许可](rule-engine-web/public/licenses/lezer-MIT.txt)。
 
+模型包中的其他文本文件使用 [Prettier](https://github.com/prettier/prettier)、[dprint TOML](https://github.com/dprint/dprint-plugin-toml)、[sql-formatter](https://github.com/sql-formatter-org/sql-formatter) 和 [xml-formatter](https://github.com/chrisbottin/xml-formatter) 按需格式化。前端构建会将这些组件和相关运行依赖的 MIT 许可及 Prettier 的第三方声明复制到 `dist/licenses/`。[TOML 插件许可](rule-engine-web/public/licenses/dprint-toml-MIT.txt) 取自插件的 `getLicenseText()`。JSON 与 JSONC 复用下述 jsonc-parser。
+
 ## 精确 JSON 测试配置与容量断言
 
 - `jsonc-parser` 3.3.1：MIT，Microsoft维护的JSON AST解析器，上游源码：https://github.com/microsoft/node-jsonc-parser 。本项目启用严格JSON选项，未修改上游代码。

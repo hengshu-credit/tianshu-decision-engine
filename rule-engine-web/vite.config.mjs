@@ -113,6 +113,19 @@ export default defineConfig(({ mode, command }) => {
       },
       viteStaticCopy({
         targets: [
+          ...[
+            ['prettier/LICENSE', 'prettier-MIT.txt'],
+            ['prettier/THIRD-PARTY-NOTICES.md', 'prettier-THIRD-PARTY-NOTICES.md'],
+            ['@dprint/formatter/LICENSE', 'dprint-formatter-MIT.txt'],
+            ['sql-formatter/LICENSE', 'sql-formatter-MIT.txt'],
+            ['nearley/LICENSE.txt', 'nearley-MIT.txt'],
+            ['xml-formatter/LICENSE', 'xml-formatter-MIT.txt'],
+            ['xml-parser-xo/LICENSE', 'xml-parser-xo-MIT.txt'],
+          ].map(([file, rename]) => ({
+            src: normalizePath(path.resolve(projectRoot, 'node_modules', file)),
+            dest: 'licenses',
+            rename,
+          })),
           ...['cmaps', 'standard_fonts', 'wasm'].map(dir => ({
             src: normalizePath(path.resolve(projectRoot, 'node_modules/pdfjs-dist', dir)),
             dest: 'vendor/pdfjs'

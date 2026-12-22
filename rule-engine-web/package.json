@@ -24,6 +24,8 @@
     "@antv/l7-maps": "2.29.1",
     "@antv/l7-scene": "2.29.1",
     "@astral-sh/ruff-wasm-web": "0.17.8",
+    "@dprint/formatter": "0.6.0",
+    "@dprint/toml": "0.11.3",
     "@element-plus/icons-vue": "^2.3.2",
     "@floating-ui/dom": "1.8.0",
     "@lezer/common": "1.5.7",
@@ -47,11 +49,14 @@
     "monaco-editor": "^0.31.1",
     "pdfjs-dist": "6.5.438",
     "polygon-clipping": "0.15.7",
+    "prettier": "3.10.3",
     "regenerator-runtime": "^0.14.1",
+    "sql-formatter": "15.10.1",
     "vditor": "4.0.1",
     "vue": "^3.5.40",
     "vue-router": "^4.6.4",
     "vuex": "^4.1.0",
+    "xml-formatter": "3.7.1",
     "yaml": "2.9.0"
   },
   "devDependencies": {

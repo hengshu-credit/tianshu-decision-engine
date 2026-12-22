@@ -3,14 +3,14 @@
     <div class="command-bar">
       <span class="file-path" :title="tab.path" dir="auto">{{ tab.path }}</span>
       <div class="editor-commands">
-        <template v-if="python && writable">
-          <button type="button" :disabled="!editor || readOnly || formatting" title="格式化当前文件 (Shift+Alt+F)" @click="run('editor.action.formatDocument')">
-            <app-icon :name="formatting ? 'Loading' : 'Finished'" />格式化
-          </button>
-          <button type="button" :disabled="!editor || readOnly" title="代码提示 (Ctrl+Space)" @click="run('editor.action.triggerSuggest')">
-            <app-icon name="MagicStick" />代码提示
-          </button>
-        </template>
+        <button v-if="formattable && writable" type="button" :disabled="!editor || readOnly || formatting"
+          title="格式化当前文件 (Shift+Alt+F)" @click="run('editor.action.formatDocument')">
+          <app-icon :name="formatting ? 'Loading' : 'Finished'" />格式化
+        </button>
+        <button v-if="python && writable" type="button" :disabled="!editor || readOnly"
+          title="代码提示 (Ctrl+Space)" @click="run('editor.action.triggerSuggest')">
+          <app-icon name="MagicStick" />代码提示
+        </button>
         <button v-if="modified" type="button" @click="$emit('diff')"><app-icon name="Switch" />查看差异</button>
         <button type="button" aria-label="查找" title="查找 (Ctrl+F)" :disabled="!editor" @click="run('actions.find')"><app-icon name="Search" /></button>
         <button v-if="writable" type="button" aria-label="查找替换" title="查找替换 (Ctrl+H)" :disabled="!editor || readOnly" @click="run('editor.action.startFindReplaceAction')">
@@ -30,7 +30,7 @@
       </div>
     </div>
     <monaco-editor v-if="!failed" :value="value" :language="language" :read-only="readOnly"
-      :show-reference-decorations="false" :height="fullscreen ? '100%' : '370px'" :options="options"
+      :show-reference-decorations="false" :height="fullscreen ? '100%' : inlineHeight" :options="options"
       :completion-provider="python ? completions : null" :hover-provider="python ? pythonHover : null"
       :signature-help-provider="python ? pythonSignatureHelp : null"
       @editor-ready="ready" @update:value="$emit('edit', $event)" @load-error="failed = true" />
@@ -43,7 +43,7 @@
       </button>
       <span v-else-if="!editor" role="status">正在加载编辑器…</span>
       <span v-else-if="!writable">只读<span v-if="python" class="shortcuts"> · Ctrl+单击 跳转定义</span></span>
-      <span v-else class="shortcuts">Ctrl+S 保存至草稿<template v-if="python"> · Shift+Alt+F 格式化 · Ctrl+单击 跳转定义 · Ctrl+Space 补全</template></span>
+      <span v-else class="shortcuts">Ctrl+S 保存至草稿<template v-if="formattable"> · Shift+Alt+F 格式化</template><template v-if="python"> · Ctrl+单击 跳转定义 · Ctrl+Space 补全</template></span>
       <button v-if="editor" class="cursor-position" type="button" title="转到行 (Ctrl+G)" @click="run('editor.action.gotoLine')">
         第 {{ cursor.lineNumber }} 行，第 {{ cursor.column }} 列<span v-if="cursor.selected">（已选 {{ cursor.selected }}）</span>
       </button>
@@ -61,6 +61,8 @@ import MonacoEditor from '@/components/MonacoEditor.vue'
 import { pythonCompletions, pythonHover, pythonOutline, pythonSignatureHelp } from '@/utils/pythonIntelligence'
 import { pythonSnippets } from '@/utils/pythonEditor'
 import { pythonDefinitionLink } from '@/utils/pythonDefinition'
+import { followMonacoContentHeight } from '@/utils/monacoContentHeight'
+import { canFormatPackageFile, formatPackageFile } from '@/utils/packageFileFormatter'
 
 const props = defineProps({
   tab: { type: Object, required: true }, language: { type: String, required: true },
@@ -76,7 +78,10 @@ const issue = ref(null)
 const cursor = ref({})
 const indent = ref('')
 const eol = ref('')
+const contentHeight = ref(176)
+const inlineHeight = computed(() => `clamp(176px, ${contentHeight.value}px, 370px)`)
 const python = computed(() => props.language === 'python')
+const formattable = computed(() => canFormatPackageFile(props.language))
 const display = computed(() => ({
   wordWrap: props.wrap ? 'bounded' : 'off', wordWrapColumn: 100, wrappingIndent: 'indent',
   minimap: { enabled: props.fullscreen && props.minimap, renderCharacters: false, maxColumn: 100 },
@@ -84,7 +89,8 @@ const display = computed(() => ({
 // 模型由文件标签持有，切换文件时只保留文本模型和视图状态。
 const options = computed(() => ({
   model: null, ariaLabel: '模型文件编辑器', ...display.value,
-  ...(python.value && { tabSize: 4, detectIndentation: false, wordBasedSuggestions: false }),
+  ...(formattable.value && { tabSize: python.value ? 4 : 2, detectIndentation: false, formatOnPaste: false, formatOnType: false }),
+  ...(python.value && { wordBasedSuggestions: false }),
   autoIndent: 'full', bracketPairColorization: { enabled: true },
   guides: { indentation: true, highlightActiveIndentation: true, bracketPairs: 'active' },
   lineNumbersMinChars: 3, lineDecorationsWidth: 12, padding: { top: 12, bottom: 12 },
@@ -116,16 +122,14 @@ function updateOutline() {
 }
 watch(() => props.showOutline, updateOutline)
 
-const markerOwner = 'python-format'
+const markerOwner = 'package-file-format'
 async function format(model, options, token) {
   if (props.readOnly || formatting.value || model !== editor.value?.getModel()) return []
   const current = () => !token.isCancellationRequested && !props.readOnly && editor.value?.getModel() === model
   formatting.value = true
   try {
-    const { formatPython } = await import('@/utils/pythonFormatter')
-    if (!current()) return []
     const source = model.getValue()
-    const text = await formatPython(source)
+    const text = await formatPackageFile(props.language, props.tab.path, source, model.getEOL())
     if (!current()) return []
     if (text === source) { ElMessage.info('当前文件已符合格式规范'); return [] }
     return [{ range: model.getFullModelRange(), text }]
@@ -203,7 +207,8 @@ function ready(view) {
   const model = props.tab.model || monaco.editor.createModel(props.value, props.language)
   editor.value = view
   view.setModel(model)
-  if (python.value) model.updateOptions({ tabSize: 4, insertSpaces: true })
+  followMonacoContentHeight([view], height => { contentHeight.value = height })
+  if (formattable.value) model.updateOptions({ tabSize: options.value.tabSize, insertSpaces: true })
   if (props.tab.view) view.restoreViewState(props.tab.view)
   emit('ready', model)
   const { insertSpaces, tabSize } = model.getOptions()
@@ -212,19 +217,28 @@ function ready(view) {
   trackCursor()
   bindings.push(view.onDidChangeCursorSelection(trackCursor))
   if (props.fullscreen) view.focus()
-  if (!python.value) return
-  bindDefinitions(view, model, monaco)
-  const selector = { language: 'python', scheme: model.uri.scheme, pattern: model.uri.path }
-  if (props.writable) {
-    bindings.push(monaco.languages.registerDocumentFormattingEditProvider(selector, {
+  const selector = { language: model.getLanguageId(), scheme: model.uri.scheme, pattern: model.uri.path }
+  if (formattable.value && props.writable) {
+    // 针对这一份文档选择包内格式化器，避免 JSON 等内置提供器抢先改写内容。
+    bindings.push(monaco.languages.registerDocumentFormattingEditProvider({ ...selector, exclusive: true }, {
       provideDocumentFormattingEdits: format,
     }))
     bindings.push(view.addAction({
-      id: 'tianshu.python.format', label: '格式化 Python 文件', precondition: '!editorReadonly',
+      id: 'tianshu.package.format', label: '格式化当前文件', precondition: '!editorReadonly',
       keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF],
       run: () => run('editor.action.formatDocument'),
     }))
   }
+  bindings.push(view.onDidChangeModelContent(() => {
+    if (issue.value) {
+      issue.value = null
+      monaco.editor.setModelMarkers(model, markerOwner, [])
+    }
+    clearTimeout(outlineTimer)
+    if (python.value && props.showOutline) outlineTimer = setTimeout(updateOutline, 250)
+  }))
+  if (!python.value) return
+  bindDefinitions(view, model, monaco)
   bindings.push(monaco.languages.registerDocumentSymbolProvider(selector, {
     provideDocumentSymbols: target => pythonOutline(target).map(symbol => {
       const { name, kind, lineNumber, column, endLine } = symbol
@@ -234,14 +248,6 @@ function ready(view) {
     }),
   }))
   updateOutline()
-  bindings.push(view.onDidChangeModelContent(() => {
-    if (issue.value) {
-      issue.value = null
-      monaco.editor.setModelMarkers(model, markerOwner, [])
-    }
-    clearTimeout(outlineTimer)
-    if (props.showOutline) outlineTimer = setTimeout(updateOutline, 250)
-  }))
 }
 onBeforeUnmount(() => {
   clearTimeout(outlineTimer)
@@ -264,7 +270,9 @@ button { display: inline-flex; align-items: center; gap: 5px; font: inherit; bac
 .editor-commands .el-icon { font-size: 16px; }
 button:disabled { opacity: .55; cursor: default; }
 button:not(:disabled):is(:hover, :focus-visible, [aria-pressed="true"]) { color: var(--tianshu-primary-text); background-color: var(--tianshu-bg-muted); }
-.package-editor :deep(.monaco-editor-container) { border: 0; border-radius: 0; font-variation-settings: normal; }
+.package-editor :deep(.monaco-editor-container) { border: 0; border-radius: 0; font-variation-settings: normal; contain: size; }
+.python-files:not(.python-files--fullscreen) .package-editor,
+.python-files:not(.python-files--fullscreen) .package-editor :deep(.monaco-editor-container) { flex: 1 0 auto; }
 .package-editor :deep(.python-definition-link) { cursor: pointer; color: var(--tianshu-primary-text); text-decoration: underline; text-underline-offset: 2px; }
 .python-files--fullscreen .package-editor :deep(.monaco-editor-container),
 .python-files--fullscreen .file-fallback { flex: 1; min-height: 160px; }

@@ -150,7 +150,7 @@ import PythonPackageEditor from './PythonPackageEditor.vue'
 import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue'
 import PythonSnippetLibrary from './PythonSnippetLibrary.vue'
 import { downloadPythonModelFile, readPythonModelFile, savePythonModelFiles, stagePythonModelFile } from '@/api/pythonModel'
-import { packageTree, plainPythonSnippet, pythonAdapter, pythonFileLanguage } from '@/utils/pythonEditor'
+import { MAX_PACKAGE_TEXT_BYTES, packageTree, plainPythonSnippet, pythonAdapter, pythonFileLanguage } from '@/utils/pythonEditor'
 import { followPythonDefinition } from '@/utils/pythonDefinition'
 import { hasPermission } from '@/security/permissionState'
 
@@ -188,7 +188,7 @@ export default {
     matchingFiles() { return this.files.filter(file => file.path.toLowerCase().includes(this.filter.toLowerCase())) },
     pythonSources() {
       return new Map(this.files.filter(file => pythonFileLanguage(file.path) === 'python'
-        && (file.status ? this.pending[file.path]?.text !== undefined : file.size <= 524288))
+        && (file.status ? this.pending[file.path]?.text !== undefined : file.size <= MAX_PACKAGE_TEXT_BYTES))
         .map(file => [file.path, file]))
     },
     tree() { return packageTree(this.matchingFiles) },
@@ -344,7 +344,7 @@ export default {
         this.$refs.tabs?.querySelector('.active')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
         if (definition) this.$refs.editor?.jump(definition)
       })
-      if (Object.hasOwn(this.originals, path) || file.status || !pythonFileLanguage(path) || file.size > 524288) return
+      if (Object.hasOwn(this.originals, path) || file.status || !pythonFileLanguage(path) || file.size > MAX_PACKAGE_TEXT_BYTES) return
       this.reading = true
       try {
         await this.readText(file, request)
@@ -489,6 +489,21 @@ export default {
 </script>
 
 <style>
+/* 普通模式只在文件页签可见时分配详情页的剩余高度，保留详情与页签的自然高度。 */
+.uiue-list-page:has(> :not([inert]) > .el-tabs .el-tab-pane[aria-hidden="false"] > .python-files:not(.python-files--fullscreen)) {
+  display: flex;
+  flex-direction: column;
+  > :has(> .el-tabs) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    > .el-tabs, > .el-tabs > .el-tabs__content, > .el-tabs > .el-tabs__content > .el-tab-pane[aria-hidden="false"] {
+      display: flex;
+      flex-direction: column;
+      flex: 1 0 auto;
+    }
+  }
+}
 /* 在当前工作区展开，保留导航、页签及同一个 Monaco 实例。 */
 .uiue-list-page:has(.python-files--fullscreen) {
   height: 100%;
@@ -512,6 +527,9 @@ export default {
 <style scoped>
 .python-files {
   container: python-files / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
   min-width: 0;
   border: 1px solid var(--tianshu-border);
   border-radius: 5px;
@@ -520,7 +538,7 @@ export default {
   background: var(--tianshu-bg-surface);
   --active-bg: color-mix(in srgb, var(--el-color-primary) 10%, var(--tianshu-bg-surface));
 }
-.python-files--fullscreen { height: 100%; display: flex; flex-direction: column; }
+.python-files--fullscreen { height: 100%; }
 button {
   display: inline-flex;
   align-items: center;
@@ -539,6 +557,7 @@ button:not(:disabled):hover, button:focus-visible { background: var(--active-bg)
 .file-status { font-size: 13px; color: var(--tianshu-text-secondary); margin-inline-start: auto; padding-inline: 6px; }
 .file-fullscreen { margin-inline-start: 4px; }
 .file-layout { flex: 1; display: grid; min-height: 0; grid-template-columns: clamp(210px, 20%, 300px) minmax(0, 1fr); }
+.python-files:not(.python-files--fullscreen) .file-layout { flex: 1 0 auto; }
 .file-layout.is-collapsed { grid-template-columns: minmax(0, 1fr); }
 .python-files--fullscreen .file-layout { grid-template-rows: minmax(0, 1fr); }
 .file-tree {
@@ -550,7 +569,8 @@ button:not(:disabled):hover, button:focus-visible { background: var(--active-bg)
   border-inline-end: 1px solid var(--tianshu-border);
   background: var(--tianshu-bg-soft);
 }
-.python-files--fullscreen .file-tree { max-height: none; }
+.python-files--fullscreen .file-tree,
+.file-layout:has(.package-editor) .file-tree { max-height: none; contain: size; }
 .explorer-title { padding: 10px 14px; font-weight: 600; font-size: 13px; color: var(--tianshu-text-secondary); }
 .file-tree .el-input { margin: 0 10px 8px; width: auto; }
 .tree-scroll { flex: 1; min-height: 70px; overflow: auto; }

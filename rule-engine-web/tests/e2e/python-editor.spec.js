@@ -99,7 +99,9 @@ test('Python 模型提供函数补全、悬浮说明和可撤销的格式化', a
   await expect(editor).toContainText('"score":len(data)')
   await editor.locator('.view-lines').getByText('len', { exact: true }).hover()
   await expect(files.locator('.monaco-hover:visible')).toContainText('长度')
-  await editor.click()
+  // 短文件的悬浮说明可能覆盖编辑器中心，点击旁边的代码恢复输入焦点。
+  await editor.locator('.view-lines').getByText('return', { exact: true }).click()
+  await expect(editor.locator('textarea.inputarea')).toBeFocused()
   await page.keyboard.press('Control+End')
   await page.keyboard.type('roun')
   await expect(files.locator('.suggest-widget.visible')).toContainText('round')
@@ -422,5 +424,98 @@ test('F12 遇到目标摘要变化时保留当前修改，重新定位时重新�
   await expect(files.locator('.cursor-position')).toContainText('第 3 行，第 5 列')
   expect(reads).toEqual(['entry.py', 'executor/score.py', 'executor/score.py'])
   await expect(files.getByText('1 项待保存')).toBeVisible()
+  assertClean()
+})
+
+test('非全屏 JSON 数组编辑区随页面伸缩，格式化保留数字、字段顺序和换行符', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const raw = '[{"Z":900719925474099312345,"a":1.2300e-8},' + Array.from({ length: 48 }, (_, i) => '"Input_' + i + '"').join(',') + ']\r\n'
+  const { files, editor, saved, assertClean } = await openFiles(page, { sources: { 'model-input.json': raw } })
+  await files.locator('.file-tree').getByText('model-input.json').click()
+  await expect(editor).toBeVisible()
+  const gap = () => files.evaluate(el => el.closest('.uiue-list-page').getBoundingClientRect().bottom - el.getBoundingClientRect().bottom)
+  await expect.poll(gap).toBeLessThan(40)
+  await expect.poll(async () => (await editor.boundingBox()).height).toBeGreaterThan(550)
+  await button(files, '格式化').click()
+  await expect(editor).toContainText('"Z": 900719925474099312345')
+  await expect(editor).toContainText('"a": 1.2300e-8')
+  await expect(files.getByText('1 项待保存')).toBeVisible()
+  await editor.click()
+  await page.keyboard.press('Control+z')
+  await expect(button(files, '保存至草稿')).toBeDisabled()
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await expect.poll(async () => (await editor.boundingBox()).height).toBeLessThan(300)
+  await button(files, '全屏').click()
+  await editor.click()
+  await page.keyboard.press('Shift+Alt+f')
+  await expect(button(files, '保存至草稿')).toBeEnabled()
+  expect(saved).toHaveLength(0)
+  await page.keyboard.press('Control+s')
+  await expect.poll(() => saved.length).toBe(1)
+  expect(saved[0].changes[0].text).toContain('[\r\n  {\r\n    "Z": 900719925474099312345,\r\n    "a": 1.2300e-8\r\n  },\r\n  "Input_0",')
+  await expect(editor).toBeVisible()
+  await button(files, '退出全屏').click()
+  await page.getByRole('tab', { name: /输入字段/ }).click()
+  await expect(files).toBeHidden()
+  await page.getByRole('tab', { name: '文件与代码' }).click()
+  await expect(editor).toBeVisible()
+  await expect.poll(gap).toBeLessThan(40)
+  assertClean()
+})
+
+test('包内其他常用文件共用格式化按钮，错误保留原文，纯文本不显示格式化', async ({ page }) => {
+  test.setTimeout(60000)
+  const samples = [
+    ['fields.jsonc', '{"Data": [1,2], // 原始字段\n"n":9007199254740993,}', '"n": 9007199254740993,'],
+    ['config.yml', 'model:\n    features: [a,b]', 'features: [a, b]'],
+    ['model.toml', '[project]\nname="model"', 'name = "model"'],
+    ['features.sql', 'select id,age from customers where enabled=1', 'enabled = 1'],
+    ['data.xml', '<root><id>123</id></root>', '<id>123</id>'],
+    ['run.js', 'const total=a+b', 'const total = a + b'],
+    ['run.ts', 'let x:number=3', 'let x: number = 3'],
+    ['component.tsx', 'const view=(n:number)=><span>{n}</span>', 'n: number'],
+    ['demo.css', 'a{color:red}', 'color: red'],
+    ['theme.scss', '$accent:red;', '$accent: red'],
+    ['theme.less', '@accent:red;', '@accent: red'],
+    ['view.html', '<div><p>hello</p></div>', '<p>hello</p>'],
+    ['notes.md', '1. one\n1. two\n\n*  item', '- item'],
+  ]
+  const sources = { 'invalid.json': '{\n  "x": }', 'requirements.txt': 'pandas==2.0', ...Object.fromEntries(samples.map(([path, text]) => [path, text])) }
+  const { files, editor, saved, assertClean } = await openFiles(page, { sources })
+  await button(files, '全屏').click()
+  const tree = files.locator('.file-tree')
+  await tree.getByText('invalid.json').click()
+  await button(files, '格式化').click()
+  await expect(files.locator('.syntax-issue')).toContainText('第 2 行')
+  await expect(editor).toContainText('"x": }')
+  await expect(button(files, '保存至草稿')).toBeDisabled()
+  await tree.getByText('requirements.txt').click()
+  await expect(editor).toContainText('pandas==2.0')
+  await expect(button(files, '格式化')).toHaveCount(0)
+  for (const [path, , formatted] of samples) {
+    await tree.getByText(path, { exact: true }).click()
+    await expect(files.locator('.file-path')).toHaveText(path)
+    await button(files, '格式化').click()
+    await expect(button(files, '查看差异')).toBeVisible()
+    await expect(editor).toContainText(formatted)
+    await expect(button(files, '代码提示')).toHaveCount(0)
+  }
+  expect(saved).toHaveLength(0)
+  assertClean()
+})
+
+test('只读 JSON 可查看但不提供改写动作', async ({ page }) => {
+  const { files, editor, saved, assertClean } = await openFiles(page, {
+    readOnly: true, sources: { 'fields.json': '["A","B"]' },
+  })
+  await files.locator('.file-tree').getByText('fields.json').click()
+  await expect(editor).toContainText('["A","B"]')
+  await expect(button(files, '格式化')).toHaveCount(0)
+  await editor.click()
+  await page.keyboard.press('Shift+Alt+f')
+  await page.keyboard.press('Control+s')
+  await expect(editor).toContainText('["A","B"]')
+  await expect(button(files, '保存至草稿')).toHaveCount(0)
+  expect(saved).toHaveLength(0)
   assertClean()
 })
