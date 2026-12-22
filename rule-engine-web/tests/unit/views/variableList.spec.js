@@ -1128,7 +1128,7 @@ describe('VariableList — 变量操作', () => {
 
     const html = wrapper.html()
     expect(html.lastIndexOf('label="默认值"')).toBeLessThan(html.lastIndexOf('label="取值方式"'))
-    expect(html.indexOf('更多说明与发布设置')).toBeLessThan(html.indexOf('保存前验证取值'))
+    expect(html.indexOf('更多说明与发布设置')).toBeLessThan(html.indexOf('预览取值（可选）'))
   })
 
   test('新增变量弹窗启用宽高拖拽，关闭时传递清理状态', async () => {
@@ -1294,12 +1294,13 @@ describe('VariableList — 变量操作', () => {
     expect(wrapper.vm.draftPreviewing).toBe(false)
   })
 
-  test('空白字段从 0/4 开始且后续步骤不能越过前置步骤', () => {
+  test('空白字段从 0/3 开始，预览可选且不影响必填步骤', () => {
     wrapper.vm.form = wrapper.vm.initForm()
 
     expect(wrapper.vm.variableConfigurationChecklist.map(item => item.ready))
       .toEqual([false, false, false, false])
     expect(wrapper.vm.variableConfigurationReadyCount).toBe(0)
+    expect(wrapper.vm.variableConfigurationChecklist[3].optional).toBe(true)
 
     wrapper.vm.form.varCode = 'riskScore'
     wrapper.vm.form.varLabel = '风险分'

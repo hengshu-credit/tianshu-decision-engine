@@ -482,7 +482,7 @@ export default {
         {
           key: 'connection',
           label: '只读连接',
-          detail: '使用只读账号，先测试数据库地址、账号和校验 SQL；通过 SSH 访问时，同时检查隧道设置。',
+          detail: '使用只读账号，可按需测试数据库连接和校验 SQL。通过 SSH 访问时，同时检查隧道设置。',
         },
         {
           key: 'query',

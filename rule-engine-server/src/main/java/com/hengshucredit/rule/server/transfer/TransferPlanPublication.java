@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 import java.util.*;
 
 /**
- * 对已批准方案中的单个交付步骤复核原始草稿或修订，再依据用户选择执行回归、提交或发布。
+ * 对已批准方案中的单个交付步骤复核原始草稿或修订，再依据用户选择提交或发布。
  */
 @Service
 @RequiredArgsConstructor
@@ -19,13 +19,11 @@ class TransferPlanPublication {
     private final RuleLifecycleService lifecycle;
     private final RuleGovernanceSubmissionService submission;
     private final GovernanceApprovalService approvals;
-    private final RuleApiDocScenarioService scenarios;
-    private final RuleScenarioRunner runner;
     private final RuleVersionBindingService versions;
     private final TransferFixedVersionPlan resources;
 
     /**
-     * 按审批后的交付选择保留草稿、提交或发布。规则提交前复核修订、锁版本及启用的固定用例。
+     * 按审批后的交付选择保留草稿、提交或发布。规则提交前复核修订及锁版本。随包用例仅导入，不自动发起业务调用。
      *
      * @param step 本次审批授权的后续操作
      * @param actor 当前操作人标识
@@ -65,26 +63,6 @@ class TransferPlanPublication {
                     String.valueOf(revision.getLockVersion()),
                     String.valueOf(step.get("lockVersion"))))
                 throw new IllegalStateException("规则草稿已编辑，请重新提交迁移方案");
-            var source = new RuleTestExecutionSource();
-            source.setSourceType("REVISION");
-            source.setSourceId(String.valueOf(id));
-            source.setLockVersion(String.valueOf(revision.getLockVersion()));
-            for (var item : scenarios.listByDefinition(owner)) {
-                if (!Integer.valueOf(1).equals(item.getStatus())) continue;
-                var test = new ApiScenarioExecutionRequest();
-                test.setScenarioId(item.getId());
-                test.setExecutionSource(source);
-                var result = runner.run(owner, test);
-                if (!result.execution().isSuccess()
-                        || !"PASSED".equals(result.validation().getStatus()))
-                    throw new IllegalStateException(
-                            "固定用例「"
-                                    + item.getScenarioName()
-                                    + "」未通过："
-                                    + Objects.toString(
-                                            result.execution().getErrorMessage(),
-                                            result.validation().getMessage()));
-            }
             var action = new RuleLifecycleActionRequest();
             action.setComment(comment);
             action.setExpectedLockVersion(revision.getLockVersion());

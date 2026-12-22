@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** 只记录服务端实际执行的固定用例证据。以修订内容、字段、依赖和用例摘要判断结论能否用于发布。 */
+/** 只记录服务端实际执行的固定用例证据。以修订内容、字段、依赖和用例摘要核对测试结果是否仍适用于当前修订。 */
 @Service
 public class RuleRegressionEvidenceService {
     @Resource private RuleRegressionEvidenceMapper evidenceMapper;
@@ -127,7 +127,7 @@ public class RuleRegressionEvidenceService {
                     || current == null || !Objects.equals(row.getScenarioDigest(), scenarioDigest(current))
                     || execution.getExecutionIdentity() == null
                     || !Objects.equals(String.valueOf(row.getRevisionId()), execution.getExecutionIdentity().getRevisionId())) {
-                row.setState("STALE"); row.setMessage("执行期间内容、依赖或用例发生变化，本记录不能用于发布");
+                row.setState("STALE"); row.setMessage("执行期间内容、依赖或用例发生变化，本记录已过期");
             } else row.setMessage(validation.getMessage());
         }
         row.setCompletedAt(LocalDateTime.now()); completeUpdate(row);
@@ -151,7 +151,7 @@ public class RuleRegressionEvidenceService {
     }
 
     /**
-     * 以启用用例为基准逐项核对最新证据，只有全部通过且摘要一致时才允许发布。
+     * 逐项核对最新证据。回归是否全部通过独立于配置预检和发布资格。
      *
      * @param definitionId 规则定义主键
      * @param revisionId 规则修订主键
@@ -183,30 +183,15 @@ public class RuleRegressionEvidenceService {
                     row == null ? null : String.valueOf(row.getId()), status));
         }
         gate.setAllowed(gate.getPassedCount() == gate.getRequiredCount());
-        gate.setMessage(scenarios.isEmpty() ? "暂无启用的固定用例，可继续审批发布"
+        gate.setMessage(scenarios.isEmpty() ? "暂无启用的固定用例，可直接提交审批"
                 : gate.isAllowed() ? "全部 " + scenarios.size() + " 个固定用例已通过，内容与依赖证据有效"
                 : "固定用例回归未全部通过：未测 " + gate.getMissingCount() + "，已过期 " + gate.getStaleCount()
-                    + "，未通过或未完成 " + gate.getFailedCount() + "；请在规则测试页选择此草稿并执行固定用例");
+                    + "，未通过或未完成 " + gate.getFailedCount() + "。测试可选，可直接提交审批");
         return gate;
     }
 
     /**
-     * 正式预检时将回归结论加入发布门禁，未通过时更新报告有效性。
-     *
-     * @param definitionId 规则定义主键
-     * @param report 待填充回归信息的预检报告
-     */
-    public void appendGate(Long definitionId, RulePreflightReport report) {
-        RuleRegressionGate gate = report.getRegression() == null
-                ? check(definitionId, report.getRevisionId(), report.getContentDigest(), report.getDependencyDigest()) : report.getRegression();
-        report.setRegression(gate);
-        report.getWarnings().removeIf(issue -> List.of("NO_REGRESSION_CASES", "REGRESSION_PENDING").contains(issue.getCode()));
-        if (!gate.isAllowed()) report.getErrors().add(RuleValidationIssue.error("REGRESSION_REQUIRED", "$", gate.getMessage()));
-        report.setValid(report.getErrors().isEmpty());
-    }
-
-    /**
-     * 为设计器预览补充回归状态摘要，保留原有配置检查结论。
+     * 为设计器和发布检查补充回归状态摘要，保留原有配置检查结论。
      *
      * @param definitionId 规则定义主键
      * @param report 待填充回归信息的预检报告
@@ -217,15 +202,13 @@ public class RuleRegressionEvidenceService {
     }
 
     /**
-     * 发布事务内重算修订证据指纹，基础检查或固定用例回归不通过时终止发布。
+     * 发布事务内核验候选配置及冻结制品，固定用例只提供参考。
      *
      * @param revision 待正式发布的持久化修订
      */
     public void requirePublication(RuleRevision revision) {
         Stamp stamp = currentStamp(revision.getDefinitionId(), revision.getId());
         if (stamp == null || !stamp.valid()) throw new IllegalArgumentException("当前修订未通过配置检查，请先修复编译、字段和依赖问题");
-        RuleRegressionGate gate = check(revision.getDefinitionId(), revision.getId(), stamp.contentDigest(), stamp.dependencyDigest());
-        if (!gate.isAllowed()) throw new IllegalArgumentException(gate.getMessage());
     }
 
     /**
@@ -262,7 +245,7 @@ public class RuleRegressionEvidenceService {
      *
      * @param definitionId 规则定义主键
      * @param revisionId 规则修订主键
-     * @return 当前修订的固定用例门禁结论
+     * @return 当前修订的固定用例执行摘要
      */
     public RuleRegressionGate checkRevision(Long definitionId, Long revisionId) {
         Stamp stamp = currentStamp(definitionId, revisionId);
@@ -323,14 +306,14 @@ public class RuleRegressionEvidenceService {
     }
 
     /**
-     * 查询发布前需要逐一核验的固定用例。
+     * 查询已启用的固定用例，仅用于报告展示。
      *
      * @param definitionId 规则定义主键
      * @return 当前规则全部启用的测试场景
      */
     protected List<RuleApiDocScenario> enabledCases(Long definitionId) {
         return scenarioMapper.selectList(new LambdaQueryWrapper<RuleApiDocScenario>().eq(RuleApiDocScenario::getDefinitionId, definitionId)
-                .eq(RuleApiDocScenario::getStatus, 1).orderByAsc(RuleApiDocScenario::getSortOrder).orderByAsc(RuleApiDocScenario::getId).last("FOR UPDATE"));
+                .eq(RuleApiDocScenario::getStatus, 1).orderByAsc(RuleApiDocScenario::getSortOrder).orderByAsc(RuleApiDocScenario::getId));
     }
     /**
      * 运行前后按主键重读固定用例以识别删除和修改。

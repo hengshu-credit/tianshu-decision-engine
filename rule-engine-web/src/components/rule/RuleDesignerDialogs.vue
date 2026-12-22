@@ -5,7 +5,7 @@
         <p>当前配置已提交发布审批，审批通过后才会生效。已有生效版本保持不变。</p>
       </template>
       <template v-else-if="choice.kind === 'publish'">
-        <p>提交审批后，审批通过才会更新生效版本。</p>
+        <p>发布前测试可选，审批通过后才会更新生效版本。</p>
         <el-alert v-for="(warning, index) in choice.warnings || []" :key="index" type="warning" :title="warning.message" :closable="false" show-icon />
         <el-radio-group v-model="publishMode" aria-label="发布方式">
           <el-radio value="NEW">新增正式版本</el-radio>

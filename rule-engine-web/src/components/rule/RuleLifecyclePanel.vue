@@ -12,7 +12,7 @@
         <dt>当前修订</dt><dd>v{{ lifecycleRevision.revisionNo || '—' }} · {{ stateLabel }}</dd>
         <dt>线上版本</dt><dd>{{ onlineRevision.id ? `修订 v${onlineRevision.revisionNo}` : '暂无已发布修订' }}<code v-if="onlineArtifactDigest" :title="onlineArtifactDigest">{{ shortDigest(onlineArtifactDigest) }}</code></dd>
         <dt>依赖检查</dt><dd>{{ freshValidation ? (dependencyIssues.length ? `${dependencyIssues.length} 项需核对，见下方校验报告` : '未发现依赖问题') : '尚未校验' }}</dd>
-        <dt>固定用例</dt><dd>{{ regression ? regression.message : '可选，尚未复核' }} <el-button link type="primary" @click="$emit('show-regression')">查看回归证据</el-button></dd>
+        <dt>固定用例（可选）</dt><dd>{{ regression ? regression.message : '可选，尚未复核' }} <el-button link type="primary" @click="$emit('show-regression')">查看回归证据</el-button></dd>
       </dl>
     </div>
 

@@ -37,7 +37,7 @@ public class RuleGovernanceSubmissionService {
 
     /**
      * 在规则锁内核对两处并发变化。lockVersion 保护待送审的草稿，
-     * targetGeneration 保护将被覆盖的正式版本。预检、固定用例和版本图校验通过后才建单。
+     * targetGeneration 保护将被覆盖的正式版本。预检和版本图校验通过后才建单。
      *
      * @param definitionId 规则定义主键
      * @param request NEW 不指定目标，OVERWRITE 使用版本列表中的绑定 ID 和代次

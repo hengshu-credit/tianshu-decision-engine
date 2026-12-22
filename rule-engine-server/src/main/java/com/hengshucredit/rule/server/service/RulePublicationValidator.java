@@ -42,7 +42,7 @@ public class RulePublicationValidator {
     }
 
     /**
-     * 正式发布前同时核验固定用例证据与候选版本的有效调用图。
+     * 正式发布前核验配置、冻结制品和候选版本的有效调用图。
      *
      * @param candidate 待发布的候选修订
      */

@@ -59,6 +59,8 @@ export const executeAssistantTest = data => post('/execute', data, { inlineError
 
 /** @param {TestRunRequest} data */
 export const getTestRunSchema = data => post('/schema', data)
+export const getExperimentPreviewSchema = experiment => post('/experiment-preview/schema', experiment)
+export const executeExperimentPreview = (data, timeout) => post('/experiment-preview/execute', data, { timeout })
 /** @param {TestRunRequest} data 已由申请人确认的单笔或整批请求 */
 export const submitTestRun = data => post('/submit', data, { params: { confirmed: true } })
 /** @param {{request:TestRunRequest, approvalId?:string, confirmed?:boolean, scenarioId?:string|number, expectationJson?:string, expectedResponseJson?:string}} data */

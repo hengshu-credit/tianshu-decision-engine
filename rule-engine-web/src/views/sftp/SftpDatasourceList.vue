@@ -58,7 +58,7 @@
 
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑 SFTP 数据源' : '新建 SFTP 数据源'" width="820px" class="resizable-config-dialog" :close-on-click-modal="false" :before-close="closeDialog" :show-close="!saving" :close-on-press-escape="!saving">
       <el-alert v-if="connectionTestStatus !== 'idle'" :type="connectionTestOutdated ? 'warning' : connectionTestStatus" :title="connectionTestOutdated ? '连接配置已变更，请重新测试' : connectionTestMessage" :closable="false" show-icon />
-      <p class="field-help">先选择范围并填写连接信息，再测试连接和保存草稿。保存后仍需提交审批，通过后才生效。</p>
+      <p class="field-help">先选择范围并填写连接信息，可按需测试连接。保存草稿后仍需提交审批，通过后才生效。</p>
       <el-form ref="formRef" :model="form" :rules="rules" :disabled="saving" label-width="130px" size="small">
         <scope-project-fields :edit-permission="form.id ? 'sftp:edit' : 'sftp:create'" v-model:scope="form.scope" v-model:project-id="form.projectId" project-label="项目名称" project-prop="projectId" />
         <el-form-item label="数据源编码" prop="datasourceCode"><el-input v-model="form.datasourceCode" :disabled="!!form.id && !repairDatasourceCode" /></el-form-item>

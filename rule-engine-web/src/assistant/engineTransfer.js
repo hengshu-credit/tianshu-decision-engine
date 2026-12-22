@@ -172,7 +172,7 @@ export async function migration(args, supplied, signal) {
     submitAllowed: !issues.length && !args.previewOnly, confirmationDigest: before && digest(before),
     digestBasis: 'confirmationDigest 只与原计划的预检确认摘要比较，合集的 ZIP 文件摘要另见 packageDigest',
     skipTestCases: false,
-    notice: args.previewOnly ? '仅预检，未提交审批。' : '原包整包送审，审批通过后异步执行。发布会触发固定用例回归，可能调用外部服务。',
+    notice: args.previewOnly ? '仅预检，未提交审批。' : '原包整包送审，审批通过后异步执行。发布时不会自动执行固定用例。',
   }
   if (args.previewOnly) return { preview, previewOnly: true }
   return {
@@ -196,7 +196,7 @@ export function resumeImport(args) {
   const data = { planId: engineId(args.planId), failureStamp: args.failureStamp, reason: args.reason }
   check(data.failureStamp && data.reason?.trim(), '请先查原计划并说明修复依据')
   return {
-    preview: { ...data, action: '从原计划的失败处继续，可能重跑本步骤的回归及外部调用' },
+    preview: { ...data, action: '从原计划失败处继续，按已审批的交付选项处理' },
     commit(guard) {
       guard()
       return request.post('/rule/ai/transfers/resume', data, { inlineError: true, timeout: 30000 })

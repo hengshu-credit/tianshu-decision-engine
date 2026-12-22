@@ -15,7 +15,7 @@
       :items="[
         { key: 'fields', label: '基础字段', detail: '编码、名称、脚本名和类型' },
         { key: 'source', label: '取值来源', detail: '输入、接口、数据库、名单或计算' },
-        { key: 'validation', label: '保存前验证', detail: '用样例确认结果，再送审生效' },
+        { key: 'validation', label: '按需验证', detail: '可用样例核对结果，也可直接保存送审' },
       ]"
     />
 
@@ -1444,7 +1444,7 @@
         >
           <div class="draft-preview-panel__heading">
             <div>
-              <strong>保存前验证取值</strong>
+              <strong>预览取值（可选）</strong>
               <span>输入一组业务样例，确认来源配置能得到预期结果。</span>
             </div>
             <el-button v-if="form.varSource === 'DERIVED'" @click="generateDerivedSample">生成上游入参</el-button>
@@ -3059,7 +3059,7 @@ export default {
         },
         {
           key: 'validation',
-          label: '验证结果',
+          label: '验证结果', optional: true,
           help: requiresPreview ? '用样例参数预览一次取值' : '该来源无需在线预览',
           ready:
             sourceReady &&
@@ -3068,7 +3068,7 @@ export default {
       ]
     },
     variableConfigurationReadyCount() {
-      return this.variableConfigurationChecklist.filter((item) => item.ready)
+      return this.variableConfigurationChecklist.filter((item) => !item.optional && item.ready)
         .length
     },
     /** 数据对象弹窗标题 */

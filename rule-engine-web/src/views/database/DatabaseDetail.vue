@@ -73,7 +73,7 @@
       guide-id="database-detail.steps"
       v-if="configurationReady"
       title="配置检查"
-      description="按作用范围、连接参数、连接测试、保存草稿的顺序完成；高级连接池参数通常保持默认值。"
+      description="选择作用范围并填写连接参数后即可保存草稿。连接测试可选，高级连接池参数通常保持默认值。"
       aria-label="数据库数据源配置进度"
       test-id="database-config-progress"
       item-test-id-prefix="database-config-check"
@@ -589,14 +589,14 @@ export default {
         {
           key: 'connection-test',
           order: 3,
-          label: '连接测试',
+          label: '连接测试', optional: true,
           help: testReady
             ? '连接和校验 SQL 已通过'
             : this.connectionTestOutdated
               ? '连接配置已变更，请重新测试'
               : this.connectionTestStatus === 'error'
               ? '上次测试失败，修改参数后重新测试'
-              : '填写完成后测试连接',
+              : '可按需验证连接和校验 SQL',
           status: testReady ? 'READY' : 'PENDING',
           anchor: 'connection-test',
         },
@@ -611,7 +611,7 @@ export default {
       ]
     },
     readyChecklistCount() {
-      return this.configurationChecklist.filter((item) => item.status === 'READY')
+      return this.configurationChecklist.filter((item) => !item.optional && item.status === 'READY')
         .length
     },
     preflightConfigSignature() {

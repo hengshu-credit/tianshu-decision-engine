@@ -1102,7 +1102,7 @@ export default {
     modelSampleStatus() {
       try {
         const report = JSON.parse(this.model.validationReportJson || '{}')
-        if (this.isPythonModel) return ({ PASSED: '已执行并通过', FAILED: '验分失败' }[report.sampleStatus] || '暂无通过报告')
+        if (this.isPythonModel) return ({ PASSED: '已执行并通过', FAILED: '验分失败', NOT_PROVIDED: '未提供验分用例（可选）' }[report.sampleStatus] || '暂无验分报告')
         return report.sampleStatus === 'PASSED' ? '已执行并通过' : '未提供样例（允许）'
       } catch {
         return '—'

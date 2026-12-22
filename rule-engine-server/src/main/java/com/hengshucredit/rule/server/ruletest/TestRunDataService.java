@@ -12,6 +12,7 @@ import com.hengshucredit.rule.server.derived.HistoryFieldValues;
 import com.hengshucredit.rule.server.service.FieldDependencyResolver;
 import com.hengshucredit.rule.server.service.ResourceVersionService;
 import com.hengshucredit.rule.server.service.RuleExperimentService;
+import com.hengshucredit.rule.server.service.RuleFieldAnalyzer;
 import com.hengshucredit.rule.server.service.RuleTestSchemaService;
 import com.hengshucredit.rule.server.service.RuleTestTargetResolver;
 import jakarta.annotation.Resource;
@@ -91,23 +92,36 @@ public class TestRunDataService {
         }
         var fields = version == null ? experiments.resolveTestFields(request.targetId())
                 : experiments.resolveVersionTestFields(request.targetId(), version);
+        String digest = version == null ? experiments.executionFingerprint(live) : experiments.fixedFingerprint(live, version);
+        return experimentFields(selected, fields, request.offline(), version == null ? "LATEST" : "VERSION", version, digest);
+    }
+
+    /** 只从当前编辑内容解析离线输入，未保存的实验也有独立的配置和组规则指纹。 */
+    RuleTestSchema previewExperiment(RuleExperiment preview) {
+        experiments.compileExperiment(preview);
+        for (var group : preview.getGroups()) if (group.getStatus() == null) group.setStatus(1);
+        var fields = experiments.resolveTestFields(preview);
+        return experimentFields(preview, fields, true, "PREVIEW", null, experiments.previewFingerprint(preview));
+    }
+
+    private RuleTestSchema experimentFields(RuleExperiment selected, RuleFieldAnalyzer.ResolvedFields fields,
+                                             boolean offline, String sourceType, Long version, String digest) {
         var schema = schemas.build(dependencies.resolveRuleFields(fields.getInputFields(), fields.getOutputFields(), null));
         RuleTestExecutionIdentity identity = new RuleTestExecutionIdentity();
-        identity.setSourceType(version == null ? "LATEST" : "VERSION");
+        identity.setSourceType(sourceType);
         if (version != null) identity.setSourceId(version.toString());
-        StringBuilder fingerprint = new StringBuilder(version == null ? experiments.executionFingerprint(live)
-                : experiments.fixedFingerprint(live, version));
+        StringBuilder fingerprint = new StringBuilder(digest);
         List<ResolvedField> outputs = new ArrayList<>();
         for (var group : selected.getGroups()) {
             if (!Integer.valueOf(1).equals(group.getStatus()) || group.getRuleId() == null) continue;
             var source = new RuleTestExecutionSource();
             source.setSourceType("FIXED".equals(group.getVersionMode()) ? "BUSINESS_VERSION" : "LATEST");
             if ("FIXED".equals(group.getVersionMode())) source.setSourceId(String.valueOf(group.getVersionBindingId()));
-            var target = targets.resolve(group.getRuleId(), source, null, null, request.projectId());
+            var target = targets.resolve(group.getRuleId(), source, null, null, selected.getProjectId());
             TestRunBindings.collect(targets,target,schema);
             fingerprint.append(':').append(target.identity().getArtifactDigest());
             if (!"TEST".equals(group.getGroupType())) outputs.addAll(schemas.outputFields(target));
-            if (request.offline()) offlineFields.add(target, schema);
+            if (offline) offlineFields.add(target, schema);
         }
         schema.setOutputs(outputs);
         var condition = experiments.testConditionRule(selected);
@@ -115,16 +129,16 @@ public class TestRunDataService {
             var source = new RuleTestExecutionSource();
             source.setSourceType("REVISION");
             source.setSourceId(String.valueOf(condition.getRevisionId()));
-            var target = targets.resolve(condition.getDefinitionId(), source, null, null, request.projectId());
+            var target = targets.resolve(condition.getDefinitionId(), source, null, null, selected.getProjectId());
             TestRunBindings.collect(targets,target,schema);
             fingerprint.append(':').append(target.identity().getArtifactDigest());
-            if (request.offline()) offlineFields.add(target, schema);
-        } else if (request.offline() && "CONDITION".equals(selected.getRoutingMode())) {
+            if (offline) offlineFields.add(target, schema);
+        } else if (offline && "CONDITION".equals(selected.getRoutingMode())) {
             offlineFields.addConditions(selected, schema);
         }
         identity.setModelDigest(Sha256Digests.text(fingerprint.toString()));
         schema.setExecutionIdentity(identity);
-        return prepare(schema, request.offline(), "RATIO".equals(selected.getRoutingMode()));
+        return prepare(schema, offline, "RATIO".equals(selected.getRoutingMode()));
     }
 
     static RuleTestSchema prepare(RuleTestSchema schema, boolean offline, boolean ratio) {

@@ -29,12 +29,11 @@ final class PythonModelContract {
      * @return 控制项映射
      */
     static JSONObject controls(JSONObject input) {
-        if (input == null) throw new IllegalArgumentException("Python 模型缺少环境、入口及预热配置");
+        if (input == null) throw new IllegalArgumentException("Python 模型缺少环境和入口配置");
         JSONObject result = com.hengshucredit.rule.server.service.python.PythonRuntimeClient.controlConfiguration(input);
         if (result.getString("environmentVersionId") == null || result.getString("environmentVersionId").isBlank()
-                || result.getJSONObject("entrypoint") == null || result.getJSONArray("warmupCases") == null
-                || result.getJSONArray("warmupCases").isEmpty()) {
-            throw new IllegalArgumentException("Python 模型需要已发布的环境版本、入口和预热用例");
+                || result.getJSONObject("entrypoint") == null) {
+            throw new IllegalArgumentException("Python 模型需要已发布的环境版本和入口");
         }
         return result;
     }
@@ -105,7 +104,7 @@ final class PythonModelContract {
         report.setValid(true);
         report.setModelFormat(ModelFileFormat.PYTHON);
         report.setModelDigest(model.getModelDigest());
-        report.setSampleStatus("PASSED");
+        report.setSampleStatus(prepared.getIntValue("warmupCaseCount") > 0 ? "PASSED" : "NOT_PROVIDED");
         report.setRuntimeConstraints(constraints);
         report.setInputSchema(input);
         report.setOutputSchema(output);

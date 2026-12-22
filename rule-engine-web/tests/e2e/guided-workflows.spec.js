@@ -672,7 +672,7 @@ test('新建字段按业务取值方式引导并可在送审前预览外数结�
   }
   await expect(dialog.getByText('1 个可用', { exact: true })).toHaveCount(4)
   await dialog.getByRole('button', { name: /外数接口/ }).click()
-  await expect(dialog.getByText('保存前验证取值', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('预览取值（可选）', { exact: true })).toBeVisible()
 
   await dialog.locator('.el-form-item').filter({ hasText: '字段编码' })
     .locator('input').fill('riskScore')
@@ -682,9 +682,11 @@ test('新建字段按业务取值方式引导并可在送审前预览外数结�
     .locator('input').click()
   await page.locator('.fp-panel:visible .fp-row').filter({ hasText: 'credit_query' }).locator('.content-ref__name').dblclick()
 
-  await expect(dialog.getByText('3 / 4 已就绪', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('3 / 3 已就绪', { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '保存草稿', exact: true })).toBeEnabled()
+  expect(requests.some(req => new URL(req.url).pathname === '/api/rule/variable/preview')).toBe(false)
   await dialog.getByRole('button', { name: /预览取值|真实调用测试/, exact: true }).click()
-  await expect(dialog.getByText('4 / 4 已就绪', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('3 / 3 已就绪', { exact: true })).toBeVisible()
   await expect(dialog.locator('.draft-preview-result')).toContainText('88')
   await expect(dialog.getByRole('button', {
     name: '保存草稿', exact: true

@@ -131,7 +131,7 @@
           <el-button size="small" @click="navigateTo(navigation.error.fullPath)">重新加载</el-button>
         </el-alert>
         <router-view v-slot="{ Component }">
-          <!-- 上传与回归发布在整个工作台会话内继续，迁移页拥有独立的缓存位置。 -->
+          <!-- 上传与审批发布在整个工作台会话内继续，迁移页拥有独立的缓存位置。 -->
           <keep-alive :key="transferIdentity">
             <component :is="Component" v-if="$route.name === 'OfflineTransfer'" />
           </keep-alive>

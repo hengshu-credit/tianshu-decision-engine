@@ -358,6 +358,16 @@ public final class PythonRuntimeClient {
     public static JSONObject controlConfiguration(JSONObject config) {
         JSONObject source = new JSONObject(true);
         for (String field : CONTROL_FIELDS) if (config.containsKey(field)) source.put(field, config.get(field));
+        // 未提供验分用例时仍须完成入口加载、契约解析及节点就绪检查。
+        source.putIfAbsent("warmupCases", List.of());
+        if (!(source.get("warmupCases") instanceof List<?> cases))
+            throw new IllegalArgumentException("验分用例必须是数组");
+        for (Object item : cases) {
+            if (!(item instanceof Map<?, ?> sample) || !(sample.get("input") instanceof Map<?, ?>)
+                    || !sample.containsKey("expected")) {
+                throw new IllegalArgumentException("每个验分用例都需要输入对象 input 和预期结果 expected");
+            }
+        }
         return source;
     }
 
@@ -411,6 +421,7 @@ public final class PythonRuntimeClient {
             result = candidate;
         }
         privateData.protect(model, Objects.requireNonNull(result), source);
+        result.put("warmupCaseCount", source.getJSONArray("warmupCases").size());
         result.put("signature", signature(req.getProjectId(), req.getModelId(), result));
         return result;
     }

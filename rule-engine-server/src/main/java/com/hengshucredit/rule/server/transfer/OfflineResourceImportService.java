@@ -180,8 +180,6 @@ public class OfflineResourceImportService {
         }
         var skippedKeys = skipped.keySet();
         var active = selectedResources.stream().filter(resource -> !skippedKeys.contains(resource.key())).toList();
-        if (publishImmediately && TransferSelection.ruleCaseCount(active) > 0)
-            throw new IllegalArgumentException("随包携带固定用例的规则请先导入草稿，运行回归检查后再发布");
         if (accessGuard != null) {
             accessGuard.require("transfer:import");
             for (TransferBundle.Resource resource : selectedResources) accessGuard.requireResource(TransferKey.parse(resource.key()).type().name(), "view");
@@ -642,7 +640,7 @@ public class OfflineResourceImportService {
             idMap.put(resource.key(), targetId);
             if (sourceKey.type() == TransferResourceType.EXTERNAL_API && existingId == null) newApis.add(targetId);
             if (python) {
-                var pending = row(resource, targetId, "DRAFT", "Python 模型已在目标环境验分，发布需模型审批");
+                var pending = row(resource, targetId, "DRAFT", "Python 模型已在目标环境完成预热，发布需模型审批");
                 pending.put("approvalRequestId", resourceApprovals.get(resource.key()));
                 result.add(pending);
             } else {

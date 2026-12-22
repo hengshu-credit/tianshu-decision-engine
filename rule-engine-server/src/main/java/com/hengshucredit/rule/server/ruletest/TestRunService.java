@@ -3,6 +3,8 @@ package com.hengshucredit.rule.server.ruletest;
 import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.model.dto.RuleResult;
 import com.hengshucredit.rule.model.dto.RuleTestSchema;
+import com.hengshucredit.rule.model.entity.RuleExperiment;
+import com.hengshucredit.rule.server.service.ModelFileStore;
 import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.service.ConsoleOperatorResolver;
@@ -37,6 +39,28 @@ class TestRunService {
         var schema = data.schema(request);
         data.validate(request,schema);
         return schema;
+    }
+
+    RuleTestSchema previewSchema(RuleExperiment experiment) {
+        access.requirePreview(experiment);
+        return queues.callOffline(() -> ModelFileStore.localOnly(() -> data.previewExperiment(experiment)));
+    }
+
+    /** 只接受页面配置、加载字段时的摘要和单笔输入，不接收生产模式、授权或持久任务参数。 */
+    Map<String,Object> previewExperiment(TestRunController.ExperimentPreview command) {
+        var experiment = command.experiment();
+        access.requirePreview(experiment);
+        if (command.params() == null || command.modelDigest() == null)
+            throw new IllegalArgumentException("请先加载实验字段并填写测试输入");
+        return queues.callOffline(() -> ModelFileStore.localOnly(() -> {
+            RuleTestSchema schema = data.previewExperiment(experiment);
+            if (!command.modelDigest().equals(schema.getExecutionIdentity().getModelDigest()))
+                throw new IllegalArgumentException("实验配置或分组规则已变化，请重新打开测试");
+            var request = new TestRunRequest("EXPERIMENT", experiment.getId(), experiment.getProjectId(),
+                    null, null, "OFFLINE", false, List.of(command.params()), null);
+            data.validate(request, schema);
+            return engine.previewExperiment(experiment, request, schema);
+        }));
     }
 
     Map<String,Object> submit(TestRunRequest input, boolean confirmed) {

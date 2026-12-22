@@ -110,6 +110,49 @@ for (const [type, url, previous, original, text] of [
   assertClean()
 })
 
+test('未发布实验按页面内容离线试算，不保存、不申请生产调用', async ({ page }) => {
+  const apiData = createDetailApiData()
+  const current = apiData.get('/api/rule/experiment/61')
+  const draft = { id: 93, status: 'EDITING', action: 'CREATE', resourceId: 61, draftSnapshotJson: JSON.stringify(current) }
+  apiData.set('/api/rule/governance/workspaces/EXPERIMENT/61', draft)
+  const identity = { sourceType: 'PREVIEW', modelDigest: 'current-groups' }
+  let preview, input
+  apiData.set('POST /api/rule/test-runs/experiment-preview/schema', ({ request }) => {
+    preview = request.postDataJSON()
+    return { executionIdentity: identity, inputs: [{ scriptName: '__route_random', label: '分流随机值', valueType: 'DECIMAL' }] }
+  })
+  apiData.set('POST /api/rule/test-runs/experiment-preview/execute', ({ request }) => {
+    input = request.postDataJSON()
+    return { groupCode: 'challenger', groupName: '挑战组', ruleVersion: 3,
+      results: [{ success: true, executionIdentity: identity, result: { decision: 'PASS' } }] }
+  })
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const { assertClean, requests } = await installDistRoutes(page, { origin, liveStatic: !!process.env.E2E_DEV_BASE_URL, apiData })
+  await page.goto(origin + '/index.html#/experiment/detail/61')
+  const actions = page.getByRole('region', { name: '分流实验操作' })
+  const run = actions.getByRole('button', { name: '测试', exact: true })
+  await expect(run).toBeEnabled()
+  await page.getByPlaceholder('冠军挑战实验').fill('未保存的新实验')
+  await run.click()
+  const dialog = page.getByRole('dialog', { name: '分流实验离线测试' })
+  const random = dialog.getByRole('textbox', { name: '__route_random 样例值' })
+  await expect(random).toHaveValue('0')
+  await random.fill('82.5')
+  await dialog.getByRole('button', { name: '执行测试', exact: true }).click()
+  await expect(dialog).toContainText('命中分组 挑战组')
+  await expect(dialog).toContainText('PASS')
+  expect(preview.experimentName).toBe('未保存的新实验')
+  expect(input).toMatchObject({ experiment: preview, modelDigest: 'current-groups', params: {
+    __route_random: 82.5, trace_id: expect.any(String), create_time: expect.any(String),
+  } })
+  await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await expect(page.getByPlaceholder('冠军挑战实验')).toHaveValue('未保存的新实验')
+  expect(requests.filter(req => req.method === 'POST').map(req => new URL(req.url).pathname)).toEqual([
+    '/api/rule/test-runs/experiment-preview/schema', '/api/rule/test-runs/experiment-preview/execute',
+  ])
+  assertClean()
+})
+
 test('分流实验详情检查、编译、保存、提交审批，指定版本进入离线测试', async ({ page }) => {
   const data = createDetailApiData()
   const current = data.get('/api/rule/experiment/61')

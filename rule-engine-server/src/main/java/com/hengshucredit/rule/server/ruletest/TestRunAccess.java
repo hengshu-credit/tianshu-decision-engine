@@ -63,6 +63,13 @@ class TestRunAccess {
                 input.expectationJson(),input.expectedResponseJson());
     }
 
+    /** 校验原始资源归属，页面所选作用范围另由分流编译器按新增或编辑校验。 */
+    void requirePreview(com.hengshucredit.rule.model.entity.RuleExperiment experiment) {
+        actor();
+        if (experiment == null) throw new IllegalArgumentException("请提供分流配置");
+        if (experiment.getId() != null) resources.require("EXPERIMENT", experiment.getId(), "edit");
+    }
+
     void require(TestRunRequest request, String action) {
         resources.require(request.targetType(),request.targetId(),action);
         String module = request.experiment() ? "experiment" : "rule";

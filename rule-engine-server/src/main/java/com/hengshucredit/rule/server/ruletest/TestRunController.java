@@ -2,6 +2,7 @@ package com.hengshucredit.rule.server.ruletest;
 
 import com.hengshucredit.rule.model.ApiResponse;
 import com.hengshucredit.rule.model.dto.RuleTestSchema;
+import com.hengshucredit.rule.model.entity.RuleExperiment;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.security.RequirePermission;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +34,18 @@ public class TestRunController {
                          Integer attemptNo, boolean confirmed) {}
     public record History(TestRunRequest request, int limit, String startTime, String endTime) {}
     public record RowChange(String action, Map<String,Object> input) {}
+
+    public record ExperimentPreview(RuleExperiment experiment, String modelDigest, Map<String,Object> params) {}
+
+    @PostMapping("/experiment-preview/schema")
+    public ApiResponse<RuleTestSchema> previewSchema(@RequestBody RuleExperiment experiment) {
+        return ApiResponse.ok(runs.previewSchema(experiment));
+    }
+
+    @PostMapping("/experiment-preview/execute")
+    public ApiResponse<Map<String,Object>> preview(@RequestBody ExperimentPreview command) {
+        return ApiResponse.ok(runs.previewExperiment(command));
+    }
 
     @PostMapping("/schema")
     public ApiResponse<RuleTestSchema> schema(@RequestBody TestRunRequest request) {

@@ -19,13 +19,15 @@
           :disabled="actionBusy" @change="detailVersion = $event" />
         <rule-designer-action-bar v-if="!detailVersion" label="分流实验操作" :permissions="actionPermissions"
           :titles="actionTitles" :busy="actionBusy" can-edit :can-publish="!!form.id && !submitted"
-          :can-test="!!form.id && workspaceDraft?.action !== 'CREATE'"
+          can-test
           @check="handleCheck" @compile="handleCompile" @save="handleSave" @publish="handlePublish" @test="handleTest" />
         <el-button v-else-if="detailVersion.testable" v-permission="actionPermissions.test" size="small"
           @click="handleTest">测试</el-button>
       </div>
     </div>
 
+    <designer-test-dialog v-model:visible="previewVisible" target-type="EXPERIMENT"
+      :definition-id="form.id" :project-id="form.projectId" :model-json="previewConfig" />
     <version-snapshot-panel v-if="detailVersion" :key="detailVersion.value" resource-type="EXPERIMENT"
       :snapshot="detailVersion.snapshot" :modified-label="detailVersion.label" :modified-version="detailVersion.row" />
     <div v-show="!detailVersion" :inert="!!detailVersion || refreshing">
@@ -793,6 +795,7 @@ import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
 import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
+import DesignerTestDialog from '@/components/common/DesignerTestDialog.vue'
 import RuleDesignerActionBar from '@/components/rule/RuleDesignerActionBar.vue'
 import { experimentTestLocation } from './experimentTestLocation'
 import { hasPermission } from '@/security/permissionState'
@@ -862,6 +865,8 @@ export default {
       productionProjectId: null,
       compiling: false,
       compileVisible: false,
+      previewVisible: false,
+      previewConfig: null,
       compiledGroups: [],
       publishing: false,
       submitted: false,
@@ -912,7 +917,7 @@ export default {
   },
   name: 'ExperimentDetail',
   components: { GuidanceGroup,
-    DetailVersionSelect, VersionSnapshotPanel, RuleDesignerActionBar,
+    DetailVersionSelect, VersionSnapshotPanel, RuleDesignerActionBar, DesignerTestDialog,
     ConditionGroupEditor,
     OperandPicker,
     ProjectResourceSelect,
@@ -923,7 +928,7 @@ export default {
   mixins: [pageTabState('activeTab', ['champion', 'test', 'inputFields', 'outputFields', 'logs']), configurationDraftMixin(vm => ({ form: vm.form, inputValidationConfigMap: vm.inputValidationConfigMap })), varPickerMixin, workspaceTabTitleMixin(vm => vm.form.experimentName)],
   computed: {
     displayedExperiment() { return this.detailVersion?.snapshot || this.form },
-    actionBusy() { return this.configurationBaseline === null || this.refreshing || this.saving || this.compiling || this.publishing },
+    actionBusy() { return this.configurationBaseline === null || this.previewVisible || this.refreshing || this.saving || this.compiling || this.publishing },
     actionPermissions() {
       const action = this.form.id ? 'experiment:edit' : 'experiment:create'
       const scope = this.form.scope === 'GLOBAL' || this.form.projectId
@@ -932,17 +937,18 @@ export default {
       return {
         check: edit, save: edit, compile: { allOf: [action, 'rule:view'], ...scope },
         publish: { allOf: [action, 'experiment:submit', 'approval:submit'], ...scope },
-        test: { allOf: ['experiment:edit', 'rule:view'], ...scope },
+        test: { allOf: [action, 'rule:view'], ...scope },
       }
     },
     actionTitles() {
       return {
         check: '检查当前实验配置', compile: '编译当前分流条件并核对执行规则', save: '保存工作区草稿',
         publish: this.submitted ? '已提交发布审批' : '提交已保存的草稿进行发布审批',
-        test: this.form.id && this.workspaceDraft?.action !== 'CREATE' ? '离线测试当前生产版本' : '首次发布后可离线测试',
+        test: this.needsPreview ? '离线试算当前配置（可选）' : '离线测试当前生产版本（可选）',
       }
     },
-    canCreateGlobal() { return hasPermission('experiment:edit', { scope: 'GLOBAL' }) },
+    needsPreview() { return !this.form.id || !!this.workspaceDraft || this.configurationHasUnsavedChanges },
+    canCreateGlobal() { return hasPermission('experiment:create', { scope: 'GLOBAL' }) },
     editorFunctions() {
       return this.$data.projectFunctions || []
     },
@@ -1589,14 +1595,12 @@ export default {
       } finally { this.publishing = false }
     },
     async handleTest() {
-      if (this.actionBusy || !this.form.id || (this.detailVersion && !this.detailVersion.testable)) return
-      if (!this.detailVersion && this.workspaceDraft?.action === 'CREATE') return
-      if (!this.detailVersion && (this.workspaceDraft || this.configurationHasUnsavedChanges)) {
-        try {
-          await this.$confirm('离线测试将使用当前已发布的实验版本，草稿和未保存的修改不参与本次测试。', '确认测试版本', {
-            confirmButtonText: '测试生产版本', cancelButtonText: '取消',
-          })
-        } catch { return }
+      if (this.actionBusy || (this.detailVersion && !this.detailVersion.testable)) return
+      if (!this.detailVersion && this.needsPreview) {
+        if (!await this.validateEditor(true)) return
+        this.previewConfig = JSON.parse(JSON.stringify(this.experimentPayload()))
+        this.previewVisible = true
+        return
       }
       return this.$router.push(experimentTestLocation({ id: this.form.id, projectId: this.productionProjectId }, this.detailVersion?.row.id))
     },

@@ -291,6 +291,7 @@ describe('DatabaseDetail — 项目选择', () => {
 
     expect(wrapper.vm.connectionTestOutdated).toBe(true)
     expect(wrapper.vm.configurationChecklist.find(item => item.key === 'connection-test').help).toContain('重新测试')
+    expect(wrapper.vm.configurationChecklist.find(item => item.key === 'connection-test').optional).toBe(true)
     expect(wrapper.find('el-alert-stub').attributes('title')).toBe('连接配置已变更，请重新测试')
 
     wrapper.vm.handleTestDraft()

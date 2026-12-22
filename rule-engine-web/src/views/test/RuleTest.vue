@@ -489,7 +489,7 @@
         </test-cases-panel>
         <el-dialog v-if="selectedRule && !isExperiment && activeTestTab === 'cases'" v-model="caseToolsVisible" :title="selectedRule.ruleName + ' · ' + selectedTestSourceLabel" width="min(760px, 94vw)" append-to-body>
           <el-alert v-if="!isProduction" type="warning" :closable="false" show-icon class="case-offline-warning"
-            title="离线输入包含进件时间、追踪号或来源替代值，仅适用于离线校验。需要发布回归证据时，请切换到生产调用，单独保存业务输入和预期，再提交审批并执行。" />
+            title="离线输入包含进件时间、追踪号或来源替代值，仅适用于离线校验。如需记录生产回归结果，可切换到生产调用，单独保存业务输入和预期，再提交审批并执行。" />
           <div class="case-actions">
               <el-button v-permission="'rule:edit'" link size="small" :disabled="testCaseLoading || savingCaseMode === 'UPDATE'" :loading="savingCaseMode === 'NEW'" @click="saveCurrentTestCase()"
                 ><el-icon><el-icon-star-off /></el-icon>
@@ -500,10 +500,10 @@
           <p v-if="batchTotal" role="status">
             已完成 {{ batchResults.length }} / {{ batchTotal }} 个用例。
             通过 {{ batchSummary.passed }} · 失败 {{ batchSummary.failed }} · 未校验 {{ batchSummary.unchecked }} · 剩余 {{ batchSummary.remaining }}。
-            本次统计仅对应所选用例，发布资格以当前修订的服务端预检为准。
+            本次统计仅对应所选用例。测试可选，发布仍需通过配置预检和审批。
             {{ batchStopRequested ? '已停止后续用例；已提交的请求会继续完成并保留结果。' : batchExecuting ? '正在执行当前用例。' : '批量执行结束。' }}
           </p>
-          <p v-if="testCases.length" class="fixed-case-empty">批量执行用例仅做离线校验，不产生发布凭证。生产调用请先载入单笔测试并提交审批。</p>
+          <p v-if="testCases.length" class="fixed-case-empty">批量执行用例仅做离线校验，不产生生产回归记录。生产调用请先载入单笔测试并提交审批。</p>
           <div
             v-if="
               !testCasesLoading && !testCasesError && testCases.length === 0

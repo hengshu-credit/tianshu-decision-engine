@@ -236,7 +236,7 @@
         <p class="import-hint">修改去向或策略后需重新预览冲突，同一文件可复用上传结果。审批通过后才会写入目标环境。</p>
         <el-alert v-if="preview?.modelScanIssue" :title="preview.modelScanIssue" type="error" :closable="false" />
         <p v-if="options.publishRules && preview?.ruleCaseCount" class="import-hint">
-          所选规则携带 {{ preview.ruleCaseCount }} 个固定用例。确认后先导入草稿和用例，再逐条回归、审批发布。回归可能调用已配置的外部服务。
+          所选规则携带 {{ preview.ruleCaseCount }} 个固定用例。用例按导入选项保留，发布时不会自动执行。需要回归时可在规则测试页运行。
         </p>
         <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
         <div class="card-actions">

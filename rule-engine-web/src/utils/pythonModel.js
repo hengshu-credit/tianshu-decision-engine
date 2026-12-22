@@ -16,8 +16,8 @@ export function pythonConfigJson(form) {
   if (!target) throw new Error('请填写 Python 执行入口，例如 credit.score:evaluate')
   const entrypoint = { kind: form.kind, target, inputMode: form.inputMode }
   if (form.kind === 'FACTORY' && form.method.trim()) entrypoint.method = form.method.trim()
-  const warmupCases = parseExactJson(form.warmupJson.trim() || '[]')
-  if (!Array.isArray(warmupCases) || !warmupCases.length || warmupCases.some(item => !item || typeof item !== 'object' || Array.isArray(item)
+  const warmupCases = parseExactJson((form.warmupJson || '').trim() || '[]')
+  if (!Array.isArray(warmupCases) || warmupCases.some(item => !item || typeof item !== 'object' || Array.isArray(item)
       || !Object.hasOwn(item, 'input') || !Object.hasOwn(item, 'expected') || !item.input
       || typeof item.input !== 'object' || Array.isArray(item.input) || isExactNumber(item.input))) {
     throw new Error('验分用例应为 JSON 数组，每项需要输入对象 input 和已确认的预期结果 expected')

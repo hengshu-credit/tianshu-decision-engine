@@ -762,7 +762,7 @@ public class OfflineResourceTransferService {
             if (resource.key().startsWith("MODEL:") && TransferPythonModel.applies(resource.configuration())) {
                 var row = previewRowsByKey.get(resource.key());
                 row.put("pythonDraftOnly", true);
-                String message = "导入后生成 Python 模型草稿，验分后通过模型发布审批";
+                String message = "导入后生成 Python 模型草稿，可按需验分并提交模型发布审批";
                 var decision = options.decision(resource.key());
                 boolean reusable = decision != null && "REUSE".equals(decision.action());
                 if (!reusable) {

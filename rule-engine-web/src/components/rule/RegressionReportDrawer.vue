@@ -1,8 +1,8 @@
 <template>
   <el-drawer :model-value="true" title="回归报告" size="90%" @close="$emit('close')">
-    <p class="report-hint">固定用例的实际执行会自动归档。历史通过不等于当前可发布，规则内容、依赖或用例改变后需要重新回归。</p>
+    <p class="report-hint">发布前测试可选。规则内容、依赖或用例变更后，旧报告会标为过期，可按需重新测试。</p>
     <div class="uiue-search-container uiue-filter-toolbar">
-      <span>{{ revisionId ? '复核范围：当前选择的已保存草稿或版本' : '请选择已保存的草稿或版本后复核发布条件' }}</span>
+      <span>{{ revisionId ? '复核范围：当前选择的已保存草稿或版本' : '请选择已保存的草稿或版本后复核测试结果' }}</span>
       <div class="report-actions">
         <el-button v-permission="'rule:edit'" :disabled="!revisionId" :loading="checking" @click="check">复核当前修订</el-button>
         <el-button :loading="loading" @click="refresh">刷新报告</el-button>
@@ -96,7 +96,7 @@ export default {
       try {
         const response = await checkRuleRegressionReports(this.definitionId, this.revisionId)
         if (requestId === this.checkId) this.gate = response.data
-      } catch (error) { if (requestId === this.checkId) this.checkError = '发布条件复核失败：' + error.message }
+      } catch (error) { if (requestId === this.checkId) this.checkError = '测试结果复核失败：' + error.message }
       finally { if (requestId === this.checkId) this.checking = false }
     },
     async openDetail(row) {

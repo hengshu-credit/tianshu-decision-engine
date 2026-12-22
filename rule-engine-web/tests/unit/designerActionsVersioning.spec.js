@@ -344,6 +344,26 @@ test('从已发布版本另存后测试已保存草稿，继续编辑才切回�
   wrapper.unmount()
 })
 
+test('固定用例未测时保留真实提示，配置校验通过即可送审', async () => {
+  const wrapper = await host()
+  wrapper.vm.modelJson = draft.modelJson
+  const regression = { allowed: false, requiredCount: 1, missingCount: 1, message: '未测 1，测试可选' }
+  api.preflightRuleRevision.mockResolvedValueOnce({ data: {
+    revisionId: draft.id, lockVersion: 4, valid: true, errors: [], warnings: [], regression,
+  } })
+  api.publishDesignerDraft.mockResolvedValueOnce({ data: { revision: { ...draft, state: 'REVIEW' }, approvalRequestId: '23' } })
+  const pending = wrapper.vm.handlePublish()
+  await flushPromises()
+  expect(wrapper.vm.designerChoice.warnings).toContainEqual({ code: 'REGRESSION_STATUS', message: regression.message })
+  wrapper.vm.resolveDesignerChoice({ action: 'publish', publishMode: 'NEW' })
+  await flushPromises()
+  expect(api.publishDesignerDraft).toHaveBeenCalledWith('30', expect.objectContaining({ revisionId: draft.id, lockVersion: 4 }))
+  expect(wrapper.vm.designerChoice).toMatchObject({ kind: 'submitted', approvalRequestId: '23' })
+  wrapper.vm.resolveDesignerChoice({ action: 'close' })
+  await pending
+  wrapper.unmount()
+})
+
 test.each([{ allowed: true, requiredCount: 0, message: '暂无启用的固定用例' },
   { allowed: false, requiredCount: 1, message: '固定用例尚未回归' }])('回归状态在发布确认中明确展示且取消不提交：$message', async regression => {
   const wrapper = await host()

@@ -54,7 +54,7 @@ import java.util.UUID;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-/** 管理规则从草稿到下线的状态变化。送审检查依赖和回归证据，审批生成制品，发布才更新线上绑定并登记推送。 */
+/** 管理规则从草稿到下线的状态变化。送审核验配置与依赖，审批生成制品，发布才更新线上绑定并登记推送。 */
 @Service
 public class RuleLifecycleService {
     @Resource

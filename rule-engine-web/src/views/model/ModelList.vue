@@ -1522,7 +1522,7 @@ export default {
           await completeResourceChange(this, response, () => this.load())
           const draft = response?.data
           if (draft?.resourceId && draft.id && hasPermission('model:edit', this.uploadForm)) {
-            await this.$router.push({ path: '/model/' + draft.resourceId, query: { testDraft: String(draft.id) } })
+            await this.$router.push({ path: '/model/' + draft.resourceId })
           }
         } catch (e) {
           this.$message.error(e.message || '上传失败')

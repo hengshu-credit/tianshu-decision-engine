@@ -205,7 +205,7 @@ public class RuleDesignerService {
      * 从预检报告单独提取脚本生成状态。依赖或字段不符合发布要求时仍允许查看已生成的脚本。
      *
      * @param revision 携带本次画布内容的临时修订或待覆盖草稿
-     * @return 编译说明和预检报告，发布前仍须重新检查修订及固定用例
+     * @return 编译说明和预检报告，发布前重新检查修订及依赖
      */
     private RuleDesignerCompileResponse compilePrepared(RuleRevision revision) {
         RulePreflightReport report = preview(revision);

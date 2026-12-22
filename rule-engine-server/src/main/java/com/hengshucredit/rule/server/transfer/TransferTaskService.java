@@ -143,7 +143,7 @@ public class TransferTaskService {
             throw new IllegalArgumentException("缺少迁移选项");
         if (operation == Operation.PREVIEW || operation.singleImport()) request.options().requireSinglePackageOptions();
         if (operation == Operation.IMPORT_AND_VERIFY && !Boolean.TRUE.equals(request.options().publishRules()))
-            throw new IllegalArgumentException("请确认回归并发布导入的规则");
+            throw new IllegalArgumentException("请确认发布导入的规则");
         if ((operation == Operation.SET_IMPORT || operation == Operation.SET_PLAN_SUBMIT) && (request.digest() == null || !request.digest().matches("[0-9a-f]{64}")))
             throw new IllegalArgumentException("请先预检项目合集");
         UUID id = request.taskId();

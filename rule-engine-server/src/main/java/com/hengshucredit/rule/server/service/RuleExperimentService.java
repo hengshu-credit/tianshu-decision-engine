@@ -286,7 +286,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
      * @param experiment 分流实验配置
      * @return 当前配置的测试字段结构
      */
-    private RuleFieldAnalyzer.ResolvedFields resolveTestFields(RuleExperiment experiment) {
+    public RuleFieldAnalyzer.ResolvedFields resolveTestFields(RuleExperiment experiment) {
         return resolveTestFields(experiment, listReferencedDefinitionIds(experiment));
     }
 
@@ -585,8 +585,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     /** 离线仅复用分组定义和判断顺序，绝不进入正式分流取值、实验日志或测试组派发。 */
     public record OfflineChoice(RulePublished rule, RuleExperimentGroup group) {}
 
-    public OfflineChoice selectOfflineRule(Long id, Long versionId, Map<String,Object> row, RuleTestSchema schema,
-            OfflineTestExecutor offline, java.util.function.Function<RulePublished, Object> evaluateRule) {
+    public RuleExperiment offlineConfiguration(Long id, Long versionId) {
         RuleExperiment experiment = getDetail(id);
         if (experiment == null) throw new IllegalArgumentException("分流实验不存在");
         if (versionId != null) {
@@ -597,6 +596,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             }
             experiment = selected;
         }
+        return experiment;
+    }
+
+    /** 已发布版本和未保存配置使用同一套路由判定，字段加载后再次核对组规则制品。 */
+    public OfflineChoice selectOfflineRule(RuleExperiment experiment, Map<String,Object> row, RuleTestSchema schema,
+            OfflineTestExecutor offline, java.util.function.Function<RulePublished, Object> evaluateRule) {
         var bindings = verifyBindings(experiment, schema.getExecutionIdentity().getModelDigest());
         var groups = productionGroups(experiment.getGroups());
         RuleExperimentGroup chosen = null;
@@ -949,6 +954,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
      */
     public String executionFingerprint(RuleExperiment experiment) {
         return configDigest(experiment, listGroups(experiment.getId()));
+    }
+
+    /** 页面预览以请求携带的组为准，不能读回同一 ID 的生产组。 */
+    public String previewFingerprint(RuleExperiment experiment) {
+        return configDigest(experiment, experiment.getGroups());
     }
 
     /**

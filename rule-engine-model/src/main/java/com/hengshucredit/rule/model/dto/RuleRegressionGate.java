@@ -4,10 +4,10 @@ import lombok.Data;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 发布前对启用的固定用例逐项核对回归证据。按允许标记决定能否继续，通过明细区分缺失、过期和失败。 */
+/** 启用的固定用例执行摘要。保留原有响应字段，配置能否发布由预检报告独立判定。 */
 @Data
 public class RuleRegressionGate {
-    /** 所有启用的固定用例均通过时允许继续，无启用用例时也允许继续。 */
+    /** 所有启用用例均有有效通过证据或无启用用例时为 true。 */
     private boolean allowed;
     /** 本规则启用的固定用例总数。 */
     private int requiredCount;
@@ -19,7 +19,7 @@ public class RuleRegressionGate {
     private int staleCount;
     /** 已有未过期证据但尚未通过的用例数，包含执行中用例。 */
     private int failedCount;
-    /** 当前能否继续发布及需补测的汇总说明。 */
+    /** 本次固定用例的复核说明。 */
     private String message;
     /** 各启用场景对应的报告标识和校验状态。 */
     private List<CaseStatus> cases = new ArrayList<>();

@@ -31,7 +31,7 @@
               <el-switch :model-value="nullable" :disabled="!writable || invalidProperty !== null || !canToggleNull"
                 aria-label="允许传 null" active-text="允许传 null" @update:model-value="setNullable" />
             </div>
-            <span class="hint">必填要求提供该字段。null 和空字符串分别校验，修改须符合 Python 类型注解并通过验分。</span>
+            <span class="hint">必填要求提供该字段。null 和空字符串分别校验，修改须符合 Python 类型注解。如有验分用例，还会核对预期结果。</span>
           </el-form-item>
           <el-form-item label="字段 Schema"><el-input :model-value="propertyText" type="textarea" :rows="7" :readonly="!writable"
             aria-label="字段 Schema" @update:model-value="editProperty" />
@@ -108,7 +108,7 @@ export default {
         const { data } = await readPythonModelControls(this.model.id, this.draft?.id, this.model.currentVersion)
         if (request !== this.readSequence) return
         this.runtime = { ...createPythonConfigForm(), ...data.entrypoint, environmentVersionId: data.environmentVersionId,
-          warmupJson: stringifyExactJson(data.warmupCases, 2), workers: data.workers && Number(data.workers) }
+          warmupJson: data.warmupCases?.length ? stringifyExactJson(data.warmupCases, 2) : '', workers: data.workers && Number(data.workers) }
         this.baseline = JSON.stringify(this.runtime); this.controlsLoaded = true
       } catch (cause) { if (request === this.readSequence) this.error = cause.message || '无权读取或暂时无法读取模型配置' }
       finally { if (request === this.readSequence) this.controlsLoading = false }

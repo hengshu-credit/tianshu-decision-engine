@@ -2,6 +2,7 @@ package com.hengshucredit.rule.server.ruletest;
 
 import com.hengshucredit.rule.model.dto.*;
 import com.hengshucredit.rule.model.entity.RulePublished;
+import com.hengshucredit.rule.model.entity.RuleExperiment;
 import com.hengshucredit.rule.server.service.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -39,7 +40,7 @@ class TestRunEngine {
                                              TestRunController.Execute command, Map<String,Object> view) {
         RuleResult result;
         if (request.experiment()) {
-            result = experiment(request,schema,row,view);
+            result = experiment(request,schema,row,view,null);
             if (request.batch() && !TestRunBindings.routes().isEmpty()) {
                 List<Object> frames = new ArrayList<>();
                 for (var item : TestRunBindings.routes()) {
@@ -77,11 +78,23 @@ class TestRunEngine {
                 json,schema.getOutputs()));
     }
 
-    private RuleResult experiment(TestRunRequest request,RuleTestSchema schema,Map<String,Object> row,Map<String,Object> view) {
+    Map<String,Object> previewExperiment(RuleExperiment preview, TestRunRequest request, RuleTestSchema schema) {
+        if (!request.offline() || !request.experiment() || request.batch()) throw new IllegalArgumentException("实验预览仅支持离线单笔测试");
+        return TestRunBindings.run(request.projectId(), schema, () -> {
+            var view = new LinkedHashMap<String,Object>();
+            var result = experiment(request, schema, request.rows().get(0), view, preview);
+            view.put("results", List.of(result));
+            return view;
+        });
+    }
+
+    private RuleResult experiment(TestRunRequest request, RuleTestSchema schema, Map<String,Object> row,
+                                  Map<String,Object> view, RuleExperiment preview) {
         var result = new RuleResult();
         if (request.offline()) {
             List<Object> branches = new ArrayList<>();
-            var choice = experiments.selectOfflineRule(request.targetId(),request.versionId(),row,schema,
+            var configuration = preview == null ? experiments.offlineConfiguration(request.targetId(),request.versionId()) : preview;
+            var choice = experiments.selectOfflineRule(configuration,row,schema,
                     offline, route -> {
                         List<Object> routeFrames = new ArrayList<>();
                         var routed = OfflineTestExecutor.withBatchTrace(routeFrames::add,
@@ -97,6 +110,11 @@ class TestRunEngine {
                 result.setExecutionStatus("NO_ROUTE");
                 result.setErrorMessage("无可用的分流判断，未执行分组规则");
             } else {
+                if (view != null) {
+                    view.put("groupCode", choice.group().getGroupCode());
+                    view.put("groupName", choice.group().getGroupName());
+                    view.put("ruleVersion", choice.rule().getVersion());
+                }
                 var selected = target(choice.rule(),request.projectId());
                 if (request.batch()) {
                     List<Object> frames = new ArrayList<>();

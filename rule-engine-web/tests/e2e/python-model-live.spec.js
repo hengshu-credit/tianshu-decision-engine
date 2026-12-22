@@ -168,7 +168,9 @@ test('Python 项目环境、草稿、单文件替换与两次生产发布在真�
     await post(page, /\/model\/upload$/, () => byButton(form, '上传').click())
     await expect(page).toHaveURL(/#\/model\/\d+/)
     detailRoute = page.url().split('?')[0]
-    await runModel(page, 18, info, '草稿测试.png', true)
+    await expect(page).not.toHaveURL(/testDraft=/)
+    await expect(byDialog(page, '模型测试')).not.toBeVisible()
+    await runModel(page, 18, info, '草稿测试.png')
     await tab(page, '输入字段').click()
     const inputRow = page.getByRole('row').filter({ hasText: 'points' })
     await expect(inputRow.getByRole('cell', { name: 'points', exact: true })).toBeVisible()

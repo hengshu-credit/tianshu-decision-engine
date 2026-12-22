@@ -26,6 +26,28 @@ import static org.junit.Assert.*;
 public class PythonModelLifecycleTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
+    @Test public void omittedWarmupCasesStillPrepareAndVerifyTheContractWithoutClaimingATestPass() throws Exception {
+        try (var remote = new PythonRuntimeFixture(temporary.newFolder("optional").toPath())) {
+            var model = new RuleModel();
+            model.setId(42L); model.setProjectId(7L); model.setScope("PROJECT");
+            byte[] bytes = "def score(data): return {'score': 7}".getBytes(StandardCharsets.UTF_8);
+            model.setModelDigest(Sha256Digests.bytes(bytes));
+            var controls = PythonRuntimeFixture.controls();
+            controls.remove("warmupCases");
+            var prepared = remote.client.prepare(model, "myscore.py", bytes, PythonModelContract.controls(controls));
+            PythonModelContract.apply(model, prepared);
+            PythonModelContract.verify(model);
+            assertEquals("NOT_PROVIDED", com.alibaba.fastjson.JSON.parseObject(model.getValidationReportJson()).getString("sampleStatus"));
+            assertTrue(remote.client.managementControls(model).getJSONArray("warmupCases").isEmpty());
+            assertEquals("score", model.getOutputFields().get(0).getFieldName());
+            controls.put("warmupCases", List.of(Map.of("input", Map.of())));
+            assertThrows(IllegalArgumentException.class, () -> PythonModelContract.controls(controls));
+            controls.put("warmupCases", List.of());
+            controls.remove("entrypoint");
+            assertThrows(IllegalArgumentException.class, () -> PythonModelContract.controls(controls));
+        }
+    }
+
     @Test public void initialWorkspaceKeepsExactWarmupNumbersInsideAJsonStringUntilItHasAModelId() {
         var original = PythonRuntimeFixture.controls();
         var value = new java.math.BigDecimal("0.123456789012345678901234567");
@@ -114,6 +136,7 @@ public class PythonModelLifecycleTest {
             var controls = PythonRuntimeFixture.controls(); controls.put("signature", "untrusted"); controls.put("projectId", "8");
             service.preparePythonReplacement(model, "myscore.py", packageBytes, controls);
             assertEquals("PYTHON", model.getModelType());
+            assertEquals("PASSED", com.alibaba.fastjson.JSON.parseObject(model.getValidationReportJson()).getString("sampleStatus"));
             assertEquals("42", remote.prepared.getModelId()); assertEquals("7", remote.prepared.getProjectId());
             assertFalse(remote.prepared.getConfigJson().toStringUtf8().contains("untrusted"));
             assertEquals(Long.valueOf(123),model.getOutputFields().get(0).getId());

@@ -18,16 +18,28 @@ public class RuleRegressionEvidenceServiceTest {
         assertNull("草稿尚未生成正式制品摘要", draft.getContentDigest());
         service.requirePublication(draft);
         service.dependencies = "changed";
+        assertEquals(1, service.gate().getStaleCount());
+        service.requirePublication(draft);
+        service.complete(service.beginSaved(), execution(true), validation("FAILED"));
+        assertEquals(1, service.gate().getFailedCount());
+        service.requirePublication(draft);
+        service.valid = false;
         assertThrows(IllegalArgumentException.class, () -> service.requirePublication(draft));
     }
-    @Test public void noCasesAllowsPublicationWithExplicitWarning() {
+    @Test public void noCasesPreservesPreflightAndReportsZero() {
         Fixture service = new Fixture(); service.cases.clear();
         RulePreflightReport report = new RulePreflightReport(); report.setRevisionId(20L);
         report.setContentDigest("content"); report.setDependencyDigest("deps");
-        service.appendGate(9L, report);
+        report.setValid(true);
+        service.appendSummary(9L, report);
         assertTrue(report.isValid()); assertTrue(report.getRegression().isAllowed());
         assertTrue(report.getWarnings().isEmpty());
         assertEquals(0, report.getRegression().getRequiredCount());
+        report.getErrors().add(RuleValidationIssue.error("BAD_CONFIGURATION", "$", "字段配置错误"));
+        report.setValid(false);
+        service.appendSummary(9L, report);
+        assertFalse(report.isValid());
+        assertEquals("BAD_CONFIGURATION", report.getErrors().get(0).getCode());
     }
 
     @Test public void pendingFailedAndStaleReportsCannotBeUsedAsPassedEvidence() {
@@ -91,6 +103,7 @@ public class RuleRegressionEvidenceServiceTest {
         final List<RuleApiDocScenario> cases = new ArrayList<>();
         final List<RuleRegressionEvidence> rows = new ArrayList<>();
         String dependencies = "deps";
+        boolean valid = true;
         Fixture() {
             ReflectionTestUtils.setField(this, "expectationService", new RuleTestExpectationService());
             RuleApiDocScenario scenario = new RuleApiDocScenario(); scenario.setId(7L); scenario.setDefinitionId(9L);
@@ -99,7 +112,7 @@ public class RuleRegressionEvidenceServiceTest {
         Run beginSaved() { var c = cases.get(0); return begin(9L, c, target(), c.getRequestJson(), c.getExpectationJson(), c.getResponseJson(), 1L); }
         RuleRegressionGate gate() { return check(9L, 20L, "content", dependencies); }
         @Override protected Stamp currentStamp(Long definition, Long revision) { return new Stamp("content", dependencies,
-                RulePreflightValidationService.fieldDigest(target().fields()), target().identity().getModelDigest(), "return 1;", true); }
+                RulePreflightValidationService.fieldDigest(target().fields()), target().identity().getModelDigest(), "return 1;", valid); }
         @Override protected List<RuleApiDocScenario> enabledCases(Long definition) { return cases; }
         @Override protected RuleApiDocScenario loadCase(Long id) { return cases.stream().filter(c -> c.getId().equals(id)).findFirst().orElse(null); }
         @Override protected List<RuleRegressionEvidence> latestEvidence(Long definition, Long revision) {

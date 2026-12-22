@@ -42,7 +42,7 @@ public class RulePreflightValidationServiceTest {
     }
 
     @org.junit.Test
-    public void enabledCaseWithoutEvidenceBlocksPublicationPreflight() {
+    public void enabledCaseWithoutEvidenceIsReportedWithoutBlockingPublication() {
         FixtureService service = new FixtureService();
         var evidence = new com.hengshucredit.rule.server.service.RuleRegressionEvidenceService() {
             @Override protected List<com.hengshucredit.rule.model.entity.RuleApiDocScenario> enabledCases(Long id) {
@@ -59,11 +59,15 @@ public class RulePreflightValidationServiceTest {
         Assert.assertFalse(preview.getRegression().isAllowed());
         Assert.assertEquals(1, preview.getRegression().getRequiredCount());
         RulePreflightReport report = service.validate(200L);
-        Assert.assertFalse(report.isValid());
-        Assert.assertTrue(report.getErrors().stream().anyMatch(issue -> "REGRESSION_REQUIRED".equals(issue.getCode())));
         RulePreflightReport artifactReport = service.analyzeForPublication(200L).report();
-        Assert.assertFalse("制品复用的分析也必须执行回归证据门禁", artifactReport.isValid());
-        Assert.assertTrue(artifactReport.getErrors().stream().anyMatch(issue -> "REGRESSION_REQUIRED".equals(issue.getCode())));
+        for (var checked : List.of(report, artifactReport)) {
+            Assert.assertTrue(checked.isValid());
+            Assert.assertTrue(checked.getErrors().isEmpty());
+            Assert.assertFalse(checked.getRegression().isAllowed());
+            Assert.assertEquals(1, checked.getRegression().getMissingCount());
+            Assert.assertEquals("MISSING", checked.getRegression().getCases().get(0).status());
+            Assert.assertTrue(checked.getRegression().getMessage().contains("测试可选"));
+        }
     }
 
     @Test

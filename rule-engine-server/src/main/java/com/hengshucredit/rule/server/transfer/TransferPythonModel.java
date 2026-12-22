@@ -233,9 +233,9 @@ final class TransferPythonModel {
             throw new IllegalArgumentException("Python 迁移包缺少可移植执行配置，请从源环境重新导出");
         JSONObject recipe = JSON.parseObject(CanonicalJson.write(value));
         JSONObject controls = recipe.getJSONObject("controls");
-        if (recipe.getIntValue("version") != 1 || controls == null || controls.getJSONObject("entrypoint") == null
-                || controls.getJSONArray("warmupCases") == null || controls.getJSONArray("warmupCases").isEmpty())
-            throw new IllegalArgumentException("Python 迁移包缺少有效入口或验分用例");
+        if (recipe.getIntValue("version") != 1 || controls == null || controls.getJSONObject("entrypoint") == null)
+            throw new IllegalArgumentException("Python 迁移包缺少有效入口");
+        PythonRuntimeClient.controlConfiguration(controls);
         return recipe;
     }
 

@@ -28,7 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 把画布解析成可审核的字段契约、脚本与依赖清单。设计器可预览同一份报告， 正式送审与发布还须读取持久化修订并校验固定用例证据。 */
+/** 把画布解析成可审核的字段契约、脚本与依赖清单。设计器可预览同一份报告。正式送审与发布重新读取持久化修订，固定用例执行情况仅供参考。 */
 @Service
 public class RulePreflightValidationService {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RulePreflightValidationService.class);
@@ -54,7 +54,7 @@ public class RulePreflightValidationService {
             new RuleSchemaCompatibilityService();
 
     /**
-     * 读取修订后预检。基础检查通过才追加固定用例门禁。
+     * 读取修订后预检。配置检查通过后附上可选回归摘要。
      *
      * @param revisionId 规则修订主键
      * @return 供调用方展示的报告，错误和警告分别存放
@@ -63,7 +63,6 @@ public class RulePreflightValidationService {
         RuleRevision revision = loadRevision(revisionId);
         RulePreflightReport report = validatePreview(revision);
         report.setRevisionId(revisionId);
-        if (report.isValid()) regressionEvidence.appendGate(revision.getDefinitionId(), report);
         return report;
     }
 
@@ -103,13 +102,11 @@ public class RulePreflightValidationService {
      * 从数据库重新读取待发布修订，避免沿用设计器编译时的旧依赖或用例结论。
      *
      * @param revisionId 待校验的持久化修订主键
-     * @return 包含固定用例门禁结论的分析结果，调用方仍须检查报告有效性
+     * @return 包含固定用例执行摘要的分析结果，调用方仍须检查报告有效性
      */
     public Analysis analyzeForPublication(Long revisionId) {
         RuleRevision revision = loadRevision(revisionId);
-        Analysis analysis = analyze(revision, true);
-        if (analysis.report().isValid()) regressionEvidence.appendGate(revision.getDefinitionId(), analysis.report());
-        return analysis;
+        return analyze(revision, true);
     }
 
     /**

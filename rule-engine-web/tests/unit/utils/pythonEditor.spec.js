@@ -24,6 +24,11 @@ describe('Python 契约与代码生成', () => {
     const form = { ...createPythonConfigForm(), environmentVersionId: '0'.repeat(64), target: 'm:score',
       warmupJson: '[{"input":{},"expected":null},{"input":{"v":null},"expected":false}]' }
     expect(JSON.parse(pythonConfigJson(form)).warmupCases).toEqual([{ input: {}, expected: null }, { input: { v: null }, expected: false }])
-    expect(() => pythonConfigJson({ ...form, warmupJson: '[]' })).toThrow()
+    for (const warmupJson of ['[]', '', '  ', undefined]) {
+      expect(JSON.parse(pythonConfigJson({ ...form, warmupJson })).warmupCases).toEqual([])
+    }
+    for (const warmupJson of ['{}', '[{}]', '[{"input":{}}]', '[{"expected":1}]']) {
+      expect(() => pythonConfigJson({ ...form, warmupJson })).toThrow('验分用例')
+    }
   })
 })

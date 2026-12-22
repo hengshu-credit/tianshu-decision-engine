@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     class="resizable-config-dialog"
-    title="测试执行"
+    :title="isExperiment ? '分流实验离线测试' : '测试执行'"
     v-model="innerVisible"
     width="760px"
     append-to-body
@@ -10,7 +10,11 @@
   >
     <div class="designer-test-dialog">
       <el-alert v-if="executionSource" :title="executionSourceLabel(executionSource, executionSourceName || resolvedIdentity)" type="info" :closable="false" show-icon style="margin-bottom: 10px" />
-      <dismissible-guidance guide-id="designer.test-impact" heading="测试调用与写入说明" label="测试调用与写入说明">
+      <el-alert v-if="isExperiment" class="preview-notice" type="info" :closable="false" title="按当前页面配置离线试算，不保存草稿，不影响发布"
+        :description="modelJson?.routingMode === 'RATIO'
+          ? '分流随机值可填 0 至 99.99，最多两位小数。只执行命中的生产组，不派发测试组，不调用外数。'
+          : '只执行条件命中的生产组，不派发测试组，不调用外数。'" />
+      <dismissible-guidance v-else guide-id="designer.test-impact" heading="测试调用与写入说明" label="测试调用与写入说明">
         画布预览按当前依赖真实执行。若配置了外数、数据库、SFTP 或名单动作，将按实际配置调用或写入，并应用计费规则。
       </dismissible-guidance>
       <details class="test-settings"><summary>执行设置</summary><div
@@ -77,6 +81,9 @@
           :closable="false"
           show-icon
         />
+        <p v-if="isExperiment && result.groupCode" class="result-meta">
+          命中分组 {{ result.groupName || result.groupCode }}（{{ result.groupCode }}） · 执行规则 v{{ result.ruleVersion }}
+        </p>
         <el-tabs v-model="activeTab" class="result-tabs">
           <el-tab-pane label="本次输入" name="input">
             <pre class="result-pre">{{ lastInputText }}</pre>
@@ -139,6 +146,8 @@ import { markRaw } from 'vue'
 import { VideoPlay as ElIconVideoPlay } from '@element-plus/icons-vue'
 import { $emit } from '../../utils/gogocodeTransfer'
 import { executeRule, getRuleTestSchema } from '@/api/definition'
+import { getExperimentPreviewSchema, executeExperimentPreview } from '@/api/testRuns'
+import { offlineDefaults } from '@/views/test/testRunTools'
 import MonacoEditor from '@/components/MonacoEditor'
 import TraceTree from '@/components/common/TraceTree.vue'
 import DialogResizeHandle from '@/components/common/DialogResizeHandle.vue'
@@ -148,7 +157,7 @@ import { executionStatusLabel, executionStatusHint } from '@/utils/executionStat
 import { executionSourceKey, executionSourceLabel, requireExecutionIdentity } from '@/utils/ruleTestExecutionSource'
 
 /**
- * 九类设计器共用的试算窗口。调用方传入规则、项目和 executionSource。
+ * 九类设计器和分流实验共用的试算窗口。规则按 executionSource 试算，实验只接受离线配置预览。
  * 预览时提供 modelJsonProvider 读取最新画布，指定修订或发布快照时仅按该来源执行。
  * 字段编辑与 JSON 编辑共享 paramsJson，避免两套状态在切换输入方式时互相覆盖。
  */
@@ -221,7 +230,11 @@ export default {
     },
   },
   computed: {
-    invalidInput() { return Boolean(this.jsonError) || Object.keys(this.fieldErrors).length > 0 },
+    isExperiment() { return this.targetType === 'EXPERIMENT' },
+    invalidInput() {
+      return Boolean(this.jsonError) || Object.keys(this.fieldErrors).length > 0
+        || (this.isExperiment && (!this.resolvedIdentity?.modelDigest || !!this.schemaSourceError))
+    },
     inputRows() {
       let input
       try { input = inputObject(this.paramsJson) } catch { return [] }
@@ -391,7 +404,7 @@ export default {
       const definitionId = this.definitionId
       const source = this.executionSource ? { ...this.executionSource } : null
       try {
-        const response = await getRuleTestSchema({
+        const response = this.isExperiment ? await getExperimentPreviewSchema(this.modelJson) : await getRuleTestSchema({
           targetType: this.targetType || 'RULE',
           targetId: this.definitionId,
           projectId: Number(this.projectId) > 0 ? this.projectId : undefined,
@@ -403,8 +416,15 @@ export default {
         requireExecutionIdentity(schema?.executionIdentity, definitionId, source)
         this.resolvedIdentity = schema?.executionIdentity || null
         this.schemaFields = schemaFieldsToTestFields(schema?.inputs)
-        if (schema && schema.sampleParams)
+        if (this.isExperiment) {
+          if (this.resolvedIdentity?.sourceType !== 'PREVIEW' || !this.resolvedIdentity.modelDigest) {
+            throw new Error('未能核对当前分流配置，请重新打开测试')
+          }
+          this.resolvedTemplate = { ...schema.sampleParams, ...offlineDefaults(),
+            ...(this.modelJson.routingMode === 'RATIO' ? { __route_random: 0 } : {}) }
+        } else if (schema && schema.sampleParams) {
           this.resolvedTemplate = schema.sampleParamsJson || schema.sampleParams
+        }
         this.schemaDiagnostics =
           schema && Array.isArray(schema.diagnostics) ? schema.diagnostics : []
       } catch (e) {
@@ -456,6 +476,28 @@ export default {
         this.jsonError = 'JSON 格式错误：' + e.message
       }
     },
+    async previewExperiment(params) {
+      const modelDigest = this.resolvedIdentity.modelDigest
+      const { data } = await executeExperimentPreview({ experiment: this.modelJson, modelDigest, params }, this.requestTimeoutMs)
+      const result = data?.results?.[0]
+      if (result?.executionIdentity?.sourceType !== 'PREVIEW' || result.executionIdentity.modelDigest !== modelDigest) {
+        throw new Error('试算结果与当前分流配置不匹配，请重新打开测试')
+      }
+      return { ...result, groupCode: data.groupCode, groupName: data.groupName, ruleVersion: data.ruleVersion }
+    },
+    executeRuleInput(params, exact) {
+      const sourcePayload = this.executionSourcePayload()
+      this.testedModelJson = sourcePayload.modelJson || null
+      const payload = {
+        definitionId: this.definitionId,
+        projectId: Number(this.projectId) > 0 ? this.projectId : undefined,
+        ...sourcePayload,
+        params,
+      }
+      const wire = JSON.stringify(params) === stringifyExactJson(exact)
+        ? payload : stringifyExactJson({ ...payload, params: exact })
+      return executeRule(wire, this.requestTimeoutMs)
+    },
     /**
      * 固定本次输入和画布后提交试算。普通 JSON 往返会损失精度时改用精确序列化的请求文本。
      * 展示前复核请求序号、画布与服务端返回的执行身份。结果中的错误和追踪一并保留。
@@ -487,17 +529,7 @@ export default {
       this.lastInput = params
       this.lastInputText = this.paramsJson
       try {
-        const sourcePayload = this.executionSourcePayload()
-        this.testedModelJson = sourcePayload.modelJson || null
-        const payload = {
-            definitionId: this.definitionId,
-            projectId: Number(this.projectId) > 0 ? this.projectId : undefined,
-            ...sourcePayload,
-            params,
-          }
-        const wire = JSON.stringify(params) === stringifyExactJson(exact)
-          ? payload : stringifyExactJson({ ...payload, params: exact })
-        const res = await executeRule(wire, this.requestTimeoutMs)
+        const res = this.isExperiment ? await this.previewExperiment(exact) : await this.executeRuleInput(params, exact)
         if (requestId !== this.executionRequestId || context !== this.executionContextKey()) return
         const result = normalizeTestResult(res)
         requireExecutionIdentity(result.executionIdentity, definitionId, source)
@@ -556,7 +588,7 @@ export default {
       }
     },
     formatOutput(value) {
-      return formatTestOutput(value)
+      return this.isExperiment && value !== undefined ? stringifyExactJson(value, 2) : formatTestOutput(value)
     },
   },
   emits: ['update:visible', 'locate'],
@@ -567,6 +599,7 @@ export default {
 .designer-test-dialog {
   min-height: 340px;
 }
+.preview-notice { margin-bottom: 12px; }
 .test-settings { margin-bottom: 12px; }
 .test-settings summary { cursor: pointer; width: fit-content; }
 .test-settings[open] summary { margin-bottom: 8px; }

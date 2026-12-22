@@ -435,7 +435,7 @@ public class AiEngineMcp {
                 var data=pick(rule,"id projectId ruleCode modelType currentVersion publishedVersion scope status description");
                 data.put("name",rule.getRuleName()).put("type",rule.getModelType());
                 if(name.equals("release_review")) data.put("versionDiffers",!Objects.equals(rule.getCurrentVersion(),rule.getPublishedVersion()))
-                        .put("review","还需核查依赖、固定用例回归与审批状态");
+                        .put("review","还需核查依赖与审批状态，固定用例回归可选");
                 return data;
             }
             case "model_summary" -> {

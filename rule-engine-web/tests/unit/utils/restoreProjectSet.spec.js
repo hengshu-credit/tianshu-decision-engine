@@ -24,7 +24,16 @@ const cases = [{ id: 45, status: 1, scenarioName: '正常进件' }, { id: 46, st
 
 describe('项目合集恢复源发布状态', () => {
   beforeEach(() => { vi.resetAllMocks() })
-  it('仅对绑定修订执行所有启用用例，回归门禁通过后提交和审批', async () => {
+  it('默认直接提交已核对的草稿，不执行用例或读取回归报告', async () => {
+    getRuleRevision.mockResolvedValueOnce({ data: draft }).mockResolvedValueOnce({ data: { state: 'PUBLISHED' } })
+    listApiScenarios.mockResolvedValue({ data: cases })
+    await restorePublishedStep(step, vi.fn())
+    expect(listApiScenarios).not.toHaveBeenCalled()
+    expect(executeApiScenarioValidated).not.toHaveBeenCalled()
+    expect(checkRuleRegressionReports).not.toHaveBeenCalled()
+    expect(submitRuleRevision).toHaveBeenCalledWith('12', '20', expect.objectContaining({ expectedLockVersion: 3, expectedContentDigest: 'digest' }))
+  })
+  it('明确要求回归时仅对绑定修订执行启用用例，校验通过后提交和审批', async () => {
     getRuleRevision.mockResolvedValueOnce({ data: draft })
       .mockResolvedValueOnce({ data: { state: 'REVIEW', governanceRequestId: '31' } })
       .mockResolvedValueOnce({ data: { state: 'PUBLISHED' } })
@@ -33,7 +42,7 @@ describe('项目合集恢复源发布状态', () => {
     checkRuleRegressionReports.mockResolvedValue({ data: { allowed: true } })
     getGovernanceRequest.mockResolvedValue({ data: { request: { resourceType: 'RULE', resourceId: 12, status: 'PENDING' } } })
     approveGovernanceRequest.mockResolvedValue({ data: { status: 'APPROVED' } })
-    await restorePublishedStep(step, vi.fn())
+    await restorePublishedStep(step, vi.fn(), { runRegression: true })
     expect(executeApiScenarioValidated).toHaveBeenCalledTimes(1)
     expect(executeApiScenarioValidated).toHaveBeenCalledWith('12', {
       scenarioId: 45, executionSource: { sourceType: 'REVISION', sourceId: '20', lockVersion: '3' },
@@ -47,7 +56,7 @@ describe('项目合集恢复源发布状态', () => {
     expect(listApiScenarios).not.toHaveBeenCalled()
     listApiScenarios.mockResolvedValue({ data: cases })
     executeApiScenarioValidated.mockResolvedValue({ data: { execution: { success: true }, validation: { status: 'FAILED' } } })
-    await expect(restorePublishedStep(step, vi.fn())).rejects.toThrow('正常进件')
+    await expect(restorePublishedStep(step, vi.fn(), { runRegression: true })).rejects.toThrow('正常进件')
     expect(submitRuleRevision).not.toHaveBeenCalled()
     expect(approveGovernanceRequest).not.toHaveBeenCalled()
   })
@@ -56,13 +65,13 @@ describe('项目合集恢复源发布状态', () => {
     listApiScenarios.mockResolvedValueOnce({ data: [] })
     checkRuleRegressionReports.mockResolvedValue({ data: { allowed: true, requiredCount: 0 } })
     submitRuleRevision.mockRejectedValueOnce(new Error('测试提交边界'))
-    await expect(restorePublishedStep(step, vi.fn())).rejects.toThrow('测试提交边界')
+    await expect(restorePublishedStep(step, vi.fn(), { runRegression: true })).rejects.toThrow('测试提交边界')
     expect(executeApiScenarioValidated).not.toHaveBeenCalled()
     expect(submitRuleRevision).toHaveBeenCalledTimes(1)
     listApiScenarios.mockResolvedValueOnce({ data: [{ id: 8, status: 1, scenarioName: '查询' }] })
     executeApiScenarioValidated.mockResolvedValueOnce({ data: { execution: { success: false, errorMessage: '数据库连接失败' },
       validation: { status: 'FAILED', message: '与JSON预期快照不同' } } })
-    await expect(restorePublishedStep(step, vi.fn())).rejects.toThrow('规则 12 的固定用例「查询」未通过：数据库连接失败')
+    await expect(restorePublishedStep(step, vi.fn(), { runRegression: true })).rejects.toThrow('规则 12 的固定用例「查询」未通过：数据库连接失败')
     expect(submitRuleRevision).toHaveBeenCalledTimes(1)
   })
   it.each([review, approved])('提交或审批中断后续跑 $state，核对冻结摘要并完成发布', async revision => {

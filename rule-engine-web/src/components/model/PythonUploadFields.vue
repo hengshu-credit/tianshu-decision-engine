@@ -36,10 +36,10 @@
       <el-radio value="PAYLOAD">整个 JSON 对象</el-radio><el-radio value="PARAMETERS">按参数绑定</el-radio>
     </el-radio-group>
   </el-form-item>
-  <el-form-item label="验分用例" required>
+  <el-form-item label="验分用例">
     <el-input :model-value="form.warmupJson" type="textarea" :rows="3" aria-label="验分用例 JSON"
       placeholder='[{"input":{"age":30},"expected":{"score":60}}]' @update:model-value="update('warmupJson', $event)" />
-    <span class="python-form-hint">按业务基准填写输入与预期结果，供服务端在目标环境校验。</span>
+    <span class="python-form-hint">可选。留空时只加载模型并检查契约，填写后会在目标环境核对输入和预期结果。</span>
   </el-form-item>
   <el-form-item label="Worker 数">
     <el-input-number :model-value="form.workers" :min="1" :precision="0" :controls="false" placeholder="使用部署默认值"

@@ -521,7 +521,7 @@ describe('ModelList — 上传模型', () => {
     expect(payload.has('testParams')).toBe(false)
     expect(payload.has('onnxTaskType')).toBe(false)
     expect(wrapper.vm.uploadVisible).toBe(false)
-    expect(wrapper.vm.$router.push).toHaveBeenCalledWith({ path: '/model/9007199254740993', query: { testDraft: '9007199254740995' } })
+    expect(wrapper.vm.$router.push).toHaveBeenCalledWith({ path: '/model/9007199254740993' })
   })
 
   test('通用 ONNX 不填写图片任务即可上传，手动大类保留', async () => {
