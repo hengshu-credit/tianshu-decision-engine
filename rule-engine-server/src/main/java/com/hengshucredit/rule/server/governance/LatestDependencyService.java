@@ -1,9 +1,12 @@
 package com.hengshucredit.rule.server.governance;
 
+import com.hengshucredit.rule.core.function.FunctionParameterContract;
 import com.hengshucredit.rule.model.entity.GovernanceApprovalRequest;
 import com.hengshucredit.rule.model.entity.GovernedResource;
+import com.hengshucredit.rule.model.entity.GovernedResourceVersion;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.mapper.GovernanceDependencySnapshotMapper;
+import com.hengshucredit.rule.server.mapper.GovernanceDependencySnapshotMapper.ConsumerVersion;
 import com.hengshucredit.rule.server.mapper.GovernedResourceVersionMapper;
 import com.hengshucredit.rule.server.service.RuleLifecycleService;
 import jakarta.annotation.Resource;
@@ -12,7 +15,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 
-/** 只沿生产版本的动态引用传播。所有校验、运行制品和推送登记与生产指针共用审批事务。 */
+/** 沿业务版本引用传播变更。校验、运行制品和推送登记与发布共用审批事务。 */
 @Service
 public class LatestDependencyService {
     @Resource private GovernanceDependencySnapshotMapper dependencies;
@@ -21,11 +24,19 @@ public class LatestDependencyService {
     @Resource @Lazy private GovernanceDependencyService preflight;
     @Resource @Lazy private RuleLifecycleService rules;
 
-    private record Key(String type, Long id) {
-        static Key of(GovernedResource resource) { return new Key(resource.getResourceType(), resource.getResourceId()); }
+    private record Key(String type, Long id, Integer number) {
+        static Key of(ConsumerVersion version) { return new Key(version.type(), version.id(), version.number()); }
+
+        boolean matches(GovernancePreflightReport.ResolvedDependency ref, boolean latest) {
+            if (!type.equals(ref.targetResourceType()) || !id.equals(ref.targetResourceId())) return false;
+            if (ref.versionSelection() == null) return latest;
+            String source = ref.versionSelection().versionSource();
+            return ("BUSINESS_VERSION".equals(source) || "RULE_BINDING".equals(source))
+                    && Objects.equals(number, ref.targetVersionNo());
+        }
     }
 
-    /** 送审和审批均验证目标的上游不会回指任一下游，并检查现有调用方契约。 */
+    /** 手动切换不改变任何业务版本的内容，第一层只影响 LATEST。 */
     public void validateSelection(GovernanceApprovalRequest request, ResourceSnapshot snapshot) {
         var source = versions.selectById(request.getSourceVersionId());
         String type = request.getResourceType();
@@ -33,52 +44,147 @@ public class LatestDependencyService {
         if (!ResourceVersionLines.published(source) || !type.equals(source.getResourceType()) || !id.equals(source.getResourceId()))
             throw new IllegalArgumentException("所选生产版本已失效");
         if ("RULE".equals(type)) rules.checkLatestSelection(id, source.getDisplayVersion());
-        var consumers = orderedConsumers(type, id);
+        var consumers = orderedConsumers(type, id, null, true);
         if (consumers.isEmpty()) return;
-        var keys = new HashSet<Key>();
-        consumers.forEach(row -> keys.add(Key.of(row)));
         var adapter = adapters.require(type);
         var report = preflight.preflight(type, id, adapter.collectDependencies(snapshot), List.of());
-        for (var ref : report.dependencies()) {
-            if (ref.versionSelection() == null && keys.contains(new Key(ref.targetResourceType(), ref.targetResourceId())))
-                throw new IllegalArgumentException("切换最新版将形成循环引用，请先调整上下游配置");
+        checkCycles(consumers, report);
+        checkContract(type, adapter.loadEffective(id), snapshot);
+    }
+
+    /** 送审和审批时均以被覆盖业务版本为基准。覆盖生产版本还会影响跟随最新版的引用。 */
+    public void validateOverwrite(GovernedResourceVersion target, boolean latest, ResourceSnapshot candidate,
+                                  GovernancePreflightReport upstream) {
+        String type = target.getResourceType();
+        var consumers = orderedConsumers(type, target.getResourceId(), target.getDisplayVersion(), latest);
+        if (consumers.isEmpty()) return;
+        checkCycles(consumers, upstream);
+        checkContract(type, ResourceVersionLines.snapshot(target), candidate);
+        var affected = new Key(type, target.getResourceId(), target.getDisplayVersion());
+        var references = new ArrayList<DependencyVersionSelection>();
+        for (var consumer : consumers) {
+            for (var ref : validateConsumer(consumer).dependencies()) {
+                if (ref.versionSelection() != null && affected.matches(ref, latest))
+                    references.add(ref.versionSelection());
+            }
         }
-        var current = CanonicalJson.readMap(adapter.loadEffective(id).snapshotJson());
-        var candidate = CanonicalJson.readMap(snapshot.snapshotJson());
-        var contract = switch (type) {
+        checkReferencedFields(type, ResourceVersionLines.snapshot(target), candidate, references);
+    }
+
+    private void checkCycles(List<ConsumerVersion> consumers, GovernancePreflightReport upstream) {
+        for (var consumer : consumers) {
+            var key = Key.of(consumer);
+            if (upstream.dependencies().stream().anyMatch(ref -> key.matches(ref, consumer.latest())))
+                throw new IllegalArgumentException("发布将形成循环引用，请先调整上下游配置：" + label(consumer));
+        }
+    }
+
+    static void checkContract(String type, ResourceSnapshot previous, ResourceSnapshot replacement) {
+        var fields = switch (type) {
             case "VARIABLE" -> List.of("varType", "refObjectId");
             case "FUNCTION" -> List.of("returnType", "paramsJson");
             default -> List.<String>of();
         };
-        for (String field : contract) {
-            if (!Objects.equals(current.get(field), candidate.get(field)))
-                throw new IllegalArgumentException("所选版本会改变下游引用的字段类型或函数签名，请先调整依赖");
+        if (fields.isEmpty()) return;
+        var current = CanonicalJson.readMap(previous.snapshotJson());
+        var candidate = CanonicalJson.readMap(replacement.snapshotJson());
+        for (String field : fields) {
+            boolean compatible = "paramsJson".equals(field)
+                    ? FunctionParameterContract.parse(parameters(current.get(field))).equals(FunctionParameterContract.parse(parameters(candidate.get(field))))
+                    : Objects.equals(current.get(field), candidate.get(field));
+            if (!compatible)
+                throw new IllegalArgumentException("发布会改变下游引用的字段类型或函数签名，请先调整依赖");
         }
     }
 
-    /** 落库后按上游到下游的顺序复核真实配置，失败时整个审批事务回滚。 */
+    private static String parameters(Object value) {
+        return value == null || value instanceof String ? (String) value : CanonicalJson.write(value);
+    }
+
     public void refresh(GovernedResource resource, String actor, boolean switching) {
-        String type = resource.getResourceType();
-        if (switching && "RULE".equals(type))
+        if (switching && "RULE".equals(resource.getResourceType()))
             rules.refreshLatest(resource.getResourceId(), resource.getEffectiveVersionNo(), actor, true);
-        for (var consumer : orderedConsumers(type, resource.getResourceId())) {
-            String owner = consumer.getResourceType();
-            Long id = consumer.getResourceId();
-            var adapter = adapters.require(owner);
-            var version = versions.selectById(consumer.getEffectiveVersionId());
-            if (!ResourceVersionLines.published(version) || !owner.equals(version.getResourceType()) || !id.equals(version.getResourceId()))
-                throw new IllegalStateException("下游生产版本已变化，请刷新后重试");
-            var snapshot = ResourceVersionLines.snapshot(version);
-            var report = preflight.preflight(owner, id, adapter.collectDependencies(snapshot), adapter.validate(snapshot, "UPDATE"));
-            if (!report.valid()) throw new IllegalArgumentException("下游 " + owner + " #" + id + " 校验失败：" + report.errors().get(0).message());
-            if ("RULE".equals(owner)) rules.refreshLatest(id, consumer.getEffectiveVersionNo(), actor, false);
+        refreshConsumers(resource.getResourceType(), resource.getResourceId(), null, true, actor);
+    }
+
+    /** 重新解析刚写入的业务版本。后续失败会回滚快照、生产指针和推送登记。 */
+    public void refreshOverwrite(GovernedResourceVersion version, boolean latest, String actor) {
+        refreshConsumers(version.getResourceType(), version.getResourceId(), version.getDisplayVersion(), latest, actor);
+    }
+
+    private void refreshConsumers(String type, Long id, Integer number, boolean latest, String actor) {
+        for (var consumer : orderedConsumers(type, id, number, latest)) {
+            validateConsumer(consumer);
+            if ("RULE".equals(consumer.type())) {
+                if (consumer.latest()) rules.refreshLatest(consumer.id(), consumer.number(), actor, false);
+                else rules.validateBoundDependencies(consumer.id(), consumer.number());
+            }
         }
     }
 
-    /** 拓扑排序保证多条路径汇合时下游只刷新一次，且所有直接上游都已刷新。 */
-    List<GovernedResource> orderedConsumers(String type, Long id) {
-        Key root = new Key(type, id);
-        Map<Key, GovernedResource> resources = new LinkedHashMap<>();
+    /** 按引用的稳定字段 ID 校验，不能用同名字段替代，或将另一个版本的字段误作阻断项。 */
+    static void checkReferencedFields(String type, ResourceSnapshot before, ResourceSnapshot after,
+                                      List<DependencyVersionSelection> references) {
+        boolean model = "MODEL".equals(type);
+        if ((!model && !"DATA_OBJECT".equals(type)) || references.isEmpty()) return;
+        String collection = model ? "outputFields" : "fields";
+        var previous = fieldsById(before, collection);
+        var candidate = fieldsById(after, collection);
+        var required = new HashSet<Long>();
+        for (var reference : references) {
+            if ((model ? "MODEL" : "DATA_OBJECT_ROOT").equals(reference.refType())) required.addAll(previous.keySet());
+            else required.add(reference.refId());
+        }
+        if (!model) {
+            var children = new HashMap<Long, List<Long>>();
+            previous.forEach((id, field) -> {
+                if (field.get("parentFieldId") != null)
+                    children.computeIfAbsent(Long.valueOf(field.get("parentFieldId").toString()), ignored -> new ArrayList<>()).add(id);
+            });
+            var queue = new ArrayDeque<>(required);
+            while (!queue.isEmpty()) {
+                for (var id : children.getOrDefault(queue.remove(), List.of())) if (required.add(id)) queue.add(id);
+            }
+        }
+        var contract = model ? List.of("fieldType") : List.of("varType", "genericType", "parentFieldId", "refObjectId");
+        for (var id : required) {
+            var original = previous.get(id);
+            var replacement = candidate.get(id);
+            if (original == null || replacement == null || contract.stream().anyMatch(field ->
+                    !Objects.equals(Objects.toString(original.get(field), null), Objects.toString(replacement.get(field), null))))
+                throw new IllegalArgumentException("不能移除或改变下游指定版本所引用的字段契约，字段 ID：" + id);
+        }
+    }
+
+    private static Map<Long, Map<?, ?>> fieldsById(ResourceSnapshot snapshot, String collection) {
+        Map<Long, Map<?, ?>> result = new HashMap<>();
+        if (CanonicalJson.readMap(snapshot.snapshotJson()).get(collection) instanceof List<?> fields) {
+            for (var value : fields) {
+                if (value instanceof Map<?, ?> field && field.get("id") != null)
+                    result.put(Long.valueOf(field.get("id").toString()), field);
+            }
+        }
+        return result;
+    }
+
+    private GovernancePreflightReport validateConsumer(ConsumerVersion consumer) {
+        var version = versions.selectById(consumer.snapshotId());
+        if (!ResourceVersionLines.published(version) || !consumer.type().equals(version.getResourceType())
+                || !consumer.id().equals(version.getResourceId()) || !consumer.number().equals(version.getDisplayVersion()))
+            throw new IllegalStateException("下游业务版本已变化，请刷新后重试");
+        var adapter = adapters.require(consumer.type());
+        var snapshot = ResourceVersionLines.snapshot(version);
+        var report = preflight.preflight(consumer.type(), consumer.id(), adapter.collectDependencies(snapshot), adapter.validate(snapshot, "UPDATE"));
+        if (!report.valid()) throw new IllegalArgumentException("下游 " + label(consumer) + " 校验失败：" + report.errors().get(0).message());
+        return report;
+    }
+
+    private String label(ConsumerVersion row) { return row.type() + " #" + row.id() + " v" + row.number(); }
+
+    /** 按资源类型、主键和业务号去重，汇合路径只刷新一次。根节点业务号为空表示只移动最新版指针。 */
+    List<ConsumerVersion> orderedConsumers(String type, Long id, Integer number, boolean latest) {
+        Key root = new Key(type, id, number);
+        Map<Key, ConsumerVersion> resources = new LinkedHashMap<>();
         Map<Key, Set<Key>> edges = new LinkedHashMap<>();
         Map<Key, Integer> pending = new HashMap<>();
         var queue = new ArrayDeque<Key>();
@@ -87,14 +193,16 @@ public class LatestDependencyService {
             var key = queue.remove();
             var children = new LinkedHashSet<Key>();
             edges.put(key, children);
-            for (var consumer : dependencies.latestConsumers(key.type(), key.id())) {
+            boolean includeLatest = key.equals(root) ? latest : resources.get(key).latest();
+            for (var consumer : dependencies.consumers(key.type(), key.id(), key.number(), includeLatest)) {
                 var child = Key.of(consumer);
-                if (child.equals(root)) throw new IllegalArgumentException("最新版存在循环引用");
+                if (child.equals(root) || number == null && consumer.latest() && type.equals(child.type()) && id.equals(child.id()))
+                    throw new IllegalArgumentException("业务版本存在循环引用：" + label(consumer));
                 if (children.add(child)) pending.merge(child, 1, Integer::sum);
                 if (resources.putIfAbsent(child, consumer) == null) queue.add(child);
             }
         }
-        var ordered = new ArrayList<GovernedResource>();
+        var ordered = new ArrayList<ConsumerVersion>();
         queue.add(root);
         while (!queue.isEmpty()) {
             for (var child : edges.get(queue.remove())) {
@@ -104,7 +212,7 @@ public class LatestDependencyService {
                 }
             }
         }
-        if (ordered.size() != resources.size()) throw new IllegalArgumentException("下游最新版存在循环引用");
+        if (ordered.size() != resources.size()) throw new IllegalArgumentException("下游业务版本存在循环引用");
         return ordered;
     }
 }

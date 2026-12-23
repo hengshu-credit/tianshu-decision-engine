@@ -144,6 +144,32 @@ public class GovernanceApprovalServiceTest {
         Assert.assertEquals(Long.valueOf(3), service.resource.getEffectiveVersionId());
     }
 
+    @Test public void overwriteRefreshesTheCorrectBusinessLineEvenWhenItIsNotProduction() {
+        for (long target : List.of(1L, 3L)) {
+            var service = modelVersions();
+            var targets = new ArrayList<Long>();
+            ReflectionTestUtils.setField(service, "latestDependencies", new LatestDependencyService() {
+                @Override public void refreshOverwrite(GovernedResourceVersion version, boolean latest, String actor) {
+                    Assert.assertEquals(target == 3L, latest);
+                    targets.add(version.getDisplayVersion().longValue());
+                }
+                @Override public void refresh(GovernedResource resource, String actor, boolean switching) {
+                    Assert.fail("覆盖不能仅按最新版刷新");
+                }
+            });
+            var draft = service.createRestoreDraft("MODEL", 7L, 1L, "NEW", "owner");
+            service.saveDraftSnapshot(draft.getId(), "{\"id\":7,\"name\":\"updated\"}", "owner");
+            var submit = new GovernanceSubmitRequest();
+            submit.setPublishMode("OVERWRITE"); submit.setExpectedSnapshotDigest(service.request.getSnapshotDigest());
+            submit.setTargetVersionId(target); submit.setExpectedTargetSnapshotId(target);
+            service.submit(draft.getId(), submit, "owner");
+            Assert.assertTrue(targets.isEmpty());
+            service.approve(draft.getId(), new GovernanceReviewRequest(), "reviewer");
+            Assert.assertEquals(List.of(target), targets);
+            Assert.assertEquals(Long.valueOf(target == 3L ? 44L : 3L), service.resource.getEffectiveVersionId());
+        }
+    }
+
     @Test public void overwriteEditingDraftRequiresOwnerResourceAndExpectedDigest() {
         var service = modelVersions();
         var request = service.createRestoreDraft("MODEL", 7L, 1L, "NEW", "owner");

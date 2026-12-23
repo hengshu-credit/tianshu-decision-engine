@@ -1484,6 +1484,20 @@ public class RuleLifecycleService {
         publicationValidator.validateVersionGraph(candidate);
     }
 
+    /** 非生产规则仍可按绑定调用。用新上游重编译核对契约，不改写历史制品或切换生产指针。 */
+    public void validateBoundDependencies(Long definitionId, Integer businessVersion) {
+        var binding = versionBindingService.requireBusinessVersion(definitionId, businessVersion);
+        var target = versionBindingService.resolveSnapshot(definitionId, binding.getId());
+        RuleRevision revision = getRevision(definitionId, target.getRevisionId());
+        var report = preflightReport(definitionId, revision.getId());
+        if (!report.isValid()) throw new IllegalArgumentException("下游规则 #" + definitionId + " v" + businessVersion
+                + " 依赖校验失败" + (report.getErrors().isEmpty() ? "" : "：" + report.getErrors().get(0).getMessage()));
+        if (new com.hengshucredit.rule.server.artifact.RuleSchemaCompatibilityService().compare(
+                revision.getInputSchemaJson(), revision.getOutputSchemaJson(),
+                report.getInputSchemaJson(), report.getOutputSchemaJson()).hasBreakingChanges())
+            throw new IllegalArgumentException("上游变更会破坏下游规则 #" + definitionId + " v" + businessVersion + " 的字段契约");
+    }
+
     /** 在治理事务内更新当前运行制品及 SDK 推送，不为固定绑定生成新代次。 */
     @Transactional
     public void refreshLatest(Long definitionId, Integer businessVersion, String actor, boolean switching) {

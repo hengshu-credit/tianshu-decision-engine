@@ -24,7 +24,7 @@
           </div>
         </div>
         <p v-if="billing" class="version-help">恢复只生成配置草稿。提交时可选择是否设为最新版，余额、已用额度和历史账单保持不变。</p>
-        <p v-else class="version-help">{{ provider?.help || '新增版本默认设为最新版，取消勾选可保留当前指向。覆盖只更新指定版本，历史修订保留。最新版变更须审批，固定版本引用不随之切换。' }}</p>
+        <p v-else class="version-help">{{ provider?.help || '新增版本默认设为最新版，取消勾选可保留当前指向。覆盖发布会更新指定该业务版本的引用。单独切换最新版不改变指定版本的引用，历史快照保留。' }}</p>
         <template v-if="editing">
           <el-form label-width="100px" class="version-edit-form">
             <el-form-item label="变更说明"><el-input v-model="changeSummary" maxlength="500" placeholder="说明本次修改及原因" /></el-form-item>
@@ -32,6 +32,7 @@
               <el-radio-group v-model="publishMode"><el-radio value="NEW">新增版本</el-radio><el-radio value="OVERWRITE">覆盖指定版本</el-radio></el-radio-group>
               <latest-version-checkbox v-if="publishMode === 'NEW'" v-model="setLatest" :required="!workspace.latestVersionId" />
               <el-select v-if="publishMode === 'OVERWRITE'" v-model="targetVersionId" aria-label="覆盖目标版本"><el-option v-for="version in writableVersions" :key="version.versionId" :value="String(version.versionId)" :label="label(version)" /></el-select>
+              <p v-if="overwriteTarget" class="version-help">{{ overwriteImpact(overwriteTarget) }}</p>
             </el-form-item>
             <el-form-item v-for="field in editableFields" :key="field.key" :label="field.label" :error="editCodeIssue?.field === field.key ? editCodeIssue.message : ''"><el-input :model-value="String(editValue[field.key] ?? '')" :type="field.multiline ? 'textarea' : 'text'" :rows="field.multiline ? 3 : undefined" :aria-label="field.label" @update:model-value="editField(field.key, $event)" /></el-form-item>
             <el-collapse><el-collapse-item title="完整配置（结构与高级参数）" name="raw"><el-form-item label="版本内容" :error="editCodeIssue?.message"><MonacoEditor v-model:value="editJson" language="json" height="300px" aria-label="版本内容" :options="{ minimap: { enabled: false }, wordWrap: 'on' }" /></el-form-item></el-collapse-item></el-collapse>
@@ -92,7 +93,7 @@
 </template>
 <script>
 import LatestVersionCheckbox from './LatestVersionCheckbox.vue'
-import { newVersionMode, publicationConfirmation, submissionArgs } from '@/utils/versionPublication'
+import { newVersionMode, overwriteImpact, publicationConfirmation, submissionArgs } from '@/utils/versionPublication'
 import ResourceWorkspaceDrawer from './ResourceWorkspaceDrawer.vue'
 import { resourceCodeIssue } from '@/utils/reservedContentCode'
 import { getResourceVersions, getResourceVersionEvents, getVersionDeletionImpact, createVersionDraft, deleteResourceVersion, submitLatestVersion } from '@/api/resourceVersions'
@@ -154,6 +155,9 @@ export default {
       return (this.workspace.history || []).map(row => ({ ...row, head: heads.get(String(row.id)) || null }))
     },
     writableVersions() { return this.activeVersions.filter(row => !row.status || ['ACTIVE', 'ENABLED', 'PUBLISHED', '1'].includes(String(row.status))) },
+    overwriteTarget() {
+      return this.publishMode === 'OVERWRITE' && this.writableVersions.find(row => String(row.versionId) === this.targetVersionId)
+    },
     canSelectLatest() {
       return this.canSubmit && this.workspace.canSelectLatest && this.workspace.latestVersionId && this.currentVersion
         && String(this.currentVersion.id) !== String(this.workspace.latestVersionId)
@@ -180,6 +184,7 @@ export default {
   },
   beforeUnmount() { this.sequence++; this.contextGeneration++ },
   methods: {
+    overwriteImpact,
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     label(row) { return `v${row.version}${row.latest ? ' · 最新' : ''}${row.deleted ? ' · 已删除' : ''}` },
     versionLabel(row) { return row ? `v${row.versionNo} · 修订 ${row.revisionNo}` : '未选择版本' },
@@ -238,7 +243,7 @@ export default {
     async close(done) { if (this.busy) return; if (this.editing) { await this.cancelEdit(); if (this.editing) return } done() },
     async save() {
       if (this.busy || !this.canEdit) return
-      const target = this.publishMode === 'OVERWRITE' && this.writableVersions.find(row => String(row.versionId) === this.targetVersionId)
+      const target = this.overwriteTarget
       if (!this.currentDraft && this.publishMode === 'OVERWRITE' && !target) { this.$message.warning('请选择覆盖目标版本'); return }
       if (this.editCodeIssue) { this.$message.warning(this.editCodeIssue.message); return }
       try { const value = parseMetadataResponse(this.editJson); if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error() } catch { this.$message.error('版本内容必须是有效的 JSON 对象'); return }

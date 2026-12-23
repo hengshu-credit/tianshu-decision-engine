@@ -17,13 +17,27 @@ export default {
   computed: {
     identity() { return resourceVersionIdentity(this.item) },
     identityKey() { return this.identity ? `${this.identity.refType}:${this.identity.refId}:${this.identity.ownerId}` : '' },
-    selected() { return this.selection.versionMode === 'FIXED' ? this.versionKey(this.selection) : 'LATEST' },
+    // 下拉目录只返回每个业务号的头修订。展示当前记录，同时保留原始引用锚点，避免重复选项。
+    selectedEntry() {
+      const item = this.selection
+      if (item.versionSource !== 'BUSINESS_VERSION' || item.displayVersion == null || !item.versionOwnerId
+        || String(item.versionOwnerId) !== this.identity?.ownerId) return item
+      return this.versions.find(row => row.versionSource === 'BUSINESS_VERSION'
+        && String(row.versionOwnerId) === this.identity.ownerId
+        && String(row.displayVersion) === String(item.displayVersion)) || item
+    },
+    selected() { return this.selection.versionMode === 'FIXED' ? this.versionKey(this.selectedEntry) : 'LATEST' },
     production() { return this.versions.find(entry => entry.latest === true) },
     latest() { return this.production?.displayVersion ?? this.production?.version
       ?? (!this.loaded && this.item?.versionMode !== 'FIXED' ? pickerVersionNumber(this.item) : null) },
     latestLabel() { return this.latest != null ? `最新 · v${this.latest}` : '最新' },
     fallback() { return pickerVersionLabel(this.item) },
-    title() { return this.selected === 'LATEST' ? `跟随${this.latestLabel}` : `固定使用 ${this.versionLabel(this.selection)}` },
+    title() {
+      if (this.selected === 'LATEST') return `跟随${this.latestLabel}`
+      return this.selectedEntry.versionSource === 'BUSINESS_VERSION'
+        ? `${this.versionLabel(this.selectedEntry)}，跟随该版本的覆盖发布`
+        : `固定使用快照 ${this.versionLabel(this.selection)}`
+    },
   },
   watch: { identityKey() { this.requestNumber++; this.versions = []; this.loaded = false; this.loading = false } },
   beforeUnmount() { this.requestNumber++; this.$emit('loading', false) },

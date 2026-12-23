@@ -552,6 +552,8 @@ test('草稿新增与覆盖、取消切版、保存并切换、发布绑定请�
   await publish.getByText('覆盖已有版本', { exact: true }).click()
   await publish.getByText('选择覆盖版本', { exact: true }).click()
   await page.getByRole('option', { name: '版本 v1', exact: true }).click()
+  await expect(publish).toContainText('指定 v1 的引用将使用新修订')
+  await expect(publish).toContainText('固定快照保持不变')
   await publish.getByRole('textbox', { name: '变更说明' }).fill('调整额度')
   await publish.locator('[data-action="confirm-publish"]').click()
   await expect(page.getByRole('dialog', { name: '已提交发布审批', exact: true }))

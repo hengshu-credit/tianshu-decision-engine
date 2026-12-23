@@ -1543,13 +1543,19 @@ public class RuleModelService {
      */
     @Transactional
     public void publishReusingVersion(Long modelId, Integer businessVersion, String changeLog, String actor) {
+        publishReusingVersion(modelId, businessVersion, changeLog, actor, true);
+    }
+
+    /** 只有覆盖生产指向的版本才广播热加载。 */
+    @Transactional
+    public void publishReusingVersion(Long modelId, Integer businessVersion, String changeLog, String actor, boolean updateLatest) {
         RuleModelVersion anchor = listVersions(modelId).stream()
                 .filter(version -> java.util.Objects.equals(version.getDisplayVersion(), businessVersion)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("目标模型业务版本不存在"));
         RuleModelVersion source = getVersionWithContent(modelId, anchor.getVersion());
         // 先验证历史执行包的归属与摘要；修改后的内容另存不可变快照。
         modelVersionTests.executableModel(source);
-        publishWithBusinessVersion(modelId, changeLog, actor, businessVersion, true);
+        publishWithBusinessVersion(modelId, changeLog, actor, businessVersion, updateLatest);
     }
 
     /**

@@ -156,7 +156,10 @@ public class ModelGovernedResourceAdapter
             var source = governanceVersions.selectById(context.sourceVersionId());
             if (source == null || !"MODEL".equals(source.getResourceType()) || !applied.resourceId().equals(source.getResourceId()))
                 throw new IllegalArgumentException("模型恢复来源不匹配");
-            modelService.publishReusingVersion(applied.resourceId(), context.nextVersionNo(), "审批恢复 #" + context.requestId(), context.actor());
+            String summary = "审批恢复 #" + context.requestId();
+            if (context.isolatedPublication())
+                modelService.publishReusingVersion(applied.resourceId(), context.nextVersionNo(), summary, context.actor(), false);
+            else modelService.publishReusingVersion(applied.resourceId(), context.nextVersionNo(), summary, context.actor());
         } else if (context.isolatedPublication()) {
             modelService.publishIndependent(applied.resourceId(), "审批发布 #" + context.requestId(), context.actor());
         } else if (Set.of("ENABLE", "CREATE", "UPDATE", "RESTORE").contains(context.action())) {

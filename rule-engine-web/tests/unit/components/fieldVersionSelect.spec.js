@@ -36,6 +36,23 @@ describe('字段版本选择', () => {
     expect(pickerVersionLabel({ _refType: 'API_CONTEXT', id: '13' })).toBe('—')
     expect(pickerVersionLabel(item)).toBe('最新')
   })
+  it('按同一资源的业务号回显覆盖后的头修订，不改写引用锚点或固定快照', async () => {
+    const selection = { ...fixed, versionSource: 'BUSINESS_VERSION', displayVersion: 1 }
+    listFieldVersions.mockResolvedValueOnce({ data: [
+      { versionId: '51', versionOwnerId: '7', versionSource: 'BUSINESS_VERSION', displayVersion: 1, version: 4 },
+      { versionId: '52', versionOwnerId: '19', versionSource: 'BUSINESS_VERSION', displayVersion: 1, version: 6 },
+    ] })
+    const wrapper = shallowMount(FieldVersionSelect, { props: { item, selection } })
+    await wrapper.vm.load(true)
+    expect(wrapper.vm.selected).toBe('BUSINESS_VERSION:52')
+    expect(wrapper.vm.title).toContain('业务 v1 · 记录 6')
+    expect(selection.versionId).toBe('9007199254740993')
+    expect(wrapper.emitted('change')).toBeUndefined()
+    await wrapper.setProps({ selection: fixed })
+    expect(wrapper.vm.selected).toBe('9007199254740993')
+    expect(wrapper.vm.title).toContain('固定使用快照')
+    wrapper.unmount()
+  })
   it('再次打开下拉会读取新发布的版本', async () => {
     listFieldVersions.mockResolvedValueOnce({ data: [{ versionId: '11', version: 1 }] }).mockResolvedValueOnce({ data: [{ versionId: '12', version: 2 }, { versionId: '11', version: 1 }] })
     const wrapper = shallowMount(FieldVersionSelect, { props: { item } })

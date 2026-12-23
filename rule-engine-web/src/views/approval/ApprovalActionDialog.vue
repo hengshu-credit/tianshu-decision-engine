@@ -4,6 +4,7 @@
     <el-form label-position="top" @submit.prevent>
       <el-form-item label="审批单号">{{ request?.requestNo }}</el-form-item>
       <latest-version-checkbox v-if="action === 'submit' && canChooseLatest(request)" v-model="setLatest" :disabled="loading" />
+      <el-alert v-else-if="['submit', 'approve'].includes(action) && isOverwrite(request)" type="warning" :closable="false" :title="overwriteImpact()" />
       <el-alert v-else-if="request?.publishMode === 'NEW_FIXED'" type="info" :closable="false" title="新增独立版本，保留当前最新版及其引用" />
       <el-form-item :label="action === 'reject' ? '驳回原因' : '操作说明'" :required="action === 'reject'">
         <el-input v-model="comment" type="textarea" :rows="4" :disabled="loading"
@@ -19,7 +20,7 @@
 
 <script>
 import LatestVersionCheckbox from '@/components/common/LatestVersionCheckbox.vue'
-import { canChooseLatest, publicationOptions, submissionArgs } from '@/utils/versionPublication'
+import { canChooseLatest, isOverwrite, overwriteImpact, publicationOptions, submissionArgs } from '@/utils/versionPublication'
 import { ElMessage } from 'element-plus'
 import { approveGovernanceRequest, cancelGovernanceRequest, rejectGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
@@ -42,7 +43,7 @@ export default {
   },
   deactivated() { this.visible = false },
   methods: {
-    canChooseLatest,
+    canChooseLatest, isOverwrite, overwriteImpact,
     open(request, action) {
       if (this.loading) return
       this.request = request

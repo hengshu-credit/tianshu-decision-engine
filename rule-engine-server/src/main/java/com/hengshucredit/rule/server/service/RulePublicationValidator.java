@@ -15,6 +15,7 @@ import java.util.*;
 @Service
 public class RulePublicationValidator {
     @Resource private RuleVersionBindingMapper bindings;
+    @Resource private com.hengshucredit.rule.server.mapper.GovernanceDependencySnapshotMapper dependencies;
     @Resource private com.hengshucredit.rule.server.mapper.RulePublishedMapper published;
     @Resource private RuleDefinitionVersionMapper snapshots;
     @Resource private RuleRevisionMapper revisions;
@@ -64,17 +65,24 @@ public class RulePublicationValidator {
         Map<Long, RuleDefinitionVersion> history = loadSnapshots(active, true);
         var latest = productionBindings(active);
         Set<Long> affected = validateGraph(candidate, active, history, latest);
-        if (!affected.isEmpty()) {
-            RuleVersionBinding prior = "OVERWRITE".equals(candidate.getPublishMode())
-                    ? active.stream().filter(b -> Objects.equals(b.getId(), candidate.getTargetVersionId())).findFirst().orElse(null)
-                    : latest.get(candidate.getDefinitionId());
+        boolean overwrite = "OVERWRITE".equals(candidate.getPublishMode());
+        RuleVersionBinding production = latest.get(candidate.getDefinitionId());
+        RuleVersionBinding prior = overwrite
+                ? active.stream().filter(b -> Objects.equals(b.getId(), candidate.getTargetVersionId())
+                        && Objects.equals(b.getDefinitionId(), candidate.getDefinitionId())).findFirst().orElse(null)
+                : production;
+        // 规则图以外还有实验分组等消费者，同样需要核对被覆盖版本的输入输出契约。
+        boolean hasConsumers = overwrite && prior != null && dependencies != null
+                && !dependencies.consumers("RULE", candidate.getDefinitionId(), prior.getVersionNo(),
+                        production != null && production.getId().equals(prior.getId())).isEmpty();
+        if (!affected.isEmpty() || hasConsumers) {
             RuleDefinitionVersion old = prior == null ? null : history.get(prior.getSnapshotId());
             RuleRevision previous = old == null || old.getRevisionId() == null ? null : revisions.selectById(old.getRevisionId());
             if (previous == null || previous.getInputSchemaJson() == null || previous.getOutputSchemaJson() == null)
                 throw new IllegalStateException("存在调用方，但旧版本缺少可验证的字段契约，请先补全历史版本制品");
             if (new RuleSchemaCompatibilityService().compare(previous.getInputSchemaJson(), previous.getOutputSchemaJson(),
                     candidate.getInputSchemaJson(), candidate.getOutputSchemaJson()).hasBreakingChanges())
-                throw new IllegalStateException("发布会破坏调用方字段契约，请先调整依赖规则；受影响规则: " + affected);
+                throw new IllegalStateException("发布会破坏调用方字段契约，请先调整下游引用" + (affected.isEmpty() ? "" : "，受影响规则：" + affected));
         }
     }
 

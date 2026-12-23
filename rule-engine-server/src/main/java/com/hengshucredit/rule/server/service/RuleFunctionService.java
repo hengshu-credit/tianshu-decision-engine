@@ -435,7 +435,7 @@ public class RuleFunctionService {
         List<Map<String, Object>> consumers = current == null ? List.of() : lineageService.directReferenceConsumers("FUNCTION", current.getId());
         return new com.hengshucredit.rule.model.dto.FunctionSignatureImpact(current == null ? "尚未生效" : functionSignature(current),
                 functionSignature(proposed), changes, consumers,
-                "仅列出当前有权查看、可按稳定 ID 静态识别的消费者；动态脚本调用可能未列出。固定版本继续使用原快照；跟随最新版本的调用需重新检查参数并回归。修改说明或显示名称不改变签名。");
+                "仅列出当前有权查看、可按稳定 ID 静态识别的消费者；动态脚本调用可能未列出。指定业务版本的调用会跟随该版本的覆盖发布，固定快照不变。修改说明或显示名称不改变签名。");
     }
 
     /**

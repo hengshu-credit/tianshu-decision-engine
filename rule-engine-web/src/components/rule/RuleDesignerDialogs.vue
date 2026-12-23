@@ -16,6 +16,7 @@
         <el-select v-if="publishMode === 'OVERWRITE'" v-model="targetVersionId" placeholder="选择覆盖版本" aria-label="覆盖版本">
           <el-option v-for="version in choice.versions" :key="String(version.bindingId)" :value="String(version.bindingId)" :label="`版本 v${version.version}`" />
         </el-select>
+        <p v-if="publishMode === 'OVERWRITE' && targetVersionId" class="overwrite-impact">{{ impact }}</p>
         <el-input v-model="comment" type="textarea" placeholder="变更说明" aria-label="变更说明" />
       </template>
       <template v-else>
@@ -47,7 +48,7 @@
 
 <script>
 import LatestVersionCheckbox from '@/components/common/LatestVersionCheckbox.vue'
-import { newVersionMode } from '@/utils/versionPublication'
+import { newVersionMode, overwriteImpact } from '@/utils/versionPublication'
 /**
  * 承接 ruleDraftMixin.requestDesignerChoice，选择通过 resolve 事件返回。
  * saveMode 决定草稿如何保存，publishMode 决定审批后如何更新正式版本，两项独立选择。
@@ -59,6 +60,7 @@ export default {
   emits: ['resolve'],
   data: () => ({ setLatest: true, draftId: '', saveMode: 'NEW', publishMode: 'NEW', targetVersionId: '', comment: '' }),
   computed: {
+    impact() { return overwriteImpact(this.choice?.versions?.find(row => String(row.bindingId) === this.targetVersionId)) },
     hasLatest() {
       const versions = this.choice?.versions || []
       return versions.some(row => row.latest) || versions.length > 0 && !versions.some(row => 'latest' in row)
@@ -94,6 +96,7 @@ export default {
 
 <style scoped>
 p { color: var(--tianshu-text-primary); }
+.overwrite-impact { margin: 0 0 12px; line-height: 1.6; color: var(--tianshu-text-secondary); }
 .el-radio-group { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
 .el-select { width: 100%; margin-bottom: 16px; }
 </style>

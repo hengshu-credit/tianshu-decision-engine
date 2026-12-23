@@ -638,6 +638,10 @@ public class GovernanceApprovalService {
             var target = versionHead(resourceType, draft.getResourceId(), draft.getTargetVersionId());
             request.setBaseVersionId(target.getId()); request.setBaseVersionNo(target.getDisplayVersion());
         }
+        if ("REUSE".equals(restoreMode)) {
+            var head = versionHead(resourceType, draft.getResourceId(), draft.getSourceVersionId());
+            request.setExpectedTargetSnapshotId(head.getId());
+        }
         request.setRestoreMode(action == GovernanceAction.RESTORE ? restoreMode : null);
         request.setDraftSnapshotJson(normalized.snapshotJson());
         request.setSnapshotDigest(
@@ -1160,9 +1164,11 @@ public class GovernanceApprovalService {
             persistResource(resource);
         }
         bindDependencyVersion(requestId, version.getId());
-        if (!keepLatest && latestDependencies != null && ResourceVersionLines.published(version)
-                && request.getBaseVersionId() != null && ResourceVersionLines.canSelectLatest(request.getResourceType()))
-            latestDependencies.refresh(resource, actor, false);
+        if (latestDependencies != null && ResourceVersionLines.published(version)
+                && request.getBaseVersionId() != null && ResourceVersionLines.canSelectLatest(request.getResourceType())) {
+            if (reusedVersion != null) latestDependencies.refreshOverwrite(version, !keepLatest, actor);
+            else if (!keepLatest) latestDependencies.refresh(resource, actor, false);
+        }
         return completeApproval(request, review, actor, version, applied, appliedConsumer);
     }
 
@@ -1988,7 +1994,17 @@ public class GovernanceApprovalService {
         for (var issue : codeIssues(request, snapshot))
             issues.add(GovernanceIssue.error("RESERVED_CONTENT_CODE", issue.message(), request.getResourceType(),
                     request.getResourceId(), issue.path()));
-        if (impactService != null) {
+        boolean overwrite = "OVERWRITE".equals(request.getPublishMode()) || "REUSE".equals(request.getRestoreMode());
+        var target = overwrite ? versionHead(request.getResourceType(), request.getResourceId(),
+                "OVERWRITE".equals(request.getPublishMode()) ? request.getTargetVersionId() : request.getSourceVersionId()) : null;
+        var owner = overwrite ? findResource(request.getResourceType(), request.getResourceId()) : null;
+        boolean updatesLatest = target != null && owner != null && Objects.equals(target.getId(), owner.getEffectiveVersionId());
+        if (overwrite && (owner == null || !ResourceVersionLines.published(target)
+                || !Objects.equals(target.getId(), expectedOverwriteSnapshot(request))))
+            issues.add(GovernanceIssue.error("VERSION_TARGET_CHANGED", "覆盖目标已变化，请刷新后重新选择版本",
+                    request.getResourceType(), request.getResourceId(), "$"));
+        // 非生产版本应对照自身契约校验，不能拿生产投影的对象字段当作该版本的原字段。
+        if (impactService != null && (!overwrite || updatesLatest)) {
             issues.addAll(impactService.analyze(
                     request.getResourceType(),
                     request.getResourceId(),
@@ -1998,11 +2014,21 @@ public class GovernanceApprovalService {
         if ("SET_LATEST".equals(request.getPublishMode())) {
             latestDependencies.validateSelection(request, snapshot);
         }
-        return requireDependencyService().preflight(
+        var report = requireDependencyService().preflight(
                 request.getResourceType(), request.getResourceId(),
                 GovernanceAction.DELETE == normalizeAction(request.getAction())
                         ? List.of() : adapter.collectDependencies(snapshot),
                 issues);
+        if (report.valid() && overwrite && latestDependencies != null) {
+            try {
+                latestDependencies.validateOverwrite(target, updatesLatest, snapshot, report);
+            } catch (IllegalArgumentException | IllegalStateException incompatible) {
+                var error = GovernanceIssue.error("VERSION_DOWNSTREAM_INVALID", incompatible.getMessage(),
+                        request.getResourceType(), request.getResourceId(), "$");
+                return new GovernancePreflightReport(false, List.of(error), report.warnings(), report.dependencies(), report.dependencyDigest());
+            }
+        }
+        return report;
     }
 
     /**
@@ -2289,6 +2315,12 @@ public class GovernanceApprovalService {
                         versionHead(request.getResourceType(), request.getResourceId(), request.getTargetVersionId()).getId());
             } catch (IllegalArgumentException deleted) { return true; }
         }
+        if ("REUSE".equals(request.getRestoreMode())) {
+            try {
+                var head = versionHead(request.getResourceType(), request.getResourceId(), request.getSourceVersionId());
+                if (!Objects.equals(head.getId(), expectedOverwriteSnapshot(request))) return true;
+            } catch (IllegalArgumentException deleted) { return true; }
+        }
         if (isCreateRequest(request)) {
             return resource != null;
         }
@@ -2443,6 +2475,13 @@ public class GovernanceApprovalService {
      */
     private void requireProductionChange(GovernanceApprovalRequest request, ResourceSnapshot candidate, GovernedResource resource) {
         if (!"SET_LATEST".equals(request.getPublishMode()) && matchesProduction(request, candidate, resource)) throw noProductionChange();
+    }
+
+    /** 旧恢复单只记录来源修订，仅在它仍是业务版本头时继续审批。 */
+    private Long expectedOverwriteSnapshot(GovernanceApprovalRequest request) {
+        if ("REUSE".equals(request.getRestoreMode()) && request.getExpectedTargetSnapshotId() == null)
+            return request.getSourceVersionId();
+        return request.getExpectedTargetSnapshotId();
     }
 
     private void requireExistingLatest(GovernedResource resource) {
