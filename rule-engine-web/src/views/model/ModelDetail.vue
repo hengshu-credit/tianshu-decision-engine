@@ -247,6 +247,17 @@
               </div>
             </template>
           </el-table-column>
+          <el-table-column v-if="hasExternalInputs" label="外数接口版本" min-width="190">
+            <template #default="{ row }">
+              <template v-if="inputApiId(row)">
+                <field-version-select v-if="row._editing" :item="{ _refType: 'EXTERNAL_API', _varId: inputApiId(row) }"
+                  :selection="inputApiSelection(row)" :disabled="row._saving"
+                  @loading="row._apiVersionLoading = $event" @change="selectInputApiVersion(row, $event)" />
+                <span v-else>{{ inputApiVersionLabel(row) }}</span>
+              </template>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="默认值" min-width="230">
             <template v-slot:header>
               <span>默认值</span>
@@ -925,8 +936,11 @@ import { getWorkspaceDraft, submitGovernanceRequest } from '@/api/governance'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { getResourceVersions } from '@/api/resourceVersions'
+import { getFieldVersion } from '@/api/fieldPickerVersion'
+import { resourceVersionIdentity } from '@/utils/resourceVersion'
 import { canChoosePublishTarget, saveDetailVersion, savedDetailVersion } from '@/utils/detailVersionDraft'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
+import FieldVersionSelect from '@/components/common/FieldVersionSelect.vue'
 import { versionDisplayLabel } from '@/utils/versionRestore'
 import ResourcePicker from '@/components/common/ResourcePicker.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
@@ -1010,6 +1024,7 @@ export default {
       replaceImpactToken: '',
       /** refType:id -> 字段对象映射（从变量管理/模型管理加载） */
       varMap: {},
+      variableVersionApis: {},
       /** VarPicker 分层下拉选项（普通变量 / 常量 / 数据对象字段 / 模型） */
       varPickerGroups: [
         { label: '普通变量', options: [] },
@@ -1075,7 +1090,7 @@ export default {
     }
   },
   components: { SftpDialog, ResourceTestCases, DismissibleGuidance,
-    DetailVersionSelect,
+    DetailVersionSelect, FieldVersionSelect,
     ResourcePicker,
     OperandPicker,
     OperandValueDisplay,
@@ -1234,6 +1249,7 @@ export default {
       }
       return labels[this.testParamSource] || labels.DEFAULTS
     },
+    hasExternalInputs() { return (this.model.inputFields || []).some(row => this.inputApiId(row)) },
     inputFieldsTotal() {
       return this.model && this.model.inputFields
         ? this.model.inputFields.length
@@ -1482,7 +1498,65 @@ export default {
         return null
       }
     },
+    async loadVariableVersionApi(operand) {
+      if (operand?.refType !== 'VARIABLE' || operand.versionMode !== 'FIXED'
+        || operand.versionSource !== 'BUSINESS_VERSION' || !operand.versionId) return
+      const identity = resourceVersionIdentity(operand)
+      if (!identity) return
+      const key = identity.refId + ':' + operand.versionId
+      const catalog = this.variableVersionApis
+      if (Object.hasOwn(catalog, key)) return
+      catalog[key] = null
+      try {
+        const { data } = await getFieldVersion(identity, operand.versionId, operand.versionSource)
+        if (String(data.refId) !== identity.refId || data.refType !== 'VARIABLE'
+          || String(data.versionId) !== String(operand.versionId) || data.versionSource !== 'BUSINESS_VERSION') {
+          throw new Error('返回的变量版本与所选业务版本不一致')
+        }
+        catalog[key] = data.varSource === 'API' ? data.externalApiId : null
+      } catch (error) {
+        delete catalog[key]
+        if (!isRequestErrorNotified(error)) this.$message.error(error.message || '输入变量的外数版本读取失败')
+      }
+    },
+    inputApiId(row) {
+      const operand = row.sourceOperand
+      if (!operand || operand.refType !== 'VARIABLE') return null
+      if (operand.versionMode === 'FIXED') {
+        if (operand.versionSource !== 'BUSINESS_VERSION') return null
+        return this.variableVersionApis[operand.refId + ':' + operand.versionId] || operand.externalApiVersion?.refId
+      }
+      const variable = this.varPickerOptions.find(item => item.refType === 'VARIABLE' && String(item._varId) === String(operand.refId))?.varObj
+      if (variable?.varSource === 'API') return this.parseOperand(variable.sourceConfig)?.apiConfigId || null
+      return variable ? null : operand.externalApiVersion?.refId
+    },
+    inputApiSelection(row) {
+      const selected = row.sourceOperand?.externalApiVersion
+      return selected ? { ...selected, versionOwnerId: String(selected.refId) } : {}
+    },
+    inputApiVersionLabel(row) {
+      const selection = row.sourceOperand?.externalApiVersion
+      if (!selection || selection.versionMode === 'LATEST') return '最新版'
+      return String(selection.refId) === String(this.inputApiId(row)) && selection.displayVersion
+        ? '指定业务版本 v' + selection.displayVersion : '请重新核对外数接口版本'
+    },
+    selectInputApiVersion(row, selection) {
+      const id = this.inputApiId(row)
+      if (!id || !row._editing || this.versionLocked || String(id) !== String(selection.versionOwnerId)) return
+      const reference = { refType: 'EXTERNAL_API', refId: id, versionMode: selection.versionMode }
+      if (selection.versionMode === 'FIXED') {
+        if (selection.versionSource !== 'BUSINESS_VERSION' || !selection.versionId) return
+        Object.assign(reference, { versionSource: 'BUSINESS_VERSION', versionId: selection.versionId, displayVersion: selection.displayVersion })
+      }
+      row.sourceOperand = { ...row.sourceOperand, externalApiVersion: reference }
+    },
     onFieldOperandSelect(row, field, operand) {
+      if (field === 'sourceOperand') this.loadVariableVersionApi(operand)
+      if (field === 'sourceOperand' && operand?.refType === 'VARIABLE'
+        && String(operand.versionId ?? '') === String(row.sourceOperand?.versionId ?? '')
+        && String(row.sourceOperand?.refId) === String(operand.refId) && row.sourceOperand?.externalApiVersion) {
+        operand = { ...operand, externalApiVersion: row.sourceOperand.externalApiVersion }
+      }
       row[field] = operand || null
       if (field === 'defaultOperand') {
         row['defaultValue'] =
@@ -1622,6 +1696,7 @@ export default {
           const sourceOperand = this.parseOperand(f.sourceOperand) || operandFromReferenceFields({ ...f, valueType: f.fieldType }, 'scriptName', 'varId', 'refType')
           if (sourceOperand && !sourceOperand.valueType) sourceOperand.valueType = f.fieldType || ''
           f['sourceOperand'] = sourceOperand
+          this.loadVariableVersionApi(sourceOperand)
           f['defaultOperand'] = this.parseOperand(f.defaultOperand) || (f.defaultValue ? createLiteralOperand(f.defaultValue, f.fieldType) : null)
         })
       }
@@ -1637,7 +1712,7 @@ export default {
       if (model === this.model) this.normalizeFieldPages()
     },
     modelFingerprint(model) {
-      return JSON.stringify(model, (key, value) => ['_editing', '_saving', '_origin'].includes(key) ? undefined : value)
+      return JSON.stringify(model, (key, value) => ['_editing', '_saving', '_origin', '_apiVersionLoading'].includes(key) ? undefined : value)
     },
     applyModelVersionDraft(draft, choice) {
       const selected = savedDetailVersion(this.detailVersion, draft, choice)
@@ -1658,6 +1733,7 @@ export default {
     },
     async saveSelectedModel(withFiles = false, choice) {
       if (this.versionLocked || this.modelSaving || this.modelPublishing) return
+      if (this.model.inputFields?.some(row => row._apiVersionLoading)) { this.$message.warning('请等待外数接口版本加载完成'); return }
       if (!withFiles && !this.versionFieldsChanged) { this.$message.info('模型字段未修改，无需保存'); return }
       if (this.versionFilesDirty && !withFiles) { this.$message.warning('请点击顶部保存，一并保存模型字段和文件'); return }
       this.modelSaving = true
@@ -1682,6 +1758,7 @@ export default {
       await this.$refs.modelPreflight?.runCheck?.()
     },
     async saveModelDraft() {
+      if (this.model.inputFields?.some(row => row._apiVersionLoading)) { this.$message.warning('请等待外数接口版本加载完成'); return }
       if (this.versionLocked) return
       if (this.filesDirty) { await this.filesEditor()?.save(); return }
       if (this.detailVersion) return this.saveSelectedModel()
@@ -1689,7 +1766,7 @@ export default {
       this.modelSaving = true
       try {
         const snapshot = JSON.parse(JSON.stringify(this.model))
-        ;(snapshot.inputFields || []).forEach(field => { delete field._editing; delete field._origin; delete field._saving })
+        ;(snapshot.inputFields || []).forEach(field => { delete field._apiVersionLoading; delete field._editing; delete field._origin; delete field._saving })
         ;(snapshot.outputFields || []).forEach(field => { delete field._editing; delete field._origin; delete field._saving })
         const response = await api.updateModel(snapshot)
         await completeResourceChange(this, response, () => this.load())
@@ -1732,6 +1809,7 @@ export default {
       }
     },
     async load() {
+      this.variableVersionApis = {}
       const id = this.$route.params.id
       if (!id) return
       this.loading = true
@@ -1992,6 +2070,7 @@ export default {
     // ========== 输入字段编辑 ==========
     editInputField(row) {
       if (this.versionLocked) return
+      this.loadVariableVersionApi(row.sourceOperand)
       if (this.model.inputFields) {
         this.model.inputFields.forEach((f) => {
           if (f !== row) f['_editing'] = false
@@ -2009,6 +2088,7 @@ export default {
       }
     },
     async saveInputField(row, index) {
+      if (row._apiVersionLoading) { this.$message.warning('请等待外数接口版本加载完成'); return }
       if (this.detailVersion) return this.saveSelectedModel()
       row['_saving'] = true
       try {

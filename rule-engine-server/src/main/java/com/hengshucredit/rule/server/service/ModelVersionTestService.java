@@ -121,6 +121,8 @@ public class ModelVersionTestService {
         List<Long> apiIds = closure.getDependencies().stream()
                 .filter(dependency -> ("BINDING:EXTERNAL_API:" + dependency.getResourceId()).equals(dependency.getComponentId()))
                 .map(ArtifactDependency::getResourceId).distinct().sorted().toList();
+        var selections = externalBindings == null || apiIds.isEmpty() ? Map.<Long, ModelApiSelection>of()
+                : externalBindings.selections(model);
         for (ArtifactDependency dependency : closure.getDependencies()) {
             Map<String, Object> metadata = new LinkedHashMap<>(dependency.getMetadata());
             metadata.put("resourceType", dependency.getResourceType());
@@ -129,7 +131,7 @@ public class ModelVersionTestService {
             metadata.put("version", dependency.getVersion());
             metadata.put("embeddingMode", dependency.getEmbeddingMode());
             if (!apiIds.isEmpty() && "MODEL".equals(dependency.getResourceType())
-                    && model.getId().equals(dependency.getResourceId())) metadata.put("frozenExternalApiIds", apiIds);
+                    && model.getId().equals(dependency.getResourceId())) metadata.put("externalApiIds", apiIds);
             dependency.addTo(pack, metadata);
             if ("MODEL".equals(dependency.getResourceType()) && !model.getId().equals(dependency.getResourceId())
                     && !metadata.containsKey("configurationDigest")) {
@@ -153,7 +155,9 @@ public class ModelVersionTestService {
             }
             try {
                 if (pack.getComponent(ModelApiBindingComponent.path(apiId)) != null) continue;
-                JSONObject descriptor = externalBindings.capture(apiId, model.getProjectId());
+                // 留存发布时实际解析到的版本供审计/回放，日常执行重新解析业务选择。
+                JSONObject descriptor = externalBindings.capture(selections.getOrDefault(apiId,
+                        new ModelApiSelection(apiId, null)), model.getProjectId());
                 ModelApiBindingComponent.add(pack, apiId, descriptor);
             } catch (IllegalArgumentException error) {
                 unavailable.add("无法冻结外数接口 " + apiId + "：" + error.getMessage());

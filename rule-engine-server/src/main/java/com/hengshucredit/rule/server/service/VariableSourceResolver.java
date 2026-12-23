@@ -296,6 +296,13 @@ public class VariableSourceResolver {
             models.removeIf(model -> java.util.Objects.equals(model.getId(), explicitModel.getId()));
             models.add(explicitModel);
         }
+        try (var inputs = openModelInputs(variables, models, effectiveOptions)) {
+            return resolveCurrentSources(projectId, variables, models, resolvedParams, effectiveOptions);
+        }
+    }
+
+    private Map<String, Object> resolveCurrentSources(Long projectId, List<RuleVariable> variables, List<RuleModel> models,
+            Map<String, Object> resolvedParams, VariableResolveOptions effectiveOptions) {
         Set<String> requiredScriptNames = expandRequiredScriptNames(effectiveOptions.getRequiredScriptNames(),
                 variables, models, effectiveOptions.isRequiredNamesUpstreamOnly(), effectiveOptions);
         VariableResolutionInvocationCache invocationCache = effectiveOptions.getInvocationCache();
@@ -381,19 +388,47 @@ public class VariableSourceResolver {
      */
     private FrozenExternalApiScope openModelInputs(List<RuleVariable> variables, List<RuleModel> models, VariableResolveOptions options) {
         var runtime = options.getRuntimeSnapshot();
-        if (runtime == null || runtime.getFrozenModelApis().isEmpty() || models.isEmpty()) return null;
-        Set<String> names = options.getRequiredScriptNames();
-        if (names != null) {
-            names = expandRequiredScriptNames(names, variables, models, options.isRequiredNamesUpstreamOnly(), options,
-                    runtime.getFrozenModelApis());
-        }
-        var ids = new ArrayList<Long>();
+        if (models.isEmpty() || modelExternalBindings == null) return null;
+        var byId = new LinkedHashMap<Long, RuleVariable>();
+        for (var variable : variables) if (variable != null && variable.getId() != null) byId.put(variable.getId(), variable);
+        var planned = new java.util.HashSet<Long>();
+        var byModel = new LinkedHashMap<Long, Map<Long, ModelApiSelection>>();
         for (var model : models) {
-            if (model != null && model.getId() != null && model.getModelCode() != null
-                    && (names == null || isModelRequired(model.getModelCode(), names))) ids.add(model.getId());
+            if (model == null || model.getId() == null) continue;
+            if (runtime != null) planned.addAll(runtime.modelExternalApis(model.getId()));
+            else if (!options.isOfflineReplay()) {
+                var choices = modelExternalBindings.selections(model, byId::get);
+                byModel.put(model.getId(), choices);
+                planned.addAll(choices.keySet());
+            }
         }
-        var bindings = runtime.getFrozenModelApisFor(ids);
-        return bindings.isEmpty() ? null : modelExternalBindings.open(bindings, options.getExecutionProjectId());
+        if (planned.isEmpty()) return null;
+        var names = options.getRequiredScriptNames();
+        if (names != null)
+            names = expandRequiredScriptNames(names, variables, models, options.isRequiredNamesUpstreamOnly(), options, planned);
+        var ids = new ArrayList<Long>();
+        Map<Long, ModelApiSelection> selections = new LinkedHashMap<>();
+        for (var model : models) {
+            if (model == null || model.getId() == null || model.getModelCode() == null
+                    || names != null && !isModelRequired(model.getModelCode(), names)) continue;
+            ids.add(model.getId());
+            if (options.isOfflineReplay()) continue;
+            var explicit = runtime == null ? byModel.get(model.getId()) : modelExternalBindings.selections(model, byId::get);
+            if (runtime == null) {
+                explicit.values().forEach(choice -> ModelApiSelection.merge(selections, choice));
+            } else {
+                var apiIds = runtime.modelExternalApis(model.getId());
+                if (!apiIds.containsAll(explicit.keySet())) throw new IllegalArgumentException("模型外数选择与已发布的接口清单不一致");
+                for (Long apiId : apiIds) ModelApiSelection.merge(selections,
+                        explicit.getOrDefault(apiId, new ModelApiSelection(apiId, null)));
+            }
+        }
+        if (options.isOfflineReplay()) {
+            if (runtime == null) return null;
+            var evidence = runtime.getFrozenModelApisFor(ids);
+            return evidence.isEmpty() ? null : modelExternalBindings.open(evidence, options.getExecutionProjectId());
+        }
+        return selections.isEmpty() ? null : modelExternalBindings.openLive(selections, options.getExecutionProjectId());
     }
 
     /**
@@ -1519,7 +1554,7 @@ public class VariableSourceResolver {
     private Set<String> expandRequiredScriptNames(Set<String> initial, List<RuleVariable> variables,
                                                    List<RuleModel> models, boolean upstreamOnly,
                                                    VariableResolveOptions options) {
-        return expandRequiredScriptNames(initial, variables, models, upstreamOnly, options, Map.of());
+        return expandRequiredScriptNames(initial, variables, models, upstreamOnly, options, Set.of());
     }
 
     /**
@@ -1530,12 +1565,12 @@ public class VariableSourceResolver {
      * @param models 当前范围内的模型集合
      * @param upstreamOnly 是否上游仅
      * @param options 控制本次取值范围、来源和调用缓存的选项
-     * @param planningBindings 计划绑定关系
+     * @param deferredApis 在模型范围确定后再按业务版本展开的接口
      * @return 包含上游依赖的脚本字段名集合
      */
     private Set<String> expandRequiredScriptNames(Set<String> initial, List<RuleVariable> variables,
                                                   List<RuleModel> models, boolean upstreamOnly, VariableResolveOptions options,
-                                                  Map<Long, JSONObject> planningBindings) {
+                                                  Set<Long> deferredApis) {
         Map<String, RuleVariable> variableMap = new LinkedHashMap<>();
         for (RuleVariable variable : variables) {
             String scriptName = resolveScriptName(variable);
@@ -1563,12 +1598,10 @@ public class VariableSourceResolver {
             RuleVariable variable = variableMap.get(name);
             if (variable != null) {
                 Set<String> dependencies;
-                var binding = !planningBindings.isEmpty() && "API".equals(variable.getVarSource())
-                        ? planningBindings.get(longValue(parseJsonMap(variable.getSourceConfig()).get("apiConfigId"))) : null;
-                if (binding != null) {
-                    // 先定位实际需要的模型，不能为了构造模型输入计划读取已经变更的实时 API。
+                if (!deferredApis.isEmpty() && "API".equals(variable.getVarSource())
+                        && deferredApis.contains(longValue(parseJsonMap(variable.getSourceConfig()).get("apiConfigId")))) {
+                    // 先定位本次使用的模型，再在已解析的接口作用域内展开实际请求字段。
                     dependencies = new LinkedHashSet<>();
-                    binding.getJSONObject("paths").values().forEach(path -> dependencies.add(String.valueOf(path)));
                     collectApiOperandDependencies(parseJsonMap(variable.getSourceConfig()).get("requestOverrides"),
                             options.getDerivedReferencePaths(), dependencies);
                 } else {

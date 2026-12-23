@@ -1,6 +1,9 @@
 package com.hengshucredit.rule.server.governance;
 
+import com.alibaba.fastjson.JSON;
 import com.hengshucredit.rule.core.function.FunctionParameterContract;
+import com.hengshucredit.rule.model.entity.RuleModel;
+import com.hengshucredit.rule.server.service.ModelExternalBindings;
 import com.hengshucredit.rule.model.entity.GovernanceApprovalRequest;
 import com.hengshucredit.rule.model.entity.GovernedResource;
 import com.hengshucredit.rule.model.entity.GovernedResourceVersion;
@@ -23,6 +26,7 @@ public class LatestDependencyService {
     @Resource @Lazy private GovernedResourceAdapterRegistry adapters;
     @Resource @Lazy private GovernanceDependencyService preflight;
     @Resource @Lazy private RuleLifecycleService rules;
+    @Resource @Lazy private ModelExternalBindings modelApis;
 
     private record Key(String type, Long id, Integer number) {
         static Key of(ConsumerVersion version) { return new Key(version.type(), version.id(), version.number()); }
@@ -50,6 +54,7 @@ public class LatestDependencyService {
         var report = preflight.preflight(type, id, adapter.collectDependencies(snapshot), List.of());
         checkCycles(consumers, report);
         checkContract(type, adapter.loadEffective(id), snapshot);
+        if ("EXTERNAL_API".equals(type)) checkModelApis(consumers, id, null, true, snapshot);
     }
 
     /** 送审和审批时均以被覆盖业务版本为基准。覆盖生产版本还会影响跟随最新版的引用。 */
@@ -60,6 +65,7 @@ public class LatestDependencyService {
         if (consumers.isEmpty()) return;
         checkCycles(consumers, upstream);
         checkContract(type, ResourceVersionLines.snapshot(target), candidate);
+        if ("EXTERNAL_API".equals(type)) checkModelApis(consumers, target.getResourceId(), target.getId(), latest, candidate);
         var affected = new Key(type, target.getResourceId(), target.getDisplayVersion());
         var references = new ArrayList<DependencyVersionSelection>();
         for (var consumer : consumers) {
@@ -69,6 +75,23 @@ public class LatestDependencyService {
             }
         }
         checkReferencedFields(type, ResourceVersionLines.snapshot(target), candidate, references);
+    }
+
+    /** 新增并设为最新版时，只有跟随生产指针的外数引用使用候选配置。 */
+    public void validateNewApi(Long id, ResourceSnapshot candidate, GovernancePreflightReport upstream) {
+        var consumers = orderedConsumers("EXTERNAL_API", id, null, true);
+        checkCycles(consumers, upstream);
+        checkModelApis(consumers, id, null, true, candidate);
+    }
+
+    private void checkModelApis(List<ConsumerVersion> consumers, Long apiId, Long overwriteId, boolean latest,
+                                ResourceSnapshot candidate) {
+        for (var consumer : consumers) {
+            if (!"MODEL".equals(consumer.type())) continue;
+            var version = consumerVersion(consumer);
+            var model = JSON.parseObject(version.getSnapshotJson(), RuleModel.class);
+            modelApis.validateReplacement(model, apiId, overwriteId, latest, candidate);
+        }
     }
 
     private void checkCycles(List<ConsumerVersion> consumers, GovernancePreflightReport upstream) {
@@ -167,13 +190,17 @@ public class LatestDependencyService {
         return result;
     }
 
-    private GovernancePreflightReport validateConsumer(ConsumerVersion consumer) {
+    private GovernedResourceVersion consumerVersion(ConsumerVersion consumer) {
         var version = versions.selectById(consumer.snapshotId());
         if (!ResourceVersionLines.published(version) || !consumer.type().equals(version.getResourceType())
                 || !consumer.id().equals(version.getResourceId()) || !consumer.number().equals(version.getDisplayVersion()))
             throw new IllegalStateException("下游业务版本已变化，请刷新后重试");
+        return version;
+    }
+
+    private GovernancePreflightReport validateConsumer(ConsumerVersion consumer) {
         var adapter = adapters.require(consumer.type());
-        var snapshot = ResourceVersionLines.snapshot(version);
+        var snapshot = ResourceVersionLines.snapshot(consumerVersion(consumer));
         var report = preflight.preflight(consumer.type(), consumer.id(), adapter.collectDependencies(snapshot), adapter.validate(snapshot, "UPDATE"));
         if (!report.valid()) throw new IllegalArgumentException("下游 " + label(consumer) + " 校验失败：" + report.errors().get(0).message());
         return report;

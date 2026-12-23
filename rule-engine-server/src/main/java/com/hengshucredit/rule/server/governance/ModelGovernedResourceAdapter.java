@@ -1,7 +1,7 @@
 package com.hengshucredit.rule.server.governance;
 
 import com.hengshucredit.rule.server.service.ModelFileStore;
-
+import com.hengshucredit.rule.server.service.ModelExternalBindings;
 import com.alibaba.fastjson.JSON;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -26,6 +26,7 @@ import java.util.Set;
 public class ModelGovernedResourceAdapter
         extends AggregateEntityGovernedResourceAdapter<RuleModel> {
     @Resource private ModelFileStore modelFiles;
+    @Resource @Lazy private ModelExternalBindings externalBindings;
 
     /**
      * 统一模型格式，验证项目内的文件引用或接收上传内容，再保护模型草稿。
@@ -135,7 +136,9 @@ public class ModelGovernedResourceAdapter
         var issues = new java.util.ArrayList<>(super.validate(draft));
         if ("DELETE".equals(action) || "DISABLE".equals(action) || modelService == null) return issues;
         try {
-            modelService.validateDraftForPublication(JSON.parseObject(draft.snapshotJson(), RuleModel.class));
+            RuleModel model = JSON.parseObject(draft.snapshotJson(), RuleModel.class);
+            modelService.validateDraftForPublication(model);
+            if (externalBindings != null) externalBindings.validate(model);
         } catch (IllegalArgumentException error) {
             issues.add(GovernanceIssue.error("MODEL_PUBLICATION_INVALID", error.getMessage(),
                     GovernanceResourceTypes.MODEL, null, "$.inputFields"));

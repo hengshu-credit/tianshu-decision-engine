@@ -7,6 +7,10 @@ import com.hengshucredit.rule.model.entity.GovernedResource;
 import com.hengshucredit.rule.model.entity.GovernedResourceVersion;
 import com.hengshucredit.rule.model.entity.RuleExternalApiConfig;
 import com.hengshucredit.rule.model.entity.RuleExternalDatasource;
+import com.hengshucredit.rule.model.entity.RuleModel;
+import com.hengshucredit.rule.model.entity.RuleModelInputField;
+import com.hengshucredit.rule.model.entity.RuleVariable;
+import com.hengshucredit.rule.server.governance.ResourceSnapshot;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.auth.CredentialCipher;
@@ -38,6 +42,12 @@ public class ModelExternalBindingsTest {
     private final Map<Long,GovernanceApprovalRequest> storedApprovals = new HashMap<>();
     private Map<String,String> available = Map.of("VARIABLE:7", "person", "VARIABLE:8", "unrelated");
     private final RuleVariableService variables = new RuleVariableService() {
+        @Override public RuleVariable getById(java.io.Serializable id) {
+            assertEquals(33L, id);
+            var variable = new RuleVariable();
+            variable.setId(33L); variable.setVarSource("API"); variable.setSourceConfig("{\"apiConfigId\":1}");
+            return variable;
+        }
         @Override public Map<String,String> buildRefScriptNameMap(Long id) { return id == PROJECT || id == 0L ? available : Map.of(); }
     };
     private static <T> T mapper(Class<T> type, String name, Function<Object,Object> call) {
@@ -115,6 +125,71 @@ public class ModelExternalBindingsTest {
         storedVersions.put(versionId,v);
         storedApprovals.put(a.getId(),a);
         return v;
+    }
+
+    @Test public void liveUsesProductionOrCurrentBusinessHeadWhileReplayRetainsOriginalEvidence() {
+        var historical = bindings.capture(1L, PROJECT);
+        var first = storedVersions.get(101L);
+        first.setBusinessVersion(1);
+        var next = JSON.parseObject(first.getSnapshotJson());
+        next.put("endpointUrl", "/second");
+        apiOwner.setEffectiveVersionId(103L);
+        var second = store(apiOwner, next, null);
+        second.setVersionNo(2); second.setBusinessVersion(2);
+        org.springframework.test.util.ReflectionTestUtils.setField(bindings, "resourceVersions", new ResourceVersionService() {
+            @Override public GovernedResourceVersion configurationVersion(String type, Long owner, Long anchor) {
+                assertEquals("EXTERNAL_API", type);
+                assertEquals(Long.valueOf(1), owner);
+                return com.hengshucredit.rule.server.governance.ResourceVersionLines.head(
+                        List.copyOf(storedVersions.values().stream().filter(item -> type.equals(item.getResourceType())).toList()),
+                        storedVersions.get(anchor));
+            }
+        });
+        var latest = Map.of(1L, new ModelApiSelection(1, null));
+        var fixed = Map.of(1L, new ModelApiSelection(1, 101L));
+        try (var live = bindings.openLive(latest, PROJECT)) { assertEquals("/second", live.api(1L).getEndpointUrl()); }
+        try (var live = bindings.openLive(fixed, PROJECT)) { assertEquals("/query-at-publication", live.api(1L).getEndpointUrl()); }
+        apiOwner.setEffectiveVersionId(104L);
+        next.put("endpointUrl", "/first-overwritten");
+        var replacement = store(apiOwner, next, null);
+        replacement.setVersionNo(3); replacement.setBusinessVersion(1);
+        apiOwner.setEffectiveVersionId(103L);
+        try (var live = bindings.openLive(fixed, PROJECT)) { assertEquals("/first-overwritten", live.api(1L).getEndpointUrl()); }
+        try (var live = bindings.openLive(latest, PROJECT)) { assertEquals("/second", live.api(1L).getEndpointUrl()); }
+        try (var replay = bindings.open(Map.of(1L, historical), PROJECT)) {
+            assertEquals("/query-at-publication", replay.api(1L).getEndpointUrl());
+        }
+        replacement.setDeleted(true);
+        assertThrows(IllegalArgumentException.class, () -> bindings.openLive(fixed, PROJECT));
+        assertFalse(FrozenExternalApiScope.active());
+    }
+
+    @Test public void validatesOnlyConsumersAffectedByTheChangedApiLine() {
+        RuleModel model = new RuleModel(); model.setId(64L); model.setProjectId(PROJECT);
+        var field = new RuleModelInputField(); field.setRefType("VARIABLE"); field.setVarId(33L);
+        model.setInputFields(List.of(field));
+        var before = storedVersions.get(101L);
+        var update = JSON.parseObject(before.getSnapshotJson());
+        update.put("endpointUrl", "/updated");
+        bindings.validateReplacement(model, 1, null, true, ResourceSnapshot.ofJson(update.toJSONString()));
+        var value = update.getJSONObject("executionConfig").getJSONArray("requestFields").getJSONObject(0).getJSONObject("value");
+        value.put("refId", 8);
+        var bad = ResourceSnapshot.ofJson(update.toJSONString());
+        var error = assertThrows(IllegalArgumentException.class, () -> bindings.validateReplacement(model, 1, null, true, bad));
+        assertTrue(error.getMessage(), error.getMessage().contains("VARIABLE:8"));
+        bindings.validateReplacement(model, 1, 101L, false, bad);
+        field.setSourceOperand("""
+                {"refType":"VARIABLE","refId":33,"externalApiVersion":{"refId":1,"refType":"EXTERNAL_API",
+                "versionMode":"FIXED","versionSource":"BUSINESS_VERSION","versionId":"101"}}
+                """);
+        org.springframework.test.util.ReflectionTestUtils.setField(bindings, "resourceVersions", new ResourceVersionService() {
+            @Override public GovernedResourceVersion configurationVersion(String type, Long owner, Long anchor) {
+                return storedVersions.get(anchor);
+            }
+        });
+        bindings.validateReplacement(model, 1, null, true, bad);
+        bindings.validateReplacement(model, 1, 103L, false, bad);
+        assertThrows(IllegalArgumentException.class, () -> bindings.validateReplacement(model, 1, 101L, false, bad));
     }
 
     @Test public void usesImmutableApprovedConfigurationsAndOnlyReferencedPaths() {

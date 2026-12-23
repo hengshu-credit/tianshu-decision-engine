@@ -8,6 +8,8 @@ import com.hengshucredit.rule.model.entity.GovernedResource;
 import com.hengshucredit.rule.model.entity.GovernedResourceVersion;
 import com.hengshucredit.rule.model.entity.RuleExternalApiConfig;
 import com.hengshucredit.rule.model.entity.RuleExternalDatasource;
+import com.hengshucredit.rule.model.entity.RuleModel;
+import com.hengshucredit.rule.model.entity.RuleVariable;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.auth.CredentialCipher;
@@ -26,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,6 +50,7 @@ public class ModelExternalBindings {
     private final CredentialCipher cipher;
     private final LocalModelBindingSignature signatures;
     private final RuleVariableService variables;
+    @jakarta.annotation.Resource @Lazy private ResourceVersionService resourceVersions;
 
     /**
      * 初始化模型外部绑定关系所需的协作组件。
@@ -85,7 +89,53 @@ public class ModelExternalBindings {
      */
     @Transactional(readOnly = true, noRollbackFor = IllegalArgumentException.class)
     public JSONObject capture(long apiId, Long ownerProjectId) {
-        return load(apiId, ownerProjectId, null, new TreeMap<>()).descriptor();
+        return capture(new ModelApiSelection(apiId, null), ownerProjectId);
+    }
+
+    /** 仅在生成制品时保存本次实际使用的审批证据。 */
+    @Transactional(readOnly = true, noRollbackFor = IllegalArgumentException.class)
+    public JSONObject capture(ModelApiSelection selection, Long projectId) {
+        return load(selection.apiId(), projectId, null, new TreeMap<>(), selection.versionId()).descriptor();
+    }
+
+    /** 模型输入通过变量主键关联外数接口。 */
+    public Map<Long, ModelApiSelection> selections(RuleModel model) {
+        return selections(model, variables::getById);
+    }
+
+    /** 指定变量业务版本时，从该变量版本取得真实的接口 ID，接口本身仍独立选择版本。 */
+    public Map<Long, ModelApiSelection> selections(RuleModel model, Function<Long, RuleVariable> current) {
+        return ModelApiSelection.collect(model, (id, anchor) -> {
+            if (anchor == null) return current.apply(id);
+            var head = resourceVersions.configurationVersion("VARIABLE", id, anchor);
+            var variable = JSON.parseObject(head.getSnapshotJson(), RuleVariable.class);
+            require(id.equals(variable.getId()) && (projectId(variable.getProjectId()) == 0
+                    || Objects.equals(model.getProjectId(), variable.getProjectId())), "模型输入变量业务版本归属不匹配");
+            return variable;
+        });
+    }
+
+    public void validate(RuleModel model) {
+        var available = new TreeMap<Long, Map<String, String>>();
+        for (var selection : selections(model).values())
+            load(selection.apiId(), model.getProjectId(), null, available, selection.versionId());
+    }
+
+    /** 同一接口可能还经由变量间接到达模型。只校验这次发布真正改变的模型取数版本。 */
+    public void validateReplacement(RuleModel model, long apiId, Long overwriteId, boolean latest, ResourceSnapshot candidate) {
+        var selection = selections(model).get(apiId);
+        if (selection == null) return;
+        if (selection.versionId() == null) {
+            if (!latest) return;
+        } else if (overwriteId == null || !overwriteId.equals(
+                resourceVersions.configurationVersion(API, apiId, selection.versionId()).getId())) return;
+        var prior = load(apiId, model.getProjectId(), null, new TreeMap<>(), selection.versionId());
+        var replacement = JSON.parseObject(JSON.toJSONString(secrets.restore(candidate)), RuleExternalApiConfig.class);
+        var ds = replacement.getDatasourceId() == null ? null : sources.selectById(replacement.getDatasourceId());
+        require(ds != null && enabled(ds.getStatus()) && scope(ds) == scope(prior.source()), "下游模型的外数数据源不可用或归属已变更");
+        var required = requestedPaths(replacement, ds);
+        required.removeAll(prior.paths().keySet());
+        require(required.isEmpty(), "下游模型 #" + model.getId() + " 未包含接口新增的请求字段，请先调整模型输入：" + required);
     }
 
     /**
@@ -97,26 +147,40 @@ public class ModelExternalBindings {
      */
     @Transactional(readOnly = true)
     public FrozenExternalApiScope open(Map<Long, JSONObject> descriptors, Long executionProjectId) {
+        return openResolved(descriptors, Map.of(), executionProjectId);
+    }
+
+    /** 普通执行仅按本次业务选择解析一次。明确的历史回放使用 open 验证原制品。 */
+    @Transactional(readOnly = true)
+    public FrozenExternalApiScope openLive(Map<Long, ModelApiSelection> selections, Long projectId) {
+        return openResolved(Map.of(), selections, projectId);
+    }
+
+    private FrozenExternalApiScope openResolved(Map<Long, JSONObject> descriptors,
+            Map<Long, ModelApiSelection> selections, Long executionProjectId) {
         Map<Long, RuleExternalApiConfig> frozenApis = new TreeMap<>();
         Map<Long, RuleExternalDatasource> frozenSources = new TreeMap<>();
         Map<Long, Long> sourceVersions = new TreeMap<>();
         Map<String, String> paths = new TreeMap<>();
         Map<String, String> identities = new TreeMap<>();
         Map<Long, Map<String, String>> availableByProject = new TreeMap<>();
-        for (var entry : descriptors.entrySet()) {
-            require(entry.getKey() != null && entry.getValue() != null, "缺少外数版本绑定");
-            var binding = load(entry.getKey(), executionProjectId, entry.getValue(), availableByProject);
+        boolean replay = !descriptors.isEmpty();
+        for (Long apiId : replay ? descriptors.keySet() : selections.keySet()) {
+            JSONObject evidence = descriptors.get(apiId);
+            var selected = selections.get(apiId);
+            require(apiId != null && (replay ? evidence != null : selected != null && apiId == selected.apiId()), "缺少外数版本绑定");
+            var binding = load(apiId, executionProjectId, evidence, availableByProject, replay ? null : selected.versionId());
             var ds = binding.source();
             Long version = binding.descriptor().getLong("datasourceVersionId");
             var prior = sourceVersions.putIfAbsent(ds.getId(), version);
             require(prior == null || prior.equals(version), "同一模型闭包内的数据源冻结版本冲突");
-            frozenApis.put(entry.getKey(), binding.api());
+            frozenApis.put(apiId, binding.api());
             frozenSources.put(ds.getId(), ds);
             binding.paths().forEach((k, v) -> {
                 var previous = paths.putIfAbsent(k, v);
                 require(previous == null || previous.equals(v), "同一模型闭包内的字段路径冲突");
             });
-            identities.put(String.valueOf(entry.getKey()), binding.descriptor().getString("seal"));
+            identities.put(String.valueOf(apiId), binding.descriptor().getString("seal"));
         }
         return FrozenExternalApiScope.open(frozenApis, frozenSources, paths, Sha256Digests.text(CanonicalJson.write(identities)));
     }
@@ -148,7 +212,8 @@ public class ModelExternalBindings {
      * @param availableByProject 可用按项目
      * @return 关联关系
      */
-    private Binding load(long apiId, Long executionProject, JSONObject supplied, Map<Long, Map<String, String>> availableByProject) {
+    private Binding load(long apiId, Long executionProject, JSONObject supplied, Map<Long, Map<String, String>> availableByProject,
+                         Long businessAnchor) {
         var live = apis.selectById(apiId);
         require(live != null && Long.valueOf(apiId).equals(live.getId()) && enabled(live.getStatus()) && live.getDatasourceId() != null,
                 "外数接口不存在或已停用");
@@ -156,25 +221,21 @@ public class ModelExternalBindings {
         require(owner != null && live.getDatasourceId().equals(owner.getId()) && enabled(owner.getStatus()), "外数数据源不存在或已停用");
         long project = scope(owner);
         require(project == 0 || Objects.equals(project, executionProject), "外数接口不属于执行项目");
-        var apiRevision = approved(API, apiId, project, versionId(supplied, "apiVersionId"));
-        var sourceRevision = approved(SOURCE, owner.getId(), project, versionId(supplied, "datasourceVersionId"));
+        Long apiVersion = businessAnchor == null ? versionId(supplied, "apiVersionId")
+                : resourceVersions.configurationVersion(API, apiId, businessAnchor).getId();
+        var apiRevision = approved(API, apiId, project, apiVersion);
         var api = apiRevision.payload().toJavaObject(RuleExternalApiConfig.class);
+        // 指定业务版本可仍引用同项目的原数据源，不能套用最新版刚切换的连接。
+        if (!owner.getId().equals(api.getDatasourceId())) {
+            owner = api.getDatasourceId() == null ? null : sources.selectById(api.getDatasourceId());
+            require(owner != null && enabled(owner.getStatus()) && project == scope(owner), "所选接口的数据源已停用或归属不匹配");
+        }
+        var sourceRevision = approved(SOURCE, owner.getId(), project, versionId(supplied, "datasourceVersionId"));
         var source = sourceRevision.payload().toJavaObject(RuleExternalDatasource.class);
         require(Objects.equals(api.getDatasourceId(), source.getId()) && scope(source) == project
                 && enabled(api.getStatus()) && enabled(source.getStatus()), "历史外数资源的状态或归属不匹配");
-        require("HTTP".equalsIgnoreCase(source.getProtocol())
-                && (api.getRequestMode() == null || "SYNC".equalsIgnoreCase(api.getRequestMode()))
-                && api.getRequestObjectId() == null && api.getResponseObjectId() == null, "模型仅支持可完整冻结的同步 HTTP 接口");
-        // Per-resource field paths matter on rename. At execution validate project membership again,
-        // but use the signed path from the publication, not the current display or script name.
         Map<String, String> available = availableByProject.computeIfAbsent(project, variables::buildRefScriptNameMap);
-        var requested = new java.util.TreeSet<String>();
-        for (String config : new String[]{api.getExecutionConfig(), api.getAuthApiConfig(), source.getAuthConfig(),
-                api.getHeaderConfig(), api.getQueryConfig(), api.getRequestMapping(), api.getResponseMapping(),
-                api.getBillingCondition(), api.getExceptionCondition(), api.getRetryCondition(), api.getTokenFailureCondition(),
-                api.getCacheKeyConfig(), api.getSuccessCondition()}) {
-            inspectConfig(config, requested);
-        }
+        var requested = requestedPaths(api, source);
         Map<String, String> paths = new TreeMap<>();
         JSONObject recorded = supplied == null ? null : supplied.getJSONObject("paths");
         require(supplied == null || recorded != null && recorded.keySet().equals(requested), "模型冻结字段清单不匹配");
@@ -246,7 +307,7 @@ public class ModelExternalBindings {
         if (!identical) {
             // 审批保留提交表示，而 MySQL JSON 列会重排对象键并规范空白。
             // 分别验真两份快照，再比对全部实际配置（含恢复后的凭据），不能只凭版本行 ID 放行。
-            require(API.equals(type) && "UPDATE".equals(approval.getAction()), "外数审批配置与生效版本不一致");
+            require(API.equals(type) && Set.of("UPDATE", "RESTORE").contains(approval.getAction()), "外数审批配置与生效版本不一致");
             verifySecrets(approval.getSecretPayloadCiphertext(), approval.getSecretDigest(), JSON.parseObject(approval.getSubmittedSnapshotJson()));
             var submitted = secrets.restore(new ResourceSnapshot(approval.getSubmittedSnapshotJson(),
                     version.getEffectiveStatus(), approval.getSecretPayloadCiphertext(), approval.getSecretDigest()));
@@ -363,6 +424,20 @@ public class ModelExternalBindings {
      * @return 模型外部绑定关系是否启用
      */
     private static boolean enabled(Integer status) { return Integer.valueOf(1).equals(status); }
+
+    private static Set<String> requestedPaths(RuleExternalApiConfig api, RuleExternalDatasource source) {
+        require("HTTP".equalsIgnoreCase(source.getProtocol())
+                && (api.getRequestMode() == null || "SYNC".equalsIgnoreCase(api.getRequestMode()))
+                && api.getRequestObjectId() == null && api.getResponseObjectId() == null, "下游模型仅支持同步 HTTP 接口及独立字段映射");
+        var requested = new java.util.TreeSet<String>();
+        for (String config : new String[]{api.getExecutionConfig(), api.getAuthApiConfig(), source.getAuthConfig(),
+                api.getHeaderConfig(), api.getQueryConfig(), api.getRequestMapping(), api.getResponseMapping(),
+                api.getBillingCondition(), api.getExceptionCondition(), api.getRetryCondition(), api.getTokenFailureCondition(),
+                api.getCacheKeyConfig(), api.getSuccessCondition()}) {
+            inspectConfig(config, requested);
+        }
+        return requested;
+    }
 
     /**
      * 检查配置声明的外数绑定。供 {@code load} 使用。

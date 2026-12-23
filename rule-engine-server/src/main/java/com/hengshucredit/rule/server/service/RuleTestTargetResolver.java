@@ -97,17 +97,17 @@ public class RuleTestTargetResolver {
                 || !definitionService.isDefinitionAvailableInProject(definitionId, executionProjectId)))
             throw new IllegalArgumentException("当前规则未关联到所选项目，无法按该项目执行测试");
         Long projectId = executionProjectId == null ? definition.getProjectId() : executionProjectId;
+        RuleDefinitionVersion version = null;
+        RulePublished refreshed = null;
         if ("LATEST".equals(source.getSourceType()) || "BUSINESS_VERSION".equals(source.getSourceType())) {
             RulePublished latest = publishedMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<RulePublished>()
                     .eq(RulePublished::getDefinitionId, definitionId).eq(RulePublished::getStatus, 1).last("LIMIT 1"));
             if (latest == null) throw new IllegalArgumentException("规则没有可执行的生产版本");
             Long bindingId = "LATEST".equals(source.getSourceType())
                     ? versionBindings.requireBusinessVersion(definitionId, latest.getVersion()).getId() : Long.valueOf(source.getSourceId());
-            RuleDefinitionVersion frozen = versionBindings.resolveSnapshot(definitionId, bindingId);
-            RuleTestExecutionSource selected = new RuleTestExecutionSource(); selected.setSourceType("VERSION"); selected.setSourceId(String.valueOf(frozen.getId()));
-            Target target = resolve(definitionId, selected, null, null, executionProjectId);
-            target.identity().setSourceType(source.getSourceType()); target.identity().setSourceId(source.getSourceId());
-            return target;
+            version = versionBindings.resolveSnapshot(definitionId, bindingId);
+            if (!definitionId.equals(version.getDefinitionId())) throw new IllegalArgumentException("规则业务版本归属不匹配");
+            if (RuleVersionBindingService.usesProductionArtifact(latest, version)) refreshed = latest;
         }
         RuleTestExecutionIdentity identity = new RuleTestExecutionIdentity();
         identity.setDefinitionId(String.valueOf(definitionId));
@@ -130,9 +130,8 @@ public class RuleTestTargetResolver {
                     modelJson, modelType == null || modelType.isBlank() ? definition.getModelType() : modelType, identity,null);
         }
 
-        RuleDefinitionVersion version = null;
-        Long sourceId = Long.valueOf(source.getSourceId());
-        Long revisionId = sourceId;
+        Long sourceId = version == null ? Long.valueOf(source.getSourceId()) : version.getId();
+        Long revisionId = version == null ? sourceId : version.getRevisionId();
         if ("VERSION".equals(source.getSourceType())) {
             version = definitionService.getDesignerVersion(definitionId, sourceId);
             if (version == null) throw new IllegalArgumentException("指定版本快照不存在或不属于当前规则");
@@ -156,12 +155,16 @@ public class RuleTestTargetResolver {
         }
         if (source.getLockVersion() != null)
             throw new RuleGovernanceException(409, "TEST_DRAFT_STATE_CHANGED", "草稿状态已变化，请重新选择测试来源", List.of());
-        Long artifactId = revision.getArtifactId();
+        Long artifactId = refreshed == null ? revision.getArtifactId() : refreshed.getArtifactId();
         DecisionArtifact artifact = artifactId == null ? null : artifactMapper.selectById(artifactId);
-        if (version != null && (!Objects.equals(version.getArtifactId(), artifactId)
+        if (refreshed != null && (artifact == null || !Objects.equals(refreshed.getArtifactDigest(), artifact.getArtifactDigest())
+                || !Objects.equals(artifact.getRevisionId(), revisionId) || !Objects.equals(artifact.getDefinitionId(), definitionId)))
+            throw new IllegalArgumentException("重建的生产制品与所选规则版本不一致");
+        if (refreshed == null && version != null && (!Objects.equals(version.getArtifactId(), artifactId)
                 || artifact == null || !Objects.equals(version.getArtifactDigest(), artifact.getArtifactDigest())))
             throw new IllegalArgumentException("历史版本快照与修订制品不一致，不能改用当前规则执行");
-        RuleFieldAnalyzer.ResolvedFields fields = fieldSnapshotResolver.resolveRevision(revision, artifact);
+        RuleFieldAnalyzer.ResolvedFields fields = refreshed == null ? fieldSnapshotResolver.resolveRevision(revision, artifact)
+                : fieldSnapshotResolver.resolvePublication(refreshed, artifact);
         var error = fields.getDiagnostics().stream().filter(issue -> "ERROR".equals(issue.getSeverity())).findFirst();
         if (error.isPresent()) throw new IllegalArgumentException("所选修订无法执行：" + error.get().getMessage());
         ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot = catalog ? runtimeSnapshots.loadVerifiedMetadata(artifact, definitionId, projectId)

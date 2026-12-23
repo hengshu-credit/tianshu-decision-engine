@@ -13,9 +13,15 @@ public class FrozenExternalApiScopeTest {
     @Test public void resolverOpensOnlyBindingsOwnedByModelsRequiredInThisPlan() {
         var resolver = new VariableSourceResolver();
         var selected = new java.util.ArrayList<Set<Long>>();
+        var replayed = new java.util.ArrayList<Set<Long>>();
         var bindings = new ModelExternalBindings(null,null,null,null,null,null,null,null,null) {
-            @Override public FrozenExternalApiScope open(Map<Long, com.alibaba.fastjson.JSONObject> descriptors, Long project) {
-                selected.add(Set.copyOf(descriptors.keySet()));
+            @Override public FrozenExternalApiScope open(Map<Long, com.alibaba.fastjson.JSONObject> evidence, Long project) {
+                replayed.add(Set.copyOf(evidence.keySet()));
+                return FrozenExternalApiScope.open(Map.of(), Map.of(), Map.of(), "replay");
+            }
+            @Override public FrozenExternalApiScope openLive(Map<Long, ModelApiSelection> choices, Long project) {
+                for (var choice : choices.values()) assertNull(choice.versionId());
+                selected.add(Set.copyOf(choices.keySet()));
                 return FrozenExternalApiScope.open(Map.of(), Map.of(), Map.of(), "test");
             }
         };
@@ -37,6 +43,12 @@ public class FrozenExternalApiScopeTest {
         options.setRequiredScriptNames(null);
         resolver.resolveIntoSnapshot(List.of(),List.of(a,b),List.of(),new java.util.HashMap<>(),options);
         assertEquals(List.of(Set.of(61L),Set.of(61L,62L)),selected);
+        assertTrue(replayed.isEmpty());
+        options.setOfflineReplay(true);
+        options.setRequiredScriptNames(Set.of("B.score"));
+        resolver.resolveIntoSnapshot(List.of(),List.of(a,b),List.of(),new java.util.HashMap<>(),options);
+        assertEquals(List.of(Set.of(62L)),replayed);
+        assertEquals(2,selected.size());
         assertFalse(FrozenExternalApiScope.active());
     }
 

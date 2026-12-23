@@ -291,7 +291,8 @@ public class ArtifactRuntimeSnapshotService {
                                 catalog,
                                 reference);
                 snapshot.models.add(frozen);
-                if (component.getMetadata().get("frozenExternalApiIds") instanceof List<?> apiIds) {
+                // 兼容原制品的接口 ID 清单，运行版本由模型输入策略决定。
+                if (component.getMetadata().getOrDefault("externalApiIds", component.getMetadata().get("frozenExternalApiIds")) instanceof List<?> apiIds) {
                     snapshot.modelApiIds.put(frozen.getId(), apiIds.stream().map(id -> Long.valueOf(String.valueOf(id))).toList());
                 }
             } else if ("DATA_OBJECT_ROOT".equals(resourceType)) {
@@ -803,6 +804,9 @@ public class ArtifactRuntimeSnapshotService {
          * @return 不可修改的接口绑定映射视图
          */
         public Map<Long, JSONObject> getFrozenModelApis() { return Collections.unmodifiableMap(frozenModelApis); }
+
+        /** 普通执行只需要模型和接口的关联，不消费历史审批快照。 */
+        public List<Long> modelExternalApis(Long modelId) { return modelApiIds.getOrDefault(modelId, List.of()); }
         /**
          * 只为本次使用的模型汇集其声明的外数版本，缺少任何绑定都会拒绝执行。
          *

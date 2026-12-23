@@ -100,6 +100,11 @@ public class PublishedRuleFieldSnapshotResolver {
                 ? null : loadArtifact(published.getArtifactId()), null);
     }
 
+    /** 复用测试已读取的生产制品，同时核验发布身份和内容摘要。 */
+    public RuleFieldAnalyzer.ResolvedFields resolvePublication(RulePublished published, DecisionArtifact artifact) {
+        return resolve(published, artifact, null);
+    }
+
     /**
      * 精确修订读取，不通过当前已发布规则替换历史修订身份。
      *

@@ -222,6 +222,8 @@ public class RuleVersionBindingService {
             if (snapshot.getArtifactId() == null || snapshot.getRevisionId() == null)
                 throw new IllegalStateException("该历史版本缺少可验证制品，请通过覆盖发布补全后再指定调用");
             result.setVersion(binding.getVersionNo()); result.setVersionBindingId(binding.getId()); result.setBindingGeneration(binding.getGeneration());
+            // 同一业务号和修订的依赖可能重建过。业务调用必须使用已核验的生产制品，原始历史记录仍不变。
+            if (usesProductionArtifact(latest, snapshot)) return result;
             result.setRevisionId(snapshot.getRevisionId()); result.setArtifactId(snapshot.getArtifactId()); result.setArtifactDigest(snapshot.getArtifactDigest());
             result.setModelJson(snapshot.getModelJson()); result.setCompiledScript(snapshot.getCompiledScript()); result.setCompiledType(snapshot.getCompiledType());
             result.setOpenApiConfigJson(snapshot.getOpenApiConfigJson());
@@ -241,6 +243,14 @@ public class RuleVersionBindingService {
                     });
         }
         return result;
+    }
+
+    static boolean usesProductionArtifact(RulePublished active, RuleDefinitionVersion version) {
+        return active != null && version != null && active.getArtifactId() != null
+                && active.getRevisionId() != null && Objects.equals(active.getDefinitionId(), version.getDefinitionId())
+                && Objects.equals(active.getVersion(), businessVersion(version))
+                && Objects.equals(active.getRevisionId(), version.getRevisionId())
+                && !Objects.equals(active.getArtifactId(), version.getArtifactId());
     }
 
     /**

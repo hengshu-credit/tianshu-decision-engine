@@ -593,6 +593,11 @@ public class ResourceVersionService {
             field.put("code", first(payload.getString("scriptName"), payload.getString("varCode")));
             field.put("label", payload.getString("varLabel")); field.put("valueType", payload.getString("varType"));
             field.put("varSource", payload.getString("varSource"));
+            if ("VARIABLE".equals(type) && "API".equals(payload.getString("varSource"))) {
+                var config = JSON.parseObject(payload.getString("sourceConfig"));
+                if (config != null && config.getLong("apiConfigId") != null)
+                    field.put("externalApiId", config.getString("apiConfigId"));
+            }
             if ("CONSTANT".equals(type)) field.put("constantValue", payload.get("defaultValue"));
         }
         return field;

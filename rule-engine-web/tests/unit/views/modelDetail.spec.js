@@ -41,6 +41,9 @@ vi.mock('@/api/function', () => ({
   listAllFunctionsByProject: vi.fn()
 }))
 
+vi.mock('@/api/fieldPickerVersion', () => ({ getFieldVersion: vi.fn(), listFieldVersions: vi.fn(), getFieldVersionFields: vi.fn() }))
+
+import { getFieldVersion } from '@/api/fieldPickerVersion'
 import * as modelApi from '@/api/model'
 import * as variableApi from '@/api/variable'
 import * as dataObjectApi from '@/api/dataObject'
@@ -612,6 +615,48 @@ describe('ModelDetail — 变量关联加载', () => {
 
     expect(variableApi.listVariables).toHaveBeenCalled()
     expect(dataObjectApi.getVariableTree).toHaveBeenCalledWith(0)
+  })
+
+  test('外数版本按输入变量的接口 ID 保存，切换来源、取消和重新选择最新版不会残留旧锚点', () => {
+    wrapper.vm.buildVarOptions([{ id: 10, varCode: 'apiInput', varType: 'MAP', varSource: 'API', sourceConfig: '{"apiConfigId":17}' }], [])
+    const operand = { kind: 'REFERENCE', refId: 10, refType: 'VARIABLE', code: 'apiInput' }
+    const row = { sourceOperand: operand, varId: 10, refType: 'VARIABLE' }
+    const selection = { versionMode: 'FIXED', versionOwnerId: '17', versionId: '9007199254740995', versionSource: 'BUSINESS_VERSION', displayVersion: 2 }
+    const vm = wrapper.vm
+    vm.editInputField(row)
+    expect(vm.inputApiId(row)).toBe(17)
+    expect(vm.inputApiVersionLabel(row)).toBe('最新版')
+    vm.selectInputApiVersion(row, { ...selection, versionOwnerId: '18' })
+    vm.selectInputApiVersion(row, { ...selection, versionSource: 'SNAPSHOT' })
+    expect(row.sourceOperand.externalApiVersion).toBeUndefined()
+    vm.selectInputApiVersion(row, selection)
+    expect(vm.inputApiSelection(row)).toEqual({ ...selection, refType: 'EXTERNAL_API', refId: 17 })
+    expect(vm.inputApiVersionLabel(row)).toBe('指定业务版本 v2')
+    vm.cancelEditInput(row)
+    expect(row.sourceOperand).toEqual(operand)
+    vm.editInputField(row)
+    vm.selectInputApiVersion(row, selection)
+    vm.selectInputApiVersion(row, { versionMode: 'LATEST', versionOwnerId: '17' })
+    expect(row.sourceOperand.externalApiVersion).toEqual({ refType: 'EXTERNAL_API', refId: 17, versionMode: 'LATEST' })
+    vm.onFieldOperandSelect(row, 'sourceOperand', { ...operand, refId: 11 })
+    expect(row.sourceOperand.externalApiVersion).toBeUndefined()
+  })
+
+  test('指定变量版本时使用该版本的外数接口，独立选择接口版本', async () => {
+    const vm = wrapper.vm
+    vm.buildVarOptions([{ id: 10, varCode: 'apiInput', varType: 'MAP', varSource: 'API', sourceConfig: '{"apiConfigId":17}' }], [])
+    const fixed = { kind: 'REFERENCE', refId: 10, refType: 'VARIABLE', versionMode: 'FIXED', versionSource: 'BUSINESS_VERSION', versionId: '42' }
+    getFieldVersion.mockResolvedValueOnce({ data: { ...fixed, varSource: 'API', externalApiId: '18' } })
+    const row = { _editing: true }
+    vm.onFieldOperandSelect(row, 'sourceOperand', fixed)
+    await flushPromises()
+    expect(vm.inputApiId(row)).toBe('18')
+    vm.selectInputApiVersion(row, { versionMode: 'FIXED', versionOwnerId: '18', versionId: '59', versionSource: 'BUSINESS_VERSION', displayVersion: 3 })
+    expect(row.sourceOperand.versionId).toBe('42')
+    expect(row.sourceOperand.externalApiVersion.versionId).toBe('59')
+    vm.onFieldOperandSelect(row, 'sourceOperand', { ...fixed, versionMode: 'LATEST', versionId: null })
+    expect(vm.inputApiId(row)).toBe(17)
+    expect(row.sourceOperand.externalApiVersion).toBeUndefined()
   })
 
   test('统一操作数清除字段关联时回到模型字段名', () => {

@@ -1164,12 +1164,15 @@ public class GovernanceApprovalService {
             persistResource(resource);
         }
         bindDependencyVersion(requestId, version.getId());
+        // 下游模型必须核验刚发布的外数审批证据。先在本事务内完成审批，任何联动失败均整体回滚。
+        var completed = completeApproval(request, review, actor, version, applied, null);
         if (latestDependencies != null && ResourceVersionLines.published(version)
                 && request.getBaseVersionId() != null && ResourceVersionLines.canSelectLatest(request.getResourceType())) {
             if (reusedVersion != null) latestDependencies.refreshOverwrite(version, !keepLatest, actor);
             else if (!keepLatest) latestDependencies.refresh(resource, actor, false);
         }
-        return completeApproval(request, review, actor, version, applied, appliedConsumer);
+        if (appliedConsumer != null) appliedConsumer.accept(applied);
+        return completed;
     }
 
     private GovernanceApprovalRequest completeApproval(GovernanceApprovalRequest request, GovernanceReviewRequest review,
@@ -2019,9 +2022,13 @@ public class GovernanceApprovalService {
                 GovernanceAction.DELETE == normalizeAction(request.getAction())
                         ? List.of() : adapter.collectDependencies(snapshot),
                 issues);
-        if (report.valid() && overwrite && latestDependencies != null) {
+        boolean newLatestApi = "EXTERNAL_API".equals(request.getResourceType()) && request.getResourceId() != null
+                && request.getBaseVersionId() != null && !"NEW_FIXED".equals(request.getPublishMode())
+                && !"SET_LATEST".equals(request.getPublishMode()) && "ACTIVE".equals(snapshot.effectiveStatus());
+        if (report.valid() && (overwrite || newLatestApi) && latestDependencies != null) {
             try {
-                latestDependencies.validateOverwrite(target, updatesLatest, snapshot, report);
+                if (overwrite) latestDependencies.validateOverwrite(target, updatesLatest, snapshot, report);
+                else latestDependencies.validateNewApi(request.getResourceId(), snapshot, report);
             } catch (IllegalArgumentException | IllegalStateException incompatible) {
                 var error = GovernanceIssue.error("VERSION_DOWNSTREAM_INVALID", incompatible.getMessage(),
                         request.getResourceType(), request.getResourceId(), "$");
