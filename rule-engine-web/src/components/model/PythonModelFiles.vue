@@ -108,22 +108,42 @@
         </div>
       </section>
     </div>
-    <el-dialog v-model="uploadVisible" title="更新包内文件" width="min(640px, 94vw)" :close-on-click-modal="false" :before-close="done => { if (!uploading) done() }">
-      <el-form label-width="100px" size="small" :disabled="uploading">
-        <el-form-item label="目标路径" required><el-input v-model="uploadPath" aria-label="包内目标路径" placeholder="例如 models/score.bin" /></el-form-item>
-        <el-form-item label="来源"><el-radio-group v-model="source">
-          <el-radio value="LOCAL">本地上传</el-radio><el-radio v-if="sftp" value="SFTP">内置 SFTP</el-radio>
-        </el-radio-group></el-form-item>
-        <el-form-item v-if="source === 'LOCAL'" label="文件"><input type="file" aria-label="选取文件内容" @change="uploadFile = $event.target.files?.[0]" /></el-form-item>
-        <el-form-item v-else label="SFTP 路径">
-          <el-input v-model.trim="sftpPath" aria-label="SFTP 路径" placeholder="个人上传目录中的相对路径">
-            <template #append><el-button @click="$refs.sftpDialog.open()">浏览文件</el-button></template>
-          </el-input>
-          <sftp-dialog ref="sftpDialog" @select="sftpPath = $event" />
+    <el-dialog v-model="uploadVisible" class="package-upload-dialog" title="更新包内文件" width="min(640px, 94vw)" append-to-body
+      :close-on-click-modal="false" :show-close="!uploading" :before-close="done => { if (!uploading) done() }">
+      <el-form class="package-upload-form" label-width="88px" size="small" :disabled="uploading" @submit.prevent>
+        <el-form-item label="目标路径" required>
+          <el-input v-model="uploadPath" aria-label="包内目标路径" placeholder="例如 models/score.bin" clearable @input="uploadError = ''" />
+        </el-form-item>
+        <el-form-item label="来源">
+          <el-radio-group v-model="source" aria-label="文件来源" @change="uploadError = ''">
+            <el-radio value="LOCAL">本地上传</el-radio>
+            <el-radio v-if="sftp" value="SFTP">内置 SFTP</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="source === 'LOCAL'" label="文件" required>
+          <div class="package-upload-source">
+            <input ref="localFile" type="file" hidden aria-label="选取文件内容" :disabled="uploading" @change="chooseLocalFile" />
+            <el-input readonly :model-value="uploadFile?.name || ''" :title="uploadFile?.name" aria-label="本地文件名" placeholder="未选择文件">
+              <template #prefix><app-icon name="Document" /></template>
+              <template #suffix>
+                <el-button v-if="uploadFile" link aria-label="清除所选文件" title="清除所选文件" @click="uploadFile = null"><app-icon name="CircleClose" /></el-button>
+              </template>
+            </el-input>
+            <el-button @click="$refs.localFile.click()">选择文件</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item v-else label="SFTP 路径" required>
+          <div class="package-upload-source">
+            <el-input v-model.trim="sftpPath" aria-label="SFTP 路径" placeholder="个人上传目录中的相对路径" clearable @input="uploadError = ''">
+              <template #prefix><app-icon name="FolderOpened" /></template>
+            </el-input>
+            <el-button :disabled="!sftp || uploading" @click="$refs.sftpDialog.open()">浏览文件</el-button>
+          </div>
         </el-form-item>
         <el-progress v-if="uploading" :percentage="progress" />
         <el-alert v-if="uploadError" type="error" :closable="false" :title="uploadError" />
       </el-form>
+      <sftp-dialog v-if="sftp && source === 'SFTP'" ref="sftpDialog" @select="sftpPath = $event; uploadError = ''" />
       <template #footer><el-button :disabled="uploading" @click="uploadVisible = false">取消</el-button>
         <el-button type="primary" :loading="uploading" @click="stageUpload">加入本次修改</el-button></template>
     </el-dialog>
@@ -434,8 +454,16 @@ export default {
     },
     openUpload(replace, source = 'LOCAL') {
       if (!this.canWrite) return
-      this.uploadPath = replace ? this.path : ''; this.uploadFile = null; this.source = source
+      this.uploadPath = replace ? this.path : ''; this.uploadFile = null; this.source = this.sftp ? source : 'LOCAL'
       this.sftpPath = ''; this.uploadError = ''; this.progress = 0; this.uploadVisible = true
+    },
+    chooseLocalFile(event) {
+      const file = event.target.files?.[0]
+      if (!file || this.uploading) return
+      this.uploadFile = file
+      this.uploadError = ''
+      // 文件由表单状态持有，清空原生控件后可以再次选择同一文件。
+      event.target.value = ''
     },
     async stageUpload() {
       if (!this.canWrite || this.uploading) return
@@ -536,6 +564,11 @@ export default {
 </script>
 
 <style>
+/* 从桌面切到窄屏时，表单换行后按内容重新分配高度，手动拖拽的尺寸仍优先。 */
+@media (max-width: 540px) {
+  .el-dialog.package-upload-dialog { height: auto; }
+}
+
 /* 普通模式只在文件页签可见时分配详情页的剩余高度，保留详情与页签的自然高度。 */
 .uiue-list-page:has(> :not([inert]) > .el-tabs .el-tab-pane[aria-hidden="false"] > .python-files:not(.python-files--fullscreen)) {
   display: flex;
@@ -572,6 +605,31 @@ export default {
 }
 </style>
 <style scoped>
+.package-upload-form .el-radio-group { --el-color-primary: var(--tianshu-primary-text); }
+.package-upload-form :deep(.el-radio__input.is-checked .el-radio__inner::after) { background: var(--tianshu-bg-elevated); }
+.package-upload-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.package-upload-source :deep(.el-input__inner) { text-overflow: ellipsis; }
+@container workspace-dialog (max-width: 460px) {
+  .package-upload-form :deep(.el-form-item) { flex-direction: column; }
+  .package-upload-form :deep(.el-form-item__label) {
+    width: auto !important;
+    min-height: 20px;
+    height: 20px;
+    line-height: 20px;
+    margin-bottom: 6px;
+    justify-content: flex-start;
+  }
+}
+@container workspace-dialog (max-width: 360px) {
+  .package-upload-source { grid-template-columns: minmax(0, 1fr); }
+}
 .python-files {
   container: python-files / inline-size;
   display: flex;

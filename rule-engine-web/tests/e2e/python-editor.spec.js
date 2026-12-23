@@ -18,6 +18,9 @@ async function openFiles(page, { readOnly = false, sources = {}, onRead, snippet
   const draft = { id: 95, action: 'UPDATE', status: 'EDITING', snapshotDigest: 'revision', draftSnapshotJson: JSON.stringify(model) }
   apiData.set('/api/rule/model/41', model)
   apiData.set('/api/rule/model/41/runtime-status', {})
+  apiData.set('/api/rule/sftp/files/ENGINE/list', { prefix: '', writable: false, deletable: false,
+    entries: [{ name: 'score.bin', directory: false, size: 128, modified: 1000 }] })
+  apiData.set('POST /api/rule/model/draft/41/95/python-uploads', { uploadId: 'staged-file' })
   const snippetWrites = []
   apiData.set('/api/rule/python-snippets', () => snippets)
   apiData.set('POST /api/rule/python-snippets', ({ request }) => {
@@ -762,5 +765,111 @@ test('片段卡片保留项目创建、按修订编辑和删除，窄屏可操�
   await button(drawer, '关闭').click()
   await expect(drawer).toBeHidden()
   await expect(button(files, '保存至草稿')).toBeDisabled()
+  assertClean()
+})
+
+for (const theme of ['LIGHT', 'DARK']) test(`模型包更新文件弹窗 ${theme} 主题下两种上传来源对齐、可切换且只提交所选来源`, async ({ page }) => {
+  await page.addInitScript(colorScheme => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify({
+    schemaVersion: 1, colorScheme, accentPreset: 'MIDNIGHT_PURPLE',
+    sidebarTheme: 'DARK', contentWidth: 'FLUID', fixedSidebar: true, colorWeak: false,
+  })), theme)
+  const { files, editor, assertClean } = await openFiles(page)
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase())
+  const dialog = page.getByRole('dialog', { name: '更新包内文件' })
+  const panel = dialog.locator('.el-dialog')
+  const local = dialog.getByRole('textbox', { name: '本地文件名' })
+  const remote = dialog.getByRole('textbox', { name: 'SFTP 路径' })
+  const target = dialog.getByRole('textbox', { name: '包内目标路径' })
+  const select = button(dialog, '选择文件')
+  const browse = button(dialog, '浏览文件')
+  const pick = async name => {
+    const chooser = page.waitForEvent('filechooser')
+    await select.click()
+    await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('model-v2') })
+    await expect(local).toHaveValue(name)
+  }
+  const aligned = async (field, action) => {
+    await expect(field).toBeVisible()
+    const box = await dialog.locator('.package-upload-source .el-input__wrapper').boundingBox()
+    const btn = await action.boundingBox()
+    expect(Math.abs(box.y - btn.y)).toBeLessThan(1)
+    expect(Math.abs(box.height - btn.height)).toBeLessThan(1)
+    expect(btn.x - box.x - box.width).toBeGreaterThanOrEqual(8)
+    expect(await action.evaluate(el => {
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--tianshu-primary-text)'
+      el.appendChild(probe)
+      const selected = el.closest('.el-form').querySelector('.el-radio.is-checked .el-radio__label')
+      const matches = [el, selected].every(item => getComputedStyle(probe).color === getComputedStyle(item).color)
+      probe.remove()
+      return matches
+    })).toBe(true)
+  }
+  if (theme === 'DARK') {
+    await button(files, '全屏').click()
+    await expect(editor).toBeVisible()
+    await button(files, '替换').click()
+    await expect(target).toHaveValue('entry.py')
+  } else {
+    await button(files, '上传文件').click()
+    await target.fill('models/score.bin')
+  }
+  await expect(dialog.locator('.dialog-resize-handle')).toBeVisible()
+  await expect(page.locator('.dialog-fade-enter-active')).toHaveCount(0)
+  await expect(dialog.getByLabel('选取文件内容')).toBeHidden()
+  await expect(select).toBeVisible()
+  await aligned(local, select)
+  const initial = await panel.boundingBox()
+  const name = 'model_' + 'long_name_'.repeat(10) + '.bin'
+  await pick(name)
+  await button(dialog, '清除所选文件').click()
+  await expect(local).toHaveValue('')
+  await pick(name)
+  await dialog.getByText('内置 SFTP', { exact: true }).click()
+  await aligned(remote, browse)
+  expect(await panel.boundingBox()).toEqual(initial)
+  await browse.click()
+  const picker = page.getByRole('dialog', { name: '从个人 SFTP 选择文件' })
+  await button(picker, '选择').click()
+  await expect(picker).toBeHidden()
+  await expect(remote).toHaveValue('score.bin')
+  await dialog.getByText('本地上传', { exact: true }).click()
+  await expect(local).toHaveValue(name)
+  if (theme === 'DARK') {
+    await dialog.getByText('内置 SFTP', { exact: true }).click()
+    await expect(remote).toHaveValue('score.bin')
+    const grip = dialog.locator('.dialog-resize-handle')
+    await grip.hover()
+    const corner = await grip.boundingBox()
+    await page.mouse.down()
+    await page.mouse.move(corner.x + corner.width / 2 - 100, corner.y + corner.height / 2 + 80, { steps: 6 })
+    await page.mouse.up()
+    const resized = await panel.boundingBox()
+    expect(resized.width).toBeLessThan(initial.width - 150)
+    expect(resized.height).toBeGreaterThan(initial.height + 120)
+  }
+  await page.setViewportSize({ width: 360, height: 720 })
+  const body = dialog.locator('.el-dialog__body')
+  await expect.poll(() => body.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await expect.poll(() => body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+  await expect(theme === 'DARK' ? browse : select).toBeInViewport()
+  await expect(button(dialog, '加入本次修改')).toBeInViewport()
+  const upload = page.waitForRequest(r => r.url().endsWith('/python-uploads'))
+  await button(dialog, '加入本次修改').click()
+  const multipart = (await upload).postDataBuffer().toString()
+  if (theme === 'DARK') {
+    expect(multipart).toContain('name="sftpPath"')
+    expect(multipart).toContain('score.bin')
+    expect(multipart).not.toContain('name="file"')
+  } else {
+    expect(multipart).toContain('filename="' + name + '"')
+    expect(multipart).toContain('model-v2')
+    expect(multipart).not.toContain('name="sftpPath"')
+  }
+  await expect(dialog).toBeHidden()
+  await expect(files.getByText('1 项待保存')).toBeVisible()
+  await button(files, '上传文件').click()
+  await expect(local).toHaveValue('')
+  await button(dialog, '取消').click()
   assertClean()
 })
