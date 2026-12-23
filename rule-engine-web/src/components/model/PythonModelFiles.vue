@@ -59,14 +59,16 @@
         <template v-if="selected">
           <div class="tab-bar">
             <div ref="tabs" class="file-tabs" aria-label="已打开的文件">
-              <div v-for="tab in tabs" :key="tab.path" class="file-tab" :class="{ active: tab.path === path }">
+              <div v-for="tab in tabs" :key="tab.path" class="file-tab" :class="{ active: tab.path === path }"
+                @contextmenu.prevent.stop="openTabMenu($event, tab)" @keydown.shift.f10.prevent="openTabMenu($event, tab)">
                 <button type="button" class="tab-name" :aria-label="'切换到 ' + tab.path" :aria-pressed="tab.path === path"
-                  :title="tab.path" @click="selectFile(tab.path)">
+                  aria-haspopup="menu" :aria-expanded="tabMenu?.tab === tab" :title="tab.path" @click="selectFile(tab.path)">
                   <span class="file-type" aria-hidden="true">{{ fileIcon(tab.path) }}</span>
                   <span class="file-label">{{ tab.path.split('/').at(-1) }}</span>
+                  <span v-if="duplicateNames.has(tab.path.split('/').at(-1))" class="tab-parent" dir="rtl">{{ tab.path.split('/').slice(0, -1).join('/') || '/' }}</span>
                 </button>
                 <button type="button" class="tab-close" :class="{ modified: pending[tab.path] }" :aria-label="'关闭 ' + tab.path"
-                  :title="pending[tab.path] ? '关闭标签并保留未保存的修改' : '关闭标签'" @click="closeTab(tab)">
+                  :title="pending[tab.path] ? '关闭标签并保留未保存的修改' : '关闭标签'" @click="operateTab('current', tab)">
                   <app-icon name="Close" />
                 </button>
               </div>
@@ -80,6 +82,8 @@
               <button v-if="canDownload" type="button" class="tool" title="下载文件" aria-label="下载" data-action="download-python-file" @click="download"><app-icon name="Download" /></button>
             </div>
           </div>
+          <python-file-tab-menu v-if="tabMenu" :key="tabMenu.tab.path" :target="tabMenu" :tabs="tabs" :pending="pending"
+            @close="tabMenu = null" @operate="operateTab" />
           <p v-if="reading" class="file-info" role="status">正在读取文件…</p>
           <python-package-editor v-else-if="textReady" ref="editor" :key="path" :tab="activeTab" :language="language"
             :value="buffer" :snippets="customSnippets" :fullscreen="fullscreen" :show-outline="fullscreen && sidebar"
@@ -147,11 +151,14 @@ import { markRaw } from 'vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import PythonPackageEditor from './PythonPackageEditor.vue'
+import PythonFileTabMenu from './PythonFileTabMenu.vue'
 import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue'
 import PythonSnippetLibrary from './PythonSnippetLibrary.vue'
 import { downloadPythonModelFile, readPythonModelFile, savePythonModelFiles, stagePythonModelFile } from '@/api/pythonModel'
 import { MAX_PACKAGE_TEXT_BYTES, packageTree, plainPythonSnippet, pythonAdapter, pythonFileLanguage } from '@/utils/pythonEditor'
 import { followPythonDefinition } from '@/utils/pythonDefinition'
+import { copyPackageText } from '@/utils/copyPackageText'
+import { resolveCloseOperation } from '@/layout/layoutState'
 import { hasPermission } from '@/security/permissionState'
 
 const status = { ADD_FILE: '新增', ADD_TEXT: '新增', REPLACE_FILE: '替换', REPLACE_TEXT: '修改', MOVE: '移动', REMOVE: '移除' }
@@ -161,14 +168,14 @@ const validPath = value => typeof value === 'string' && value.length > 0 && valu
 const operationId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 export default {
   name: 'PythonModelFiles',
-  components: { AppIcon, SftpDialog, PythonPackageEditor, MonacoDiffEditor, PythonSnippetLibrary },
+  components: { AppIcon, SftpDialog, PythonFileTabMenu, PythonPackageEditor, MonacoDiffEditor, PythonSnippetLibrary },
   props: {
     modelId: { type: [Number, String], required: true }, config: { type: Object, required: true }, draft: { type: Object, default: null },
     version: { type: [Number, String], default: null }, projectId: { type: [Number, String], default: null }, editable: Boolean, sftp: Boolean,
   },
   emits: ['saved', 'create-draft', 'dirty', 'busy'],
   data() { return {
-    fullscreen: false, sidebar: true, wrap: true, minimap: false, tabs: [], outline: [],
+    fullscreen: false, sidebar: true, wrap: true, minimap: false, tabs: [], tabMenu: null, outline: [],
     path: '', filter: '', expanded: new Set(), pending: Object.create(null), originals: Object.create(null), revision: null,
     revisionTree: null, operation: null, entrypoint: null, reading: false, saving: false, error: '', request: 0,
     uploadVisible: false, uploadPath: '', uploadFile: null, source: 'LOCAL', sftpPath: '', uploading: false, uploadError: '', progress: 0,
@@ -193,6 +200,15 @@ export default {
     },
     tree() { return packageTree(this.matchingFiles) },
     activeTab() { return this.tabs.find(tab => tab.path === this.path) },
+    duplicateNames() {
+      const seen = new Set(), duplicates = new Set()
+      for (const tab of this.tabs) {
+        const name = tab.path.split('/').at(-1)
+        if (seen.has(name)) duplicates.add(name)
+        seen.add(name)
+      }
+      return duplicates
+    },
     entryPath() {
       const module = (this.entrypoint || this.config.entrypoint)?.target?.split(':')[0]?.replaceAll('.', '/')
       if (!module) return ''
@@ -218,6 +234,7 @@ export default {
     'config.treeDigest'() { if (!this.dirty && !this.saving) this.reset() },
   },
   beforeUnmount() { this.request++; this.disposeTabs() },
+  deactivated() { this.tabMenu = null },
   methods: {
     fileIcon(path) {
       const language = pythonFileLanguage(path)
@@ -257,17 +274,42 @@ export default {
       if (editor && this.activeTab && editor.getModel() === this.activeTab.model) this.activeTab.view = editor.saveViewState()
     },
     disposeTabs() {
+      this.tabMenu = null
       for (const tab of this.tabs) tab.model?.dispose()
       this.tabs = []
       this.outline = []
     },
-    closeTab(tab) {
-      const index = this.tabs.indexOf(tab)
-      if (index < 0) return
-      this.tabs.splice(index, 1)
-      tab.model?.dispose()
-      if (this.path !== tab.path) return
-      this.selectFile((this.tabs[index] || this.tabs.at(-1))?.path || '')
+    openTabMenu(event, tab) {
+      const trigger = event.currentTarget.querySelector('.tab-name')
+      this.tabMenu = markRaw({ tab, trigger, x: event.clientX })
+    },
+    async operateTab(operation, tab) {
+      if (!this.tabs.includes(tab)) return
+      if (operation === 'path' || operation === 'name') {
+        try {
+          await copyPackageText(operation === 'path' ? tab.path : tab.path.split('/').at(-1))
+          this.$message.success(operation === 'path' ? '已复制相对路径' : '已复制文件名')
+        } catch { this.$message.error('复制失败，请检查浏览器剪贴板权限') }
+        return
+      }
+      if (operation === 'reveal') {
+        this.sidebar = true
+        this.filter = ''
+        await this.selectFile(tab.path)
+        await this.$nextTick()
+        this.$el.querySelector('.file-tree .el-tree-node.is-current')?.scrollIntoView({ block: 'nearest' })
+        return
+      }
+      // 复用工作区的关闭规则，一次选定下一个文件，避免批量关闭时逐个加载中间标签。
+      const mapped = this.tabs.map(item => ({ fullPath: item.path, tab: item }))
+      const result = operation === 'saved'
+        ? { tabs: mapped.filter(item => this.pending[item.fullPath]) }
+        : resolveCloseOperation(mapped, this.path, tab.path, operation)
+      const keep = new Set(result.tabs.map(item => item.tab))
+      for (const item of this.tabs) if (!keep.has(item)) item.model?.dispose()
+      this.tabs = [...keep]
+      if (!this.tabs.length) this.sidebar = true
+      if (!this.activeTab) await this.selectFile(this.tabs.length ? result.nextPath || this.tabs[0].path : '')
     },
     async reloadDraft(draft, path) {
       const identity = this.identity
@@ -459,7 +501,12 @@ export default {
       if (editor) {
         editor.focus()
         if (snippet.snippet) editor.trigger('python-snippets', 'editor.action.insertSnippet', { snippet: snippet.code })
-        else { editor.pushUndoStop(); editor.executeEdits('python-snippets', [{ range: editor.getSelection(), text: snippet.code }]); editor.pushUndoStop() }
+        else {
+          editor.pushUndoStop()
+          editor.executeEdits('python-snippets', [{ range: editor.getSelection(), text: snippet.code }],
+            edits => [window.monaco.Selection.fromPositions(edits[0].range.getEndPosition())])
+          editor.pushUndoStop()
+        }
       } else this.editText(this.buffer + (this.buffer.endsWith('\n') || !this.buffer ? '' : '\n') + (snippet.snippet ? plainPythonSnippet(snippet.code) : snippet.code))
       this.snippetsVisible = false
     },
@@ -592,6 +639,7 @@ button:not(:disabled):hover, button:focus-visible { background: var(--active-bg)
 .file-tab { flex: none; padding: 0 6px 0 0; height: 38px; border-right: 1px solid var(--tianshu-border); color: var(--tianshu-text-secondary); }
 .file-tab.active { background: var(--tianshu-bg-surface); color: var(--tianshu-text-primary); box-shadow: inset 0 2px var(--el-color-primary); }
 .tab-name { padding: 0 8px 0 14px; gap: 8px; height: 100%; max-width: 210px; font-size: 13px; }
+.tab-parent { color: var(--tianshu-text-secondary); font-size: 12px; max-width: 86px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tab-close { width: 22px; height: 22px; justify-content: center; border-radius: 4px; padding: 0; }
 .tab-close.modified:not(:hover, :focus-visible) .el-icon { display: none; }
 .tab-close.modified:not(:hover, :focus-visible)::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--tianshu-primary-text); }

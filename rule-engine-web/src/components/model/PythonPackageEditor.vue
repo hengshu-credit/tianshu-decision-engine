@@ -24,7 +24,7 @@
             <path d="M1 3h14M1 7h11a2.5 2.5 0 0 1 0 5H8m2.5-2.5L8 12l2.5 2.5M1 12h4" />
           </svg>
         </button>
-        <button v-if="fullscreen" type="button" aria-label="代码缩略图" title="代码缩略图" :aria-pressed="minimap" :disabled="!editor" @click="$emit('toggle-minimap')">
+        <button v-if="fullscreen" type="button" aria-label="代码缩略图" title="代码缩略图 · 点击或拖动定位" :aria-pressed="minimap" :disabled="!editor" @click="$emit('toggle-minimap')">
           <app-icon name="MapLocation" />
         </button>
       </div>
@@ -84,7 +84,8 @@ const python = computed(() => props.language === 'python')
 const formattable = computed(() => canFormatPackageFile(props.language))
 const display = computed(() => ({
   wordWrap: props.wrap ? 'bounded' : 'off', wordWrapColumn: 100, wrappingIndent: 'indent',
-  minimap: { enabled: props.fullscreen && props.minimap, renderCharacters: false, maxColumn: 100 },
+  // fill 让 Monaco 将整篇文档映射到轨道，并支持从滑块以外的位置按下拖动。
+  minimap: { enabled: props.fullscreen && props.minimap, size: 'fill', showSlider: 'always', renderCharacters: false, maxColumn: 100 },
 }))
 // 模型由文件标签持有，切换文件时只保留文本模型和视图状态。
 const options = computed(() => ({
@@ -271,6 +272,9 @@ button { display: inline-flex; align-items: center; gap: 5px; font: inherit; bac
 button:disabled { opacity: .55; cursor: default; }
 button:not(:disabled):is(:hover, :focus-visible, [aria-pressed="true"]) { color: var(--tianshu-primary-text); background-color: var(--tianshu-bg-muted); }
 .package-editor :deep(.monaco-editor-container) { border: 0; border-radius: 0; font-variation-settings: normal; contain: size; }
+.package-editor :deep(.minimap) { cursor: pointer; }
+.package-editor :deep(.minimap-slider) { cursor: grab; box-shadow: inset 0 0 0 1px var(--tianshu-primary-text); }
+.package-editor :deep(.minimap-slider.active) { cursor: grabbing; }
 .python-files:not(.python-files--fullscreen) .package-editor,
 .python-files:not(.python-files--fullscreen) .package-editor :deep(.monaco-editor-container) { flex: 1 0 auto; }
 .package-editor :deep(.python-definition-link) { cursor: pointer; color: var(--tianshu-primary-text); text-decoration: underline; text-underline-offset: 2px; }
