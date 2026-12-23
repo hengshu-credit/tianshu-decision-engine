@@ -9,7 +9,7 @@
     <el-dialog v-model="previewVisible" title="所选版本预览" width="min(960px, 96vw)" append-to-body destroy-on-close>
       <async-state v-if="loading || error" compact :loading="loading" :error="error ? '版本读取失败' : ''" loading-text="正在读取版本…" @retry="load(true)" />
       <version-snapshot-panel v-else-if="previewRow?.snapshotJson" :resource-type="resourceType"
-        :snapshot="previewRow.snapshotJson" :modified-label="`v${previewRow.versionNo} · 修订 ${previewRow.revisionNo}`" />
+        :snapshot="previewRow.snapshotJson" :modified-label="`业务版本 v${previewRow.versionNo}`" />
       <el-empty v-else description="所选版本没有可查看的快照" />
     </el-dialog>
   </div>
@@ -56,7 +56,7 @@ export default {
       } catch (error) { if (sequence === this.sequence) { this.versions = []; this.history = []; this.error = true; this.$message.error(error.message || '版本读取失败') } }
       finally { if (sequence === this.sequence) this.loading = false }
     },
-    versionLabel(row) { return `指定 v${row.version}${row.revision ? ` · 修订 ${row.revision}` : ''}` },
+    versionLabel(row) { return `指定业务版本 v${row.version}` },
     select(value) {
       if (this.disabled || !this.resourceId || value !== 'LATEST' && !this.versions.some(row => String(row.versionId) === value)) return
       const selectedVersion = this.versions.find(row => String(row.versionId) === String(value))

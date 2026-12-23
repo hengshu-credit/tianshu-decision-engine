@@ -55,7 +55,7 @@
       :rule-id="row.ruleId" :version-mode="row.versionMode || 'LATEST'" :version-binding-id="row.versionBindingId"
       @change="onVersionSelect" @fields="$emit('version-fields', $event)" />
     <div v-else-if="readOnly && row.ruleId" class="action-row">
-      {{ row.versionMode === 'FIXED' ? '固定版本绑定 #' + row.versionBindingId : '跟随最新版' }}
+      {{ row.versionMode === 'FIXED' ? '指定业务版本（待核验）' : '跟随最新版' }}
     </div>
     <div v-if="!readOnly || showInvoke" class="action-footer">
       <el-switch

@@ -74,7 +74,9 @@ export function matchPathContent(value, options = []) {
   // 固定版本的展示快照不依赖当前目录；目录加载后仍以同版本目录为准。
   const saved = value.pathDisplay
   if (value.versionMode === 'FIXED' && saved?.sourceKey === sourceKey && within(path, saved.matchedPath || saved.code)) {
-    Object.assign(base, saved, { suffix: path.slice((saved.matchedPath || saved.code).length) })
+    // 旧展示摘要可能包含修订序号。保留路径名称与定位，业务版本标签从引用本身重新计算。
+    Object.assign(base, saved, { suffix: path.slice((saved.matchedPath || saved.code).length),
+      version: value.versionSource === 'BUSINESS_VERSION' ? base.version : saved.version || base.version })
   }
   const matches = children.flatMap(item => {
     const code = codeOf(item)

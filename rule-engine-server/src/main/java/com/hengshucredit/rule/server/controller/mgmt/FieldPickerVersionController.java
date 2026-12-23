@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** 为字段选择器解析资源版本目录和冻结字段。先按所属资源取得可选版本，再使用版本主键、来源及引用主键读取具体定义。 */
+/** 字段选择器只列出业务版本。精确读取仍兼容历史配置中保存的版本来源及快照主键。 */
 @RestController
 @RequestMapping("/api/rule")
 public class FieldPickerVersionController {
@@ -26,7 +26,7 @@ public class FieldPickerVersionController {
     @GetMapping("/variable/picker-versions/{id}") @RequirePermission(value="variable:view",anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<List<Map<String, Object>>> variables(@PathVariable Long id) { return ApiResponse.ok(versions.catalog("VARIABLE", id)); }
     /**
-     * 列出指定数据对象的可用快照。
+     * 列出指定数据对象的可用业务版本。
      *
      * @param id 数据对象主键
      * @return 对象版本选项
@@ -34,7 +34,7 @@ public class FieldPickerVersionController {
     @GetMapping("/dataobject/picker-versions/{id}") @RequirePermission(value="object:view",anyOf="builtin-object:view")
     public ApiResponse<List<Map<String, Object>>> objects(@PathVariable Long id) { return ApiResponse.ok(versions.catalog("DATA_OBJECT", id)); }
     /**
-     * 为模型及其输出选择固定版本。需 {@code model:view} 权限。
+     * 为模型及其输出选择业务版本。需 {@code model:view} 权限。
      *
      * @param id 模型主键
      * @return 模型的可选版本
@@ -42,7 +42,7 @@ public class FieldPickerVersionController {
     @GetMapping("/model/picker-versions/{id}") @RequirePermission("model:view")
     public ApiResponse<List<Map<String, Object>>> models(@PathVariable Long id) { return ApiResponse.ok(versions.catalog("MODEL", id)); }
     /**
-     * 查询函数调用可固定的版本。
+     * 查询函数调用可选择的业务版本。
      *
      * @param id 函数主键
      * @return 函数版本目录

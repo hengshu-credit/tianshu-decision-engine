@@ -39,10 +39,15 @@ test('固定版本匹配摘要在重新打开时保留，编辑到其他分支�
   expect(matchPathContent({ ...fixed, pathDisplay: shown }, fields)).toMatchObject({ code: 'report.customer.score', version: 'v2' })
   expect(matchPathContent({ ...fixed, code: 'report.other', pathDisplay: shown }, fields).code).toBe('report')
 })
-test('固定业务版本显示同版本目录返回的当前修订号', () => {
+test('业务版本沿用同版本目录的字段名称，日常回显只显示业务号，保留修订信息供回放', () => {
   const fixed = { ...value, versionMode: 'FIXED', versionId: '31', versionSource: 'BUSINESS_VERSION', version: 4, displayVersion: 2 }
   const historical = fields.map(item => ({ ...item, versionMode: 'FIXED', versionId: '31', versionSource: 'BUSINESS_VERSION', version: 7, displayVersion: 2 }))
-  expect(matchPathContent(fixed, historical).version).toBe('v2·记录7')
+  const current = matchPathContent(fixed, historical)
+  expect(current).toMatchObject({ code: 'report.customer.score', label: '信用分', version: 'v2' })
+  expect(historical[2]).toMatchObject({ version: 7, displayVersion: 2, versionId: '31' })
+  const cached = { ...current, version: 'v2·记录7' }
+  expect(matchPathContent({ ...fixed, pathDisplay: cached }, [])).toMatchObject({ version: 'v2', code: current.code })
+  expect(cached.version).toBe('v2·记录7')
 })
 test('API 与模型按所属 ID 匹配，完全匹配不留下空后缀', () => {
   for (const type of ['MODEL', 'EXTERNAL_API']) {

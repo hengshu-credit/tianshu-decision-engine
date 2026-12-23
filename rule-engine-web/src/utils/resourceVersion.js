@@ -9,7 +9,7 @@ export function versionFields(source) {
 export function compactVersion(source) {
   if (!source?.versionMode) return ''
   const display = source.displayVersion ?? source.version
-  const record = source.version != null && String(display) !== String(source.version) ? `·记录${source.version}` : ''
+  const record = source.versionSource !== 'BUSINESS_VERSION' && source.version != null && String(display) !== String(source.version) ? `·记录${source.version}` : ''
   const number = display != null ? `v${display}${record}` : ''
   return source.versionMode === 'FIXED' ? `${source.versionSource === 'FUNCTION_HISTORY' ? '旧' : ''}${number}` : `最新${number ? '·' + number : ''}`
 }
@@ -30,10 +30,22 @@ export function versionDisplayLabel(version) {
   return `v${number}${record != null && String(record) !== String(number) ? ` · 记录 ${record}` : ''}`
 }
 
+// 兼容仍混有原生历史、旧函数记录和精确快照的目录，不能仅凭同号 ID 猜测版本来源。
+export function businessVersionChoices(rows, ownerId) {
+  const heads = new Map()
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.versionSource !== 'BUSINESS_VERSION' || !/^[1-9]\d*$/.test(String(row.versionId))
+      || !/^[1-9]\d*$/.test(String(row.displayVersion)) || row.deleted
+      || row.versionOwnerId != null && String(row.versionOwnerId) !== String(ownerId)) continue
+    const key = String(row.displayVersion)
+    if (!heads.has(key) || Number(row.version) > Number(heads.get(key).version)) heads.set(key, row)
+  }
+  return [...heads.values()].sort((a, b) => Number(b.displayVersion) - Number(a.displayVersion))
+}
+
 export function fieldVersionOptionLabel(entry) {
-  if (entry?.displayVersion == null && entry?.version == null) return '指定版本'
-  const source = entry.versionSource === 'BUSINESS_VERSION' ? '业务 ' : entry.versionSource === 'FUNCTION_HISTORY' ? '旧' : ''
-  return source + versionDisplayLabel(entry)
+  if (entry?.versionSource !== 'BUSINESS_VERSION') return '沿用原配置'
+  return entry.displayVersion == null ? '指定业务版本' : `v${entry.displayVersion}`
 }
 
 export function pickerVersionLabel(item, fallbackVersion) {

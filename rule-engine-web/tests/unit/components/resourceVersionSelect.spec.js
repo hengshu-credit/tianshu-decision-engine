@@ -4,7 +4,7 @@ import { getResourceVersions } from '@/api/resourceVersions'
 
 vi.mock('@/api/resourceVersions', () => ({ getResourceVersions: vi.fn() }))
 const value = { versionMode: 'FIXED', versionId: '81' }
-const workspace = { versions: [{ versionId: '93', version: 2, status: 'ACTIVE' }], history: [{ id: '81', versionNo: 2 }, { id: '93', versionNo: 2 }] }
+const workspace = { versions: [{ versionId: '93', version: 2, revision: 15, status: 'ACTIVE' }], history: [{ id: '81', versionNo: 2 }, { id: '93', versionNo: 2 }] }
 beforeEach(() => { vi.clearAllMocks(); getResourceVersions.mockResolvedValue({ data: workspace }) })
 
 test('覆盖后旧锚点继续显示同一业务版本，不显示裸快照 ID 或改写绑定', async () => {
@@ -12,7 +12,8 @@ test('覆盖后旧锚点继续显示同一业务版本，不显示裸快照 ID �
   await wrapper.vm.load(true); await flushPromises()
   expect(wrapper.vm.selected).toBe('93')
   expect(wrapper.emitted('update:modelValue')).toBeUndefined()
-  expect(wrapper.findAllComponents({ name: 'ElOption' }).map(option => option.attributes('label'))).toContain('指定 v2')
+  expect(wrapper.findAllComponents({ name: 'ElOption' }).map(option => option.attributes('label'))).toContain('指定业务版本 v2')
+  expect(wrapper.vm.selectedLabel).not.toMatch(/修订|记录|快照/)
   wrapper.unmount()
 })
 

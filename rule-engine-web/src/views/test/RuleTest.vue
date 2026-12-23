@@ -82,7 +82,7 @@
               <resource-version-select v-if="isExperiment" v-model="experimentVersion" resource-type="EXPERIMENT"
                 :resource-id="selectedRuleId" @change="onTestSourceChange" />
               <el-select v-else v-model="selectedTestSourceValue" :loading="testSourcesLoading" :disabled="testSourcesLoading" style="width: 100%" data-testid="rule-test-source" @change="onTestSourceChange">
-                <el-option v-for="item in testSourceOptions" :key="item.value" :label="item.label" :value="item.value" />
+                <el-option v-for="item in visibleTestSources" :key="item.value" :label="item.label" :value="item.value" :disabled="item.replayOnly" />
               </el-select>
             </el-form-item>
           </el-form>
@@ -840,11 +840,17 @@ export default {
       if (this.inputMode !== 'json') return ''
       try { this.parseInputJson(); return '' } catch (error) { return error.message }
     },
+    visibleTestSources() {
+      // 测试记录仍可精确载入当时的修订，正常选版不重复列出同一业务版本的发布快照。
+      return this.testSourceOptions.filter(item => !item.replayOnly || item.value === this.selectedTestSourceValue)
+    },
     selectedExecutionSource() {
       return this.testSourceOptions.find(item => item.value === this.selectedTestSourceValue)?.source || null
     },
     selectedTestSourceLabel() {
-      if (this.isExperiment) return this.experimentVersion.versionId ? '指定分流版本 #' + this.experimentVersion.versionId : '最新版（当前生产）'
+      if (this.isExperiment) return this.experimentVersion.versionId
+        ? (this.experimentVersion.version ? '指定业务版本 v' + this.experimentVersion.version : '指定业务版本')
+        : '最新版（当前生产）'
       return this.testSourceOptions.find(item => item.value === this.selectedTestSourceValue)?.label || ''
     },
     resultThrottled() {
@@ -934,11 +940,14 @@ export default {
         if (!Array.isArray(revisions) || !Array.isArray(versions)) throw new Error('测试版本列表响应不完整，请重新加载')
         const ordered = (Array.isArray(revisions) ? [...revisions] : []).filter(item => item.state !== 'DELETED')
           .sort((left, right) => (right.revisionNo || 0) - (left.revisionNo || 0))
+        const hasBusinessVersions = versions.some(item => item.bindingId && item.available !== false)
         const revisionOptions = ordered.map(item => ({
+          replayOnly: hasBusinessVersions && ['PUBLISHED', 'OFFLINE'].includes(item.state),
           value: `REVISION:${item.id}`, source: revisionTestSource(item),
           label: `${item.state === 'DRAFT' ? '草稿' : '修订'} ${item.revisionNo || item.id} · ${{ DRAFT: '未发布', REVIEW: '评审中', APPROVED: '已批准', PUBLISHED: '已发布', OFFLINE: '已下线', REJECTED: '已驳回' }[item.state] || item.state}`,
         })).filter(item => item.source)
         const versionOptions = (Array.isArray(versions) ? versions : []).map(item => ({
+          replayOnly: hasBusinessVersions,
           value: `VERSION:${item.id}`, source: { sourceType: 'VERSION', sourceId: String(item.id) },
           label: `发布版本 v${item.version}${item.generation > 1 ? ` · 第 ${item.generation} 次发布` : ''}${item.available === false ? ' · 缺少可验证制品' : ''}`,
         }))

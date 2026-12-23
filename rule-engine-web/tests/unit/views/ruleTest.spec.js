@@ -291,6 +291,13 @@ describe('RuleTest — 初始化与数据加载', () => {
     wrapper.vm.selectedRuleId = 1
     await wrapper.vm.loadExecutionSources()
     expect(wrapper.vm.selectedExecutionSource).toEqual({ sourceType: 'LATEST' })
+    expect(wrapper.vm.visibleTestSources.map(item => item.value)).toEqual(['LATEST', 'BUSINESS_VERSION:71'])
+    // 历史测试仍能精确载入当时记录，切回日常测试后不再作为新选项出现。
+    wrapper.vm.selectedTestSourceValue = 'VERSION:91'
+    expect(wrapper.vm.selectedExecutionSource).toEqual({ sourceType: 'VERSION', sourceId: '91' })
+    expect(wrapper.vm.visibleTestSources.find(item => item.value === 'VERSION:91').replayOnly).toBe(true)
+    wrapper.vm.selectedTestSourceValue = 'BUSINESS_VERSION:71'
+    expect(wrapper.vm.visibleTestSources.map(item => item.value)).toEqual(['LATEST', 'BUSINESS_VERSION:71'])
   })
 
   test('测试版本响应格式损坏不能伪装成无修订并改测工作区', async () => {

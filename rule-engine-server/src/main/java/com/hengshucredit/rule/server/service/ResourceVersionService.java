@@ -432,7 +432,7 @@ public class ResourceVersionService {
     }
 
     /**
-     * 列出目标资源可供引用的版本。
+     * 日常配置只列出未删除、已发布的业务版本头，历史快照只供精确读取和回放。
      *
      * @param refType 与引用主键配套的资源类型
      * @param ownerId 所属主体主键
@@ -449,41 +449,6 @@ public class ResourceVersionService {
             item.put("displayVersion", head.getDisplayVersion()); item.put("versionSource", "BUSINESS_VERSION");
             item.put("latest", Objects.equals(head.getId(), resource.getEffectiveVersionId()));
             result.add(item);
-        }
-        if (refType.startsWith("MODEL")) {
-            for (RuleModelVersion version : readPublished(() -> modelVersionMapper.selectList(new LambdaQueryWrapper<RuleModelVersion>()
-                    .select(RuleModelVersion.class, field -> !Set.of("modelContent", "executionSnapshotJson").contains(field.getProperty()))
-                    .eq(RuleModelVersion::getModelId, ownerId).orderByDesc(RuleModelVersion::getVersion)))) {
-                Map<String, Object> item = versionOption(version.getId(), version.getVersion(), ownerId);
-                item.put("displayVersion", version.getDisplayVersion());
-                if (nativeVersionDeleted(history, "MODEL", ownerId, version.getBusinessVersion(), version.getId())) {
-                    item.put("disabled", true); item.put("reason", "所属业务版本已删除");
-                } else if (!Integer.valueOf(1).equals(version.getStatus()) || version.getExecutionSnapshotDigest() == null) {
-                    item.put("disabled", true); item.put("reason", "模型版本缺少已发布执行快照");
-                }
-                result.add(item);
-            }
-        } else {
-            String type = governanceType(refType);
-            for (GovernedResourceVersion version : history) {
-                if (published(version)) {
-                    Map<String, Object> option = versionOption(version.getId(), version.getVersionNo(), ownerId);
-                    option.put("displayVersion", version.getDisplayVersion());
-                    result.add(option);
-                }
-            }
-            if ("FUNCTION".equals(type)) for (RuleFunctionVersion version : readPublished(() -> functionVersionMapper.selectList(new LambdaQueryWrapper<RuleFunctionVersion>()
-                    .eq(RuleFunctionVersion::getFunctionId, ownerId).orderByDesc(RuleFunctionVersion::getVersion)))) {
-                Map<String, Object> option = versionOption(version.getId(), version.getVersion(), ownerId);
-                option.put("displayVersion", version.getDisplayVersion());
-                option.put("versionSource", "FUNCTION_HISTORY");
-                if (nativeVersionDeleted(history, "FUNCTION", ownerId, version.getBusinessVersion(), version.getId())) { option.put("disabled", true); option.put("reason", "所属业务版本已删除"); }
-                else if (version.getFunctionJson() == null || version.getFunctionJson().isBlank()) { option.put("disabled", true); option.put("reason", "历史函数缺少执行快照"); }
-                else if (!Integer.valueOf(1).equals(JSON.parseObject(version.getFunctionJson()).getInteger("status"))) {
-                    option.put("disabled", true); option.put("reason", "历史函数版本未发布或已停用");
-                }
-                result.add(option);
-            }
         }
         return result;
     }
@@ -738,7 +703,7 @@ public class ResourceVersionService {
     }
 
     /**
-     * 判断对应的原生版本是否已移除。供 {@code catalog} 使用。
+     * 判断历史引用所对应的原生版本是否已移除。
      *
      * @param history 历史
      * @param type 用于选择处理分支的类型，分支判断包括{@code MODEL}

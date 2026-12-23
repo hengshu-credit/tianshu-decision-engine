@@ -44,12 +44,18 @@ test('发布字段回调包含所属规则和完整版本，并在切规则加�
 test('版本选项持久化稳定绑定 ID，未指定时是最新版，迟到结果不覆盖其他规则', async () => {
   let resolveOld
   api.listPublishedVersions.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve }))
-    .mockResolvedValueOnce({ data: [{ id: '91', bindingId: '9007199254740993', version: 2, outputFields: [{ scriptName: 'score' }] }] })
+    .mockResolvedValueOnce({ data: [
+      { id: '90', version: 1 }, { id: '91', bindingId: '9007199254740993', version: 2, outputFields: [{ scriptName: 'score' }] },
+      { id: '92', version: 3, bindingId: '99', deleted: true },
+    ] })
   const wrapper = mount(RuleCallVersionSelect, { props: { ruleId: '1' } })
   await wrapper.setProps({ ruleId: '2' }); await flushPromises()
   resolveOld({ data: [{ id: '80', bindingId: '8', version: 1 }] }); await flushPromises()
   expect(wrapper.vm.versions.map(item => item.bindingId)).toEqual(['9007199254740993'])
-  expect(wrapper.vm.latestLabel).toBe('最新 · v2')
+  expect(wrapper.vm.latestLabel).toBe('最新版 · v2')
+  wrapper.vm.select('90')
+  wrapper.vm.select('99')
+  expect(wrapper.emitted('change')).toBeUndefined()
   wrapper.vm.select('9007199254740993')
   expect(wrapper.emitted('change')[0]).toEqual([{ versionMode: 'FIXED', versionBindingId: '9007199254740993' }])
   wrapper.vm.select('LATEST')

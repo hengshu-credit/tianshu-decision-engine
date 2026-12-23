@@ -543,19 +543,34 @@ for (const [mode, groupCodes, ruleCodes] of [
   })
   data.set('/api/rule/definition/125/published-versions', () => rules[0].status
     ? [{ bindingId: 47, version: 7, available: true }] : [])
-  data.set('/api/rule/definition/126/published-versions', [{ bindingId: '9007199254740997', version: 3, available: true }])
+  data.set('/api/rule/definition/126/published-versions', [
+    { id: '211', bindingId: '9007199254740997', version: 3, available: true, latest: false },
+    { id: '210', version: 3, revisionNo: 2 }, // 无业务绑定的历史快照
+    { id: '202', bindingId: '9007199254740998', version: 1, available: true, latest: true },
+  ])
   const harness = await openDetailPage(page, '/experiment/detail/61', data)
   const groups = page.locator('.group-action-form:visible')
   await expect(groups.locator('.rule-summary .rule-name')).toHaveText(ruleCodes)
   await expect(groups.first()).toContainText('规则未发布或已停用')
-  await expect(groups.last().locator('.rule-call-version .el-select')).toContainText('v3')
+  const selector = groups.last().locator('.rule-call-version .el-select')
+  await expect(selector).toContainText('v3')
+  await selector.click()
+  const catalog = page.locator('#' + await selector.getByRole('combobox').getAttribute('aria-controls'))
+  await expect(catalog.getByRole('option')).toHaveText(['最新版 · v1', 'v3', 'v1'])
+  await expect(catalog).toContainText('指定业务版本')
+  await expect(catalog).not.toContainText(/快照|修订|记录|undefined/)
+  await catalog.getByRole('option', { name: '最新版 · v1' }).click()
+  await expect(selector).toContainText('最新版 · v1')
+  await selector.click()
+  await catalog.getByRole('option', { name: 'v3', exact: true }).click()
+  await expect(selector).toContainText('v3')
   await expect(groups.getByText('原规则引用已失效，请重新选择')).toHaveCount(0)
   rules[0].status = 1
   rules[0].publishedVersion = 7
   await groups.first().getByRole('button', { name: '刷新' }).click()
   await expect(groups.first().getByText(/规则未发布或已停用/)).toHaveCount(0)
   await expect(groups.first().locator('.rule-summary .rule-name')).toHaveText(ruleCodes[0])
-  await expect(groups.first().locator('.rule-call-version .el-select')).toContainText('最新 · v7')
+  await expect(groups.first().locator('.rule-call-version .el-select')).toContainText('最新版 · v7')
   await expect(groups.last().locator('.rule-summary .rule-name')).toHaveText(ruleCodes[1])
   harness.assertClean()
   expect(harness.pageErrors).toEqual([])

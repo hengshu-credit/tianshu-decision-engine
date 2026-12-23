@@ -165,12 +165,41 @@ public class ResourceVersionServiceTest {
                 return resource;
             }
         });
+        var original = JSON.parseObject(JSON.toJSONString(other), GovernedResourceVersion.class);
+        original.setId(93L); original.setVersionNo(3); versions.put(93L, original);
         var catalog = service.catalog("VARIABLE", 11L);
+        assertEquals(List.of("92", "91"), catalog.stream().map(entry -> entry.get("versionId")).toList());
+        assertTrue(catalog.stream().allMatch(entry -> "BUSINESS_VERSION".equals(entry.get("versionSource"))));
         assertEquals(3, catalog.get(0).get("displayVersion"));
         var production = catalog.stream().filter(entry -> Boolean.TRUE.equals(entry.get("latest"))).toList();
         assertEquals(1, production.size());
         assertEquals("91", production.get(0).get("versionId"));
         assertEquals(2, production.get(0).get("displayVersion"));
+    }
+
+    @Test public void businessCatalogDoesNotExposeNativeHistoryAndDoesNotReviveRemovedHeads() {
+        for (String type : List.of("VARIABLE", "DATA_OBJECT", "MODEL", "FUNCTION", "EXTERNAL_API")) {
+            versions.clear();
+            var active = version(type, "{\"id\":11}");
+            active.setBusinessVersion(2);
+            var old = JSON.parseObject(JSON.toJSONString(active), GovernedResourceVersion.class);
+            old.setId(92L); old.setBusinessVersion(1); old.setVersionNo(2); versions.put(92L, old);
+            var removed = JSON.parseObject(JSON.toJSONString(old), GovernedResourceVersion.class);
+            removed.setId(93L); removed.setVersionNo(3); removed.setDeleted(true); versions.put(93L, removed);
+            ReflectionTestUtils.setField(service, "bootstrap", new com.hengshucredit.rule.server.governance.GovernanceResourceBootstrapService() {
+                @Override public com.hengshucredit.rule.model.entity.GovernedResource ensure(String kind, Long id) {
+                    assertEquals(type, kind); assertEquals(Long.valueOf(11), id);
+                    var resource = new com.hengshucredit.rule.model.entity.GovernedResource();
+                    resource.setEffectiveVersionId(active.getId());
+                    return resource;
+                }
+            });
+            var catalog = service.catalog(type, 11L);
+            assertEquals(type, 1, catalog.size());
+            assertEquals("BUSINESS_VERSION", catalog.get(0).get("versionSource"));
+            assertEquals(2, catalog.get(0).get("displayVersion"));
+            assertEquals("91", catalog.get(0).get("versionId"));
+        }
     }
 
     @Test public void fixedConstantUsesHistoricalValueAndValidatesOwnership() {

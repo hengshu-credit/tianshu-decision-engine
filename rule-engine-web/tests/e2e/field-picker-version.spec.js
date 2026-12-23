@@ -7,8 +7,18 @@ for (const colorScheme of ['LIGHT', 'DARK']) test(`${colorScheme} 指定版本�
   await page.addInitScript(scheme => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify({ schemaVersion: 1, colorScheme: scheme, accentPreset: 'THEME_BLUE', sidebarTheme: 'DARK', contentWidth: 'FLUID', fixedSidebar: true, colorWeak: false })), colorScheme)
   const data = createDesignerApiData()
   data.get('/api/rule/variable/project/1').find(variable => variable.id === 1).displayVersion = 3
-  data.set('/api/rule/variable/picker-versions/1', [{ versionId: '204', version: 4, displayVersion: 4, latest: false }, { versionId: '203', version: 3, displayVersion: 3, latest: true }, { versionId: '9007199254740993', version: 2 }])
-  data.set('/api/rule/variable/picker-version/9007199254740993', { versionId: '9007199254740993', version: 2, versionOwnerId: '1', refId: '1', refType: 'VARIABLE', code: 'age_before', label: '历史年龄', valueType: 'INTEGER', varSource: 'INPUT' })
+  const business = { versionSource: 'BUSINESS_VERSION', versionOwnerId: '1' }
+  data.set('/api/rule/variable/picker-versions/1', [
+    { ...business, versionId: '204', version: 4, displayVersion: 4, latest: false },
+    { ...business, versionId: '203', version: 3, displayVersion: 3, latest: true },
+    { ...business, versionId: '9007199254740993', version: 7, displayVersion: 2 },
+    { versionId: '9007199254740993', version: 7, displayVersion: 2 }, { versionId: '201', version: 1, displayVersion: 1 },
+  ])
+  data.set('/api/rule/variable/picker-version/9007199254740993', ({ url }) => {
+    expect(url.searchParams.get('versionSource')).toBe('BUSINESS_VERSION')
+    return { ...business, versionId: '9007199254740993', version: 7, displayVersion: 2,
+      refId: '1', refType: 'VARIABLE', code: 'age_before', label: '历史年龄', valueType: 'INTEGER', varSource: 'INPUT' }
+  })
   const { requests, assertClean } = await installDistRoutes(page, { apiData: data })
   await page.goto('http://tianshu.local/index.html#/designer/table/101')
   await page.getByRole('button', { name: '添加行', exact: true }).click()
@@ -18,8 +28,12 @@ for (const colorScheme of ['LIGHT', 'DARK']) test(`${colorScheme} 指定版本�
   await expect(panel.getByRole('toolbar', { name: '配置面板' })).toBeVisible()
   expect(requests.some(request => request.url.includes('picker-versions'))).toBe(false)
   const row = panel.getByRole('row').filter({ has: page.getByRole('gridcell', { name: '年龄', exact: true }) })
-  await expect(row.locator('.fp-version-select')).toContainText('最新 · v3')
+  await expect(row.locator('.fp-version-select')).toContainText('最新版 · v3')
   await row.locator('.fp-version-select .el-select__wrapper').click()
+  const options = page.locator('#' + await row.getByRole('combobox', { name: '选择字段版本' }).getAttribute('aria-controls'))
+  await expect(options).toContainText('指定业务版本')
+  await expect(options.getByRole('option')).toHaveText(['最新版 · v3', 'v4', 'v3', 'v2'])
+  await expect(options).not.toContainText(/记录|修订|快照/)
   await page.getByRole('option', { name: 'v2', exact: true }).click()
   const historical = panel.getByRole('row').filter({ hasText: '历史年龄' })
   await historical.locator('.content-ref__name').dblclick()
@@ -34,7 +48,7 @@ for (const colorScheme of ['LIGHT', 'DARK']) test(`${colorScheme} 指定版本�
   await expect(panel.getByRole('textbox', { name: '搜索内容名称或编码' })).toHaveValue('age')
   await panel.getByRole('button', { name: /^变量/ }).click()
   await panel.getByRole('row').filter({ hasText: '历史年龄' }).locator('.fp-version-select .el-select__wrapper').click()
-  await page.getByRole('option', { name: '最新 · v3', exact: true }).click()
+  await page.getByRole('option', { name: '最新版 · v3', exact: true }).click()
   await expect(field).toHaveValue('年龄 age 最新·v3')
   const preview = panel.locator('.fp-preview')
   await panel.getByRole('row').filter({ has: page.getByRole('gridcell', { name: '年龄', exact: true }) }).locator('.content-ref__name').click()

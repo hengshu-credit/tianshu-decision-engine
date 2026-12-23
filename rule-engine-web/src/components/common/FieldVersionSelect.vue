@@ -1,14 +1,17 @@
 <template>
-  <el-select v-if="identity" class="fp-version-select" :model-value="selected" size="small" :loading="loading" :disabled="disabled" :title="title" aria-label="选择字段版本" @visible-change="load" @change="change">
+  <el-select v-if="identity" class="fp-version-select" :model-value="selected" :placeholder="selectionNotice"
+    size="small" :loading="loading" :disabled="disabled" :title="title" aria-label="选择字段版本" @visible-change="load" @change="change">
     <el-option value="LATEST" :label="latestLabel" />
-    <el-option v-for="entry in versions" :key="versionKey(entry)" :value="versionKey(entry)" :label="versionLabel(entry)" :disabled="entry.disabled" :title="entry.reason || (entry.versionSource === 'BUSINESS_VERSION' ? `使用业务 v${entry.displayVersion}，跟随该版本的覆盖发布` : `${entry.versionSource === 'FUNCTION_HISTORY' ? '接入治理前的历史版本，' : ''}固定使用快照 v${entry.version}`)" />
-    <el-option v-if="selected !== 'LATEST' && !versions.some(entry => versionKey(entry) === selected)" :value="selected" :label="versionLabel(selection)" />
+    <el-option-group v-if="versions.length" label="指定业务版本">
+      <el-option v-for="entry in versions" :key="versionKey(entry)" :value="versionKey(entry)" :label="versionLabel(entry)"
+        :disabled="entry.disabled" :title="entry.reason || `使用业务 v${entry.displayVersion}，跟随该版本的覆盖发布`" />
+    </el-option-group>
   </el-select>
   <span v-else>{{ fallback }}</span>
 </template>
 <script>
 import { listFieldVersions, getFieldVersion, getFieldVersionFields } from '@/api/fieldPickerVersion'
-import { fieldVersionOptionLabel, pickerVersionLabel, pickerVersionNumber, resourceVersionIdentity } from '@/utils/resourceVersion'
+import { businessVersionChoices, fieldVersionOptionLabel, pickerVersionLabel, pickerVersionNumber, resourceVersionIdentity } from '@/utils/resourceVersion'
 export default {
   name: 'FieldVersionSelect',
   props: { item: { type: Object, default: null }, selection: { type: Object, default: () => ({}) }, disabled: Boolean },
@@ -26,17 +29,27 @@ export default {
         && String(row.versionOwnerId) === this.identity.ownerId
         && String(row.displayVersion) === String(item.displayVersion)) || item
     },
-    selected() { return this.selection.versionMode === 'FIXED' ? this.versionKey(this.selectedEntry) : 'LATEST' },
+    legacy() { return this.selection.versionMode === 'FIXED' && this.selection.versionSource !== 'BUSINESS_VERSION' },
+    selected() {
+      if (this.selection.versionMode !== 'FIXED') return 'LATEST'
+      if (this.legacy) return undefined
+      const key = this.versionKey(this.selectedEntry)
+      return this.versions.some(row => this.versionKey(row) === key) ? key : undefined
+    },
+    selectionNotice() {
+      if (this.legacy) return '沿用原配置'
+      if (this.selection.versionMode !== 'FIXED') return this.latestLabel
+      return this.loaded ? '所选版本不可用' : this.versionLabel(this.selection)
+    },
     production() { return this.versions.find(entry => entry.latest === true) },
     latest() { return this.production?.displayVersion ?? this.production?.version
       ?? (!this.loaded && this.item?.versionMode !== 'FIXED' ? pickerVersionNumber(this.item) : null) },
-    latestLabel() { return this.latest != null ? `最新 · v${this.latest}` : '最新' },
+    latestLabel() { return this.latest != null ? `最新版 · v${this.latest}` : '最新版' },
     fallback() { return pickerVersionLabel(this.item) },
     title() {
       if (this.selected === 'LATEST') return `跟随${this.latestLabel}`
-      return this.selectedEntry.versionSource === 'BUSINESS_VERSION'
-        ? `${this.versionLabel(this.selectedEntry)}，跟随该版本的覆盖发布`
-        : `固定使用快照 ${this.versionLabel(this.selection)}`
+      if (this.legacy) return '原引用保持不变，重新选择最新版或业务版本后替换'
+      return `指定业务版本 ${this.versionLabel(this.selectedEntry)}，跟随该版本的覆盖发布`
     },
   },
   watch: { identityKey() { this.requestNumber++; this.versions = []; this.loaded = false; this.loading = false } },
@@ -52,22 +65,32 @@ export default {
       try {
         const response = await listFieldVersions(this.identity)
         if (request !== this.requestNumber) return
-        this.versions = response.data || []; this.loaded = true
-      } catch (error) { if (request === this.requestNumber) this.$message?.error(error.message || '版本加载失败') }
+        this.versions = businessVersionChoices(response.data, this.identity.ownerId)
+        this.loaded = true
+      } catch (error) {
+        if (request === this.requestNumber) { this.versions = []; this.$message?.error(error.message || '版本加载失败') }
+      }
       finally { if (request === this.requestNumber) this.loading = false }
     },
     async change(value) {
-      if (this.disabled) return
+      if (this.disabled || !this.identity) return
+      const selected = this.versions.find(entry => this.versionKey(entry) === value)
+      if (value !== 'LATEST' && (!selected || selected.disabled)) return
       const request = ++this.requestNumber
       if (value === 'LATEST') { this.loading = false; this.$emit('loading', false); this.$emit('change', { versionMode: 'LATEST', versionId: null, version: this.latest, versionOwnerId: this.identity.ownerId }); return }
       this.loading = true
       this.$emit('loading', true)
       try {
-        const selected = this.versions.find(entry => this.versionKey(entry) === value) || this.selection
-        const versionId = selected.versionId || value
+        const versionId = selected.versionId
         const response = await (this.item._versionGroup ? getFieldVersionFields(this.identity, versionId, selected.versionSource) : getFieldVersion(this.identity, versionId, selected.versionSource))
         if (request !== this.requestNumber) return
-        this.$emit('change', { ...response.data, versionMode: 'FIXED' })
+        const result = response.data
+        if (result?.versionSource !== 'BUSINESS_VERSION' || String(result.versionId) !== String(versionId)
+          || String(result.versionOwnerId) !== this.identity.ownerId || String(result.displayVersion) !== String(selected.displayVersion)
+          || (!this.item._versionGroup && (String(result.refId) !== this.identity.refId || result.refType !== this.identity.refType))) {
+          throw new Error('返回的业务版本与所选字段不一致，请重新选择')
+        }
+        this.$emit('change', { ...result, versionMode: 'FIXED' })
       } catch (error) { if (request === this.requestNumber) this.$message?.error(error.message || '该版本中没有此字段，请选择其他版本') }
       finally { if (request === this.requestNumber) { this.loading = false; this.$emit('loading', false) } }
     },

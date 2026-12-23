@@ -17,7 +17,7 @@ for (const scheme of ['LIGHT', 'DARK']) test(`${scheme} 函数选入后逐个配
   const panel = page.locator('.fp-panel:visible')
   await checkNativeDropdown(page, panel.getByRole('combobox', { name: '每页字段数' }))
   await panel.getByRole('button', { name: /^函数 \/ 方法/ }).click()
-  await expect(panel.locator('.fp-row').filter({ hasText: '列表求和' })).toContainText('最新 · v3')
+  await expect(panel.locator('.fp-row').filter({ hasText: '列表求和' })).toContainText('最新版 · v3')
   await panel.locator('.fp-row').filter({ hasText: '列表求和' }).locator('.content-ref__name').dblclick()
   await expect(page).toHaveURL(/\/designer\/table\/101$/)
   await page.getByRole('button', { name: '配置参数 values', exact: true }).click()
