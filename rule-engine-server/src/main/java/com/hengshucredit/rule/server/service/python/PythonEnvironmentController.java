@@ -66,9 +66,9 @@ public class PythonEnvironmentController {
         throw new IllegalArgumentException("未找到可用的环境版本");
     }
     /**
-     * 给环境构建表单提供运行基座允许使用的模板。
+     * 给环境构建表单提供运行设备和各节点的可用性。
      *
-     * @return 模板标识与展示名称列表
+     * @return 设备标识、名称、可用状态与不可用原因
      */
     @GetMapping("/profiles")
     @RequirePermission("model:view")
@@ -193,7 +193,7 @@ public class PythonEnvironmentController {
      * @param name 环境展示名称
      * @param projectId 所属项目主键，全局资源为空
      * @param requirements 受管软件源中的依赖声明列表
-     * @param profile CPU环境模板标识
+     * @param profile 运行设备或旧环境模板标识
      */
     public record Build(String name, Long projectId, List<String> requirements, String profile) {}
     /**

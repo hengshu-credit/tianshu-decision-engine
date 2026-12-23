@@ -1,0 +1,10 @@
+# 可选覆盖。仅在已为 Docker 配置 NVIDIA GPU 的运行节点上与 Python Runtime 一起使用。
+services:
+  python-runtime:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

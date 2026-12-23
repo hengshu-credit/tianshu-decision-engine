@@ -260,6 +260,7 @@ class Pool:
     slots: list
     prepared: asyncio.Future
     disposable: bool = False
+    gpu: bool = False
     warmup_cases: int = 0
     resource_modules: int = 0
     state: str = "WARMING"
@@ -564,7 +565,7 @@ class Supervisor:
                 self._begin_drain(pool)
             await asyncio.gather(*(self.drain(pool.key) for pool in victims))
 
-    async def prepare(self, key, python, root, config, *, disposable=False):
+    async def prepare(self, key, python, root, config, *, disposable=False, gpu=False):
         """首次调用时为冻结版本启动进程并执行模型初始化和预热。同一身份、路径和配置的并发请求共享准备任务。
         每个进程须返回相同契约。绑定冲突、预算不足、准备超时或契约不符会抛出 RuntimeFailure。
         仅对已审核的模型目录调用，预热会在子进程内执行其中的代码。
@@ -575,6 +576,7 @@ class Supervisor:
             root (str | Path) 已存在且包含模型模块的根目录，也是 Worker 的工作目录。
             config (dict[str, object]) 含 entrypoint 的配置，可指定 workers、nativeThreads、memoryLimitBytes、startupTimeoutMs、warmupCases 和 contractDigest。
             disposable (bool) 仅限关键字，默认 False。为 True 时新建池在无任务且未受保护时可被自动回收。
+            gpu (bool) 仅由已校验的冻结环境决定，替换 Worker 时沿用。
 
         返回值
             dict[str, object] 已通过各进程一致性检查的模型契约副本，contractDigest 可用于后续比对。
@@ -621,7 +623,7 @@ class Supervisor:
         await self._make_room(key, workers, threads, memory)
         pool = self.pools.get(key)
         if pool is not None:
-            if (python, root, fingerprint) != (pool.python, pool.root, pool.fingerprint):
+            if (python, root, fingerprint, gpu) != (pool.python, pool.root, pool.fingerprint, pool.gpu):
                 raise RuntimeFailure("INVALID_INPUT", "immutable model key already has a different binding")
             if pool.state not in ("WARMING", "ONLINE"):
                 raise RuntimeFailure("UNAVAILABLE", "pool is draining")
@@ -630,7 +632,7 @@ class Supervisor:
             # The management RPC may disconnect while a shared prepare operation completes.
             future.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
             pool = Pool(key, python, root, fingerprint, options, threads, memory, startup / 1000,
-                        [Slot() for _ in range(workers)], future, disposable=disposable)
+                        [Slot() for _ in range(workers)], future, disposable=disposable, gpu=gpu)
             warmups = config.get("warmupCases")
             resources = config.get("resourceModules", config.get("resources"))
             pool.warmup_cases = len(warmups) if isinstance(warmups, list) else 0
@@ -1161,7 +1163,7 @@ class Supervisor:
             graceful = await sup._serve(pool, slot)
         """
         started = time.monotonic()
-        slot.process = await WorkerProcess.start(pool.python, pool.root, pool.threads, pool.memory)
+        slot.process = await WorkerProcess.start(pool.python, pool.root, pool.threads, pool.memory, gpu=pool.gpu)
         self.event("WORKER_START", key=pool.key, since=started, generation=slot.process.generation)
         if pool.state not in ("WARMING", "ONLINE"):
             return False

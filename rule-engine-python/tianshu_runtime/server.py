@@ -22,16 +22,18 @@ import grpc
 
 from . import download_sources
 from .artifacts import ArtifactStore, encoded, hashed, safe_digest
+from .devices import check_device, device_sources, profiles
 from .environments import Environments, atomic_json
 from .package_versions import package_versions
 from .protocol import runtime_pb2 as pb, runtime_pb2_grpc as rpc
 from .residency import read_online, write_online
 from .supervisor import ModelKey, RuntimeFailure, Supervisor
 from .telemetry import CallStages, LifecycleJournal
-from .wheelhouse import CPU_PROFILES
 
 
 RPC_MESSAGE_LIMIT = 8 << 20
+LIGHT_NAME = "轻量环境 · CPU"
+HSCREDIT_NAME = "HSCredit 全量环境 · CPU"
 
 
 def document(value):
@@ -512,7 +514,7 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def GetProfiles(self, request, context):
-        """获取部署基座支持的 CPU 环境模板。模板由运行时统一维护，项目共享同一份目录。
+        """获取当前节点可用的运行设备与内置环境初始化状态。
 
         输入参数
             request (pb.Scope) 保留统一的作用域消息，不按 project_id 筛选，可传空消息。
@@ -529,8 +531,35 @@ class Service(rpc.PythonRuntimeServicer):
             reply = await stub.GetProfiles(pb.Scope(), metadata=admin, timeout=3)
             names = {item["id"]: item["name"] for item in json.loads(reply.json)}
         """
-        names = {"custom": "自定义 CPU", "general-cpu": "通用 CPU", "torch-pyg-cpu": "Torch / PyG CPU"}
-        return document([{"id": key, "name": names.get(key, key)} for key in CPU_PROFILES])
+        return document(await asyncio.to_thread(self.device_profiles))
+
+    def device_profiles(self):
+        """控制台只展示全局内置任务的状态，避免泄露其他构建任务的内容。"""
+        result = profiles()
+        with self.job_state_lock():
+            path = self.jobs / (self.builtin_id() + ".json")
+            if path.exists():
+                job = json.loads(path.read_bytes())
+                if job["state"] != "READY":
+                    result[0]["hscreditState"] = job["state"]
+        return result
+
+    def builtin_id(self):
+        """同一共享目录和基座只登记一次初始构建，重启不升级、不同副本不重复下载。"""
+        return hashed(encoded(["hscredit[all]", self.envs.base_digest]))[:32]
+
+    def init_environments(self):
+        """同步准备轻量环境，全量依赖由现有后台队列安装，均交给管理端按原有规则审批。"""
+        with FileLock(str(self.jobs / "bootstrap.lock")):
+            catalog = self.envs.catalog("0")
+            if not any(row["name"] in (LIGHT_NAME, "标准库 CPU") and not row["requirements"]
+                       and row["profile"] in ("cpu", "custom") for row in catalog):
+                self.envs.build("0", LIGHT_NAME, [], profile="cpu")
+            if any(row["name"] == HSCREDIT_NAME and row["profile"] == "cpu"
+                   and len(row["requirements"]) == 1 and row["requirements"][0].startswith("hscredit[all]==")
+                   for row in catalog):
+                return
+            self._enqueue_build("0", builtin=True, name=HSCREDIT_NAME, requirements=["hscredit[all]"], profile="cpu")
 
     @secure()
     async def Inspect(self, request, context):
@@ -581,7 +610,7 @@ class Service(rpc.PythonRuntimeServicer):
         """校验名称、依赖来源和模板后在共享队列登记构建，所有副本合计最多保留 16 项待处理或运行中的作业。成功登记后用 GetOperation 查询实际构建结果。
 
         输入参数
-            request (pb.BuildRequest) project_id 确定环境归属，name 为不超过 100 个字符的非空名称，requirements 是依赖声明序列，profile 为空时取 custom。
+            request (pb.BuildRequest) project_id 确定环境归属，name 为不超过 100 个字符的非空名称，requirements 是依赖声明序列，profile 为空时取 cpu。
             context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
 
         返回值
@@ -599,9 +628,8 @@ class Service(rpc.PythonRuntimeServicer):
         """
         checked_scope(request.project_id)
         requirements = self.envs.requirements(list(request.requirements))
-        profile = request.profile or "custom"
-        if profile not in CPU_PROFILES:
-            raise ValueError("此基座未提供选定的环境模板")
+        profile = request.profile or "cpu"
+        await asyncio.to_thread(check_device, profile)
         if not request.name.strip() or len(request.name) > 100:
             raise ValueError("请填写环境名称")
         return document(await asyncio.to_thread(self._enqueue_build, request.project_id, name=request.name,
@@ -628,6 +656,8 @@ class Service(rpc.PythonRuntimeServicer):
             if request.source_id:
                 value = await asyncio.to_thread(download_sources.settings, envs, request.project_id, request.source_id)
                 envs = await asyncio.to_thread(download_sources.scoped, envs, value)
+                source = await asyncio.to_thread(envs._manifest, request.project_id, request.source_id)
+                envs = device_sources(envs, source["profile"])
             return document(await asyncio.to_thread(package_versions, envs, request.project_id,
                                                      request.package_name, request.newer_than))
 
@@ -653,24 +683,32 @@ class Service(rpc.PythonRuntimeServicer):
         return document(await asyncio.to_thread(self._enqueue_build, request.project_id, dependencyChange=change,
                                                  sourceSettings=sources))
 
-    def _enqueue_build(self, project, **settings):
+    def _enqueue_build(self, project, *, builtin=False, **settings):
         """在副本共享的状态锁内校验队列容量并原子登记任务。
 
         输入参数
             project (str) 经校验的项目主键。
+            builtin (bool) 初始化时使用固定任务号，重复启动复用已登记任务。
             settings (dict) 构建参数或单包变更记录。
 
         返回值
-            dict 新建的 PENDING 作业及其任务号。
+            dict | None 新建或复用的作业；启动时队列已满则暂缓初始化。
 
         使用示例
             job = svc._enqueue_build("11", name="评分", requirements=[], profile="custom")
         """
         with self.job_state_lock():
+            job_id = self.builtin_id() if builtin else uuid.uuid4().hex
+            path = self.jobs / (job_id + ".json")
+            if builtin and path.exists():
+                return json.loads(path.read_bytes())
             if sum(1 for p in self.jobs.glob("*.json") if json.loads(p.read_bytes())["state"] in {"PENDING", "RUNNING"}) >= 16:
+                if builtin:
+                    logging.warning("环境构建队列已满，暂缓创建 HSCredit 全量环境，可稍后手动构建")
+                    return None
                 raise ValueError("环境构建队列已满")
-            job = dict(jobId=uuid.uuid4().hex, project=project, state="PENDING", **settings)
-            atomic_json(self.jobs / (job["jobId"] + ".json"), job)
+            job = dict(jobId=job_id, project=project, state="PENDING", **settings)
+            atomic_json(path, job)
             return job
 
     def job_state_lock(self):
@@ -908,7 +946,8 @@ class Service(rpc.PythonRuntimeServicer):
             if (env.get("profile") == "torch-pyg-cpu" and "memoryLimitBytes" not in options
                     and self.torch_pyg_worker_memory > pool.default_memory):
                 options = {**options, "memoryLimitBytes": self.torch_pyg_worker_memory}
-            report = await pool.prepare(key, executable, self.store.trees / tree["treeDigest"], options, disposable=True)
+            report = await pool.prepare(key, executable, self.store.trees / tree["treeDigest"], options,
+                                        disposable=True, gpu=env.get("profile") == "gpu")
             result = {**source, **report, **tree, "sourceControls": {**source, "environmentVersionId": env_id},
                       "packageDigest": digest, "environmentVersionId": env_id, "workerRevision": self.worker_revision,
                       "envDigest": key.env_digest, "baseProfileDigest": key.base_profile_digest,
@@ -1504,7 +1543,7 @@ def preview_supervisor(online):
 
 
 async def start_server(root, node, journal):
-    """加载共享环境与节点缓存，初始化管理和执行服务。无全局环境时先构建标准库环境，再按 PYTHON_LISTEN 配置启动 gRPC 监听。
+    """加载共享环境与节点缓存，准备内置环境，再按 PYTHON_LISTEN 配置启动 gRPC 监听。
     配置 PYTHON_TLS_DIR 时要求双向 TLS，非回环明文监听须显式声明可信网络。调用方负责后续调度、恢复及关闭。
 
     输入参数
@@ -1531,8 +1570,7 @@ async def start_server(root, node, journal):
     admin, execute = os.getenv("PYTHON_MANAGEMENT_TOKEN", ""), os.getenv("PYTHON_EXECUTION_TOKEN", "")
     svc = Service(root, node, Path(os.environ["PYTHON_EXCHANGE_DIR"]), envs, configured_supervisor(), admin, execute,
                   journal=journal)
-    if not envs.catalog("0"):
-        await asyncio.to_thread(envs.build, "0", "标准库 CPU", [])
+    await asyncio.to_thread(svc.init_environments)
     server = grpc.aio.server(maximum_concurrent_rpcs=256, options=[
         ("grpc.max_receive_message_length", RPC_MESSAGE_LIMIT), ("grpc.max_send_message_length", RPC_MESSAGE_LIMIT),
         ("grpc.max_concurrent_streams", 128)])

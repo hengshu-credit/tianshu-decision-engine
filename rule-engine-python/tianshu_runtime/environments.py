@@ -1,5 +1,6 @@
 """用受管 CPython 和 uv 构建环境；保留锁文件和实际平台的完整 Wheel 以供离线恢复。"""
 import json
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import platform
@@ -18,10 +19,11 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from . import download_sources
+from . import download_sources, hscredit
 from .artifacts import encoded, hash_file, hashed, safe_digest
+from .devices import PROFILES, TORCH_SUFFIX, check_device, device_sources
 from .interpreter_store import base_host, managed_interpreter
-from .wheelhouse import CPU_PROFILES, SCATTER, Wheelhouse, scope, wheel_name
+from .wheelhouse import SCATTER, Wheelhouse, scope, wheel_name
 
 # 目录登记信息不参与环境内容摘要，也不继承到派生环境。
 CATALOG_FIELDS = {"envDigest", "projectId", "id", "name", "catalogRevision"}
@@ -394,6 +396,7 @@ class Environments:
         if hashed(lock) != source["lockDigest"]:
             raise ValueError("源环境锁文件摘要不匹配")
         if operation == "REINSTALL":
+            check_device(source["profile"])
             config = (folder / "pyproject.toml").read_bytes()
             if hashed(config) != source["pyprojectDigest"]:
                 raise ValueError("源环境项目文件摘要不匹配")
@@ -418,22 +421,22 @@ class Environments:
         elif operation == "ADD" or (operation == "UPGRADE" and not replaced):
             requirements.append(target + ("==" + version if version else ""))
         profile = source["profile"]
-        if not set(CPU_PROFILES[profile]).issubset(requirements):
+        if not set(PROFILES[profile]).issubset(requirements):
             profile = "custom"
         builder = download_sources.scoped(self, source_settings)
         if source_settings["url"]:
             change = {**change, "downloadSource": {k: source_settings[k] for k in ("url", "trustedHost")}}
         return builder.build(project, source["name"], requirements, profile=profile, previous=(source, lock, change))
 
-    def build(self, project, name, requirements, *, profile="custom", previous=None):
-        """合并模板与用户依赖，按受管软件源和目标平台选择二进制包，使用 uv 生成并复核锁文件。
+    def build(self, project, name, requirements, *, profile="cpu", previous=None):
+        """按运行设备、受管软件源和目标平台选择二进制包，使用 uv 生成并复核锁文件。
         缺失制品可能触发下载。锁定并离线安装成功后才发布目录记录，未批准来源、版本冲突或缺少兼容 Wheel 时失败。
 
         输入参数
             project (int | str) 所属项目的数字主键或十进制文本，0 表示全局。
             name (str) 非空的环境展示名，最多 100 个字符，参与生成版本标识。
-            requirements (list[str]) 直接依赖声明，与 CPU 模板合并后仍受条数和来源限制。空列表可用于只需平台 SDK 的版本。
-            profile (str) 仅限关键字，默认 custom，可选 general-cpu 或 torch-pyg-cpu。
+            requirements (list[str]) 直接依赖声明。空列表只安装平台 SDK，hscredit[all] 选择最新稳定版。
+            profile (str) 运行基座 cpu 或 gpu。旧模板标识仍可用于迁移和重建。
             previous (tuple | None) 单包变更时由主管传入原环境、已核验锁文件字节及变更记录。
 
         返回值
@@ -452,11 +455,16 @@ class Environments:
                 assert desc["projectId"] == 11 and len(desc["id"]) == 64
         """
         project = scope(project)
-        if profile not in CPU_PROFILES:
-            raise ValueError("未知的 CPU 环境模板")
-        requirements = self.requirements(sorted(set(self.requirements(requirements)) | set(CPU_PROFILES[profile])))
+        check_device(profile)
+        requirements = self.requirements(sorted(set(self.requirements(requirements)) | set(PROFILES[profile])))
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise ValueError("环境名称无效")
+        builder = device_sources(self, profile)
+        requirements = hscredit.pin_latest(builder, project, requirements)
+        return builder._build(project, name, requirements, profile, previous)
+
+    def _build(self, project, name, requirements, profile, previous):
+        """在本次作业的设备和软件源范围内解析、冻结并安装依赖。"""
         parsed = [Requirement(r) for r in requirements]
         lock_options = []
         if previous:
@@ -470,13 +478,26 @@ class Environments:
             for label in sorted({canonicalize_name(req.name) for req in parsed} & original_names):
                 if label != target and label in installed:
                     parsed.append(Requirement(label + "==" + installed[label]))
+        # uv 仅为项目声明的包绑定显式索引。全量环境的 torch 是间接依赖，也必须走对应设备的源。
+        active = [r for r in parsed if r.marker is None or r.marker.evaluate()]
+        names = {canonicalize_name(r.name) for r in active}
+        bind_torch = "torch" not in names and (
+            bool(names & {"torchvision", "torchaudio", "torch-geometric"}) or
+            any(canonicalize_name(r.name) == "hscredit" and r.extras & {"all", "graph", "net"} for r in active))
+        if bind_torch:
+            parsed.append(Requirement("torch"))
         selected = self.store.select_private(project, parsed, self.tags, profile=profile)
+        hscredit.add_compatibility_wheels(self, project, parsed, selected)
         selected["tianshu-model"] = self.sdk
         pins = [*requirements, "tianshu-model==" + self.sdk["version"]]
+        if bind_torch:
+            pins.append("torch")
         # uv source bindings belong to project requirements; pin the private transitive closure too.
         pins.extend(f"{w['name']}=={w['version']}" for w in selected.values())
         required_names = {canonicalize_name(r.name) for r in parsed}
         if "torch-scatter" in required_names and "torch-scatter" not in selected:
+            if profile == "gpu":
+                raise ValueError("GPU 基座需要先登记与 CUDA 和 PyTorch 匹配的 torch-scatter Wheel")
             tag = "win_amd64" if sys.platform == "win32" else "linux_x86_64"
             if f"cp312-cp312-{tag}" not in self.tags:
                 raise ValueError("当前目标平台缺少已验收的 PyG 原生 Wheel")
@@ -535,6 +556,10 @@ class Environments:
                          if row["action"] == "installed"}
             if inventory.get("tianshu-model") != self.sdk["version"]:
                 raise ValueError("uv 未报告环境内的 SDK")
+            if "torch" in inventory and profile in TORCH_SUFFIX:
+                suffix = TORCH_SUFFIX[profile]
+                if not inventory["torch"].endswith(suffix):
+                    raise ValueError(f"当前基座要求 PyTorch {suffix}，实际解析到 {inventory['torch']}")
             if previous and change["operation"] == "UPGRADE":
                 if target not in inventory or Version(inventory[target]) <= Version(installed[target]):
                     raise ValueError(f"{target} 没有高于 {installed[target]} 的兼容版本")
@@ -614,6 +639,7 @@ class Environments:
         """
         all_packages = {(canonicalize_name(p["name"]), p["version"]): p for p in lock["package"]}
         result = []
+        downloads = []
         for name, version in sorted(inventory.items()):
             pkg = all_packages[(canonicalize_name(name), version)]
             if name in selected:
@@ -635,8 +661,14 @@ class Environments:
             _, filename, wheel = min(options, key=lambda row: row[:2])
             digest = safe_digest(wheel["hash"].removeprefix("sha256:"))
             entry = {"name": canonicalize_name(name), "version": version, "file": filename, "sha256": digest}
-            self.store.fetch(entry, wheel["url"], wheel.get("size"))
             result.append(entry)
+            downloads.append((entry, wheel["url"], wheel.get("size")))
+        # 全量环境含数百个包。限制并发数并保持冻结清单顺序，任何校验失败都不发布。
+        if downloads:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                futures = [pool.submit(self.store.fetch, *item) for item in downloads]
+                for future in futures:
+                    future.result()
         return result
 
     def _install(self, digest, env):
@@ -808,6 +840,7 @@ class Environments:
                 assert record["envDigest"] == desc["envDigest"] and exe.is_file()
         """
         desc = self._manifest(project, version_id)
+        check_device(desc["profile"])
         return desc, self._install(desc["envDigest"], desc)
 
     def _manifest(self, project, version_id):

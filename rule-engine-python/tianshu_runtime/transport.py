@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 
 from tianshu_runtime import wire
+from tianshu_runtime.devices import check_device
 
 
 def windows_execution_path(path):
@@ -41,7 +42,7 @@ def windows_execution_path(path):
     return Path(short_path(value) or value)
 
 
-def environment(python, temp, threads):
+def environment(python, temp, threads, *, gpu=False):
     """为单个 Worker 构造独立环境，将用户目录和临时目录指向本代私有目录。
     仅继承必要的系统、区域和 Java 设置，不复制主管的访问令牌和软件源配置。
 
@@ -49,6 +50,7 @@ def environment(python, temp, threads):
         python (Path) 对应版本的解释器路径，用于构建可执行文件及原生依赖搜索路径。
         temp (str) 本代 Worker 的临时目录绝对路径，启动前必须已创建。
         threads (int) 每个原生计算库允许使用的线程数，由主管校验为正整数。
+        gpu (bool) GPU 进程保留部署分配的设备范围，CPU 进程不使用 CUDA。
 
     返回值
         dict[str, str] 可传给子进程 env 参数的新映射，包含 PATH、临时目录及计算库线程设置。
@@ -72,6 +74,11 @@ def environment(python, temp, threads):
     if "JAVA_HOME" in env:
         path.append(str(Path(env["JAVA_HOME"]) / "bin"))
     env.update(PATH=os.pathsep.join(path), HOME=temp, USERPROFILE=temp, TMPDIR=temp, TMP=temp, TEMP=temp)
+    env["TIANSHU_DEVICE"] = "cuda" if gpu else "cpu"
+    if not gpu:
+        env["CUDA_VISIBLE_DEVICES"] = "-1"
+    elif "CUDA_VISIBLE_DEVICES" in os.environ:
+        env["CUDA_VISIBLE_DEVICES"] = os.environ["CUDA_VISIBLE_DEVICES"]
     for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
                  "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS"):
         env[name] = str(threads)
@@ -152,7 +159,7 @@ class WorkerProcess:
         self.logs = asyncio.create_task(self._discard_user_logs())
 
     @classmethod
-    async def start(cls, python, root, threads, memory_limit):
+    async def start(cls, python, root, threads, memory_limit, *, gpu=False):
         """用隔离模式启动模型解释器，建立私有套接字和临时目录。Windows 先把挂起进程加入作业再恢复主线程，
         POSIX 使用独立进程组，Linux 的内存上限由准备消息另行下发。启动时的系统错误会向上传播。
 
@@ -161,6 +168,7 @@ class WorkerProcess:
             root (Path) 已审核的模型根目录，将作为子进程工作目录。
             threads (int) 单进程各原生计算库的线程数。
             memory_limit (int) Windows 作业的内存上限，单位为字节，零表示不追加限制。
+            gpu (bool) 根据进程池绑定的设备检查当前节点，包括崩溃后的替换进程。
 
         返回值
             WorkerProcess 启动完成的进程实例。首次通信必须为 prepare，成功后才能提交预测。
@@ -179,6 +187,8 @@ class WorkerProcess:
                 finally:
                     await worker.stop(graceful=False, grace=0.3)
         """
+        if gpu:
+            await asyncio.to_thread(check_device, "gpu")
         temp = tempfile.TemporaryDirectory(prefix="tianshu-worker-")
         parent, child = socket.socketpair()
         parent.setblocking(False)
@@ -191,7 +201,7 @@ class WorkerProcess:
         try:
             process = await asyncio.create_subprocess_exec(
                 str(python), "-I", "-B", "-u", str(Path(__file__).with_name("worker.py")), handle,
-                cwd=root, env=environment(python, temp.name, threads),
+                cwd=root, env=environment(python, temp.name, threads, gpu=gpu),
                 stdin=asyncio.subprocess.PIPE if windows else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, limit=64 * 1024, **inheritance)
         except BaseException:

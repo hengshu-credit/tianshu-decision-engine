@@ -235,24 +235,59 @@ public final class PythonRuntimeClient {
         return build(owner, name, requirements, null);
     }
     /**
-     * 查询当前运行基座支持的 CPU 模板。
+     * 模型发布需要所有节点预热成功。只有每个节点均可使用 GPU 时才允许选择该设备。
      *
      * @return 模板清单，关闭运行时时为空数组
      */
     public JSONArray profiles() {
         if (!enabled()) return new JSONArray();
-        return JSON.parseArray(control(first(), s -> s.getProfiles(Scope.getDefaultInstance())).getJson().toStringUtf8());
+        JSONArray result = nodeProfiles(first());
+        JSONObject gpu = gpuProfile(result);
+        if (gpu == null || !gpu.getBooleanValue("available")) return result;
+        for (int i = 1; i < nodes.size(); i++) {
+            JSONObject other;
+            try {
+                other = gpuProfile(nodeProfiles(nodes.get(i)));
+            } catch (IllegalArgumentException unavailable) {
+                other = null;
+            }
+            if (other == null || !other.getBooleanValue("available")) {
+                gpu.put("available", false);
+                gpu.put("reason", "运行节点 " + (i + 1) + " 未确认 GPU 可用，所有节点均需支持 CUDA。");
+                break;
+            }
+        }
+        return result;
+    }
+
+    private JSONArray nodeProfiles(Node node) {
+        Document result = control(node, s -> s.withDeadlineAfter(5, TimeUnit.SECONDS).getProfiles(Scope.getDefaultInstance()));
+        return JSON.parseArray(result.getJson().toStringUtf8());
+    }
+
+    private static JSONObject gpuProfile(JSONArray profiles) {
+        for (int i = 0; i < profiles.size(); i++) {
+            JSONObject profile = profiles.getJSONObject(i);
+            if ("gpu".equals(profile.getString("id"))) return profile;
+        }
+        return null;
     }
     /**
-     * 将所属项目、名称、依赖和模板提交给首个节点，未指定模板时选用自定义模板。
+     * 将所属项目、名称、依赖和运行基座提交给首个节点，保留旧版客户端的默认 CPU 模板。
      *
      * @param owner 所属项目主键，全局环境为空
      * @param name 环境展示名称
      * @param requirements 受管软件源中的依赖声明列表
-     * @param profile CPU环境模板标识
+     * @param profile 运行设备或旧环境模板标识
      * @return 可用来跟踪异步构建的任务记录
      */
     public JSONObject build(Long owner, String name, List<String> requirements, String profile) {
+        if ("gpu".equals(profile)) {
+            JSONObject gpu = gpuProfile(profiles());
+            if (gpu == null || !gpu.getBooleanValue("available")) {
+                throw new IllegalArgumentException(gpu == null ? "当前运行时未提供 GPU 基座" : gpu.getString("reason"));
+            }
+        }
         var request = BuildRequest.newBuilder().setProjectId(project(owner)).setName(name)
                 .setProfile(profile == null ? "custom" : profile).addAllRequirements(requirements).build();
         return json(control(first(), s -> s.buildEnvironment(request)));

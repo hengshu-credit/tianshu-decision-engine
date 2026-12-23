@@ -33,6 +33,9 @@
         <el-table-column v-else-if="key === 'project'" label="所属项目" min-width="130">
           <template #default="{ row }">{{ projectName(row.projectId) }}</template>
         </el-table-column>
+        <el-table-column v-else-if="key === 'device'" label="运行基座" width="90">
+          <template #default="{ row }">{{ deviceName(row) }}</template>
+        </el-table-column>
         <el-table-column v-else-if="key === 'count'" label="依赖数" width="85">
           <template #default="{ row }"><el-button link type="primary" aria-label="查看依赖管理" @click="openDetail(row)">{{ row.dependencies?.length ?? '—' }}</el-button></template>
         </el-table-column>
@@ -73,6 +76,8 @@
           <el-descriptions-item label="所属项目">{{ projectName(detail.projectId) }}</el-descriptions-item>
           <el-descriptions-item label="发布状态">{{ stateLabel(detail) }}</el-descriptions-item>
           <el-descriptions-item label="包管理器">uv</el-descriptions-item>
+          <el-descriptions-item label="运行基座">{{ deviceName(detail) }}</el-descriptions-item>
+          <el-descriptions-item label="HSCredit">{{ hscreditVersion(detail) || '未安装' }}</el-descriptions-item>
           <el-descriptions-item label="环境摘要" :span="2"><code>{{ detail.envDigest }}</code></el-descriptions-item>
           <el-descriptions-item label="基座摘要" :span="2"><code>{{ detail.baseProfileDigest }}</code></el-descriptions-item>
         </el-descriptions>
@@ -101,20 +106,41 @@
       <span v-else role="status">正在读取环境版本…</span>
       <template #footer><el-button :disabled="submitting" @click="detailVisible = false">关闭</el-button></template>
     </el-dialog>
-    <el-dialog v-model="buildVisible" title="构建 Python 环境" width="min(600px, 94vw)" :close-on-click-modal="false">
-      <el-form label-width="100px" size="small" :disabled="submitting">
+    <el-dialog v-model="buildVisible" title="构建 Python 环境" width="min(620px, 94vw)" :close-on-click-modal="false"
+      class="python-environment-build" :show-close="!submitting" :close-on-press-escape="!submitting">
+      <el-form label-width="90px" size="small" :disabled="submitting" @submit.prevent>
         <el-form-item label="所属项目">{{ projectName(projectId) }}</el-form-item>
         <el-form-item label="环境名称" required><el-input v-model="buildName" aria-label="环境名称" /></el-form-item>
-        <el-form-item v-if="profiles.length" label="运行基座"><el-select v-model="profile" aria-label="运行基座">
-          <el-option v-for="item in profiles" :key="item.id" :value="item.id" :label="item.name" />
-        </el-select></el-form-item>
-        <el-form-item label="直接依赖"><el-input v-model="requirements" aria-label="直接依赖" type="textarea" :rows="6"
-          placeholder="每行一个依赖及版本约束。仅需标准库时可留空。" /></el-form-item>
+        <el-form-item label="运行基座">
+          <el-radio-group v-model="profile" aria-label="运行基座" :disabled="profilesLoading">
+            <el-radio-button value="cpu">CPU</el-radio-button>
+            <el-radio-button value="gpu" :disabled="!gpuAvailable">GPU</el-radio-button>
+          </el-radio-group>
+          <span class="build-hint">{{ deviceHint }}</span>
+        </el-form-item>
+        <el-form-item label="内置环境">
+          <el-radio-group v-model="preset" aria-label="内置环境">
+            <el-radio-button value="light">轻量环境</el-radio-button>
+            <el-radio-button value="hscredit" :disabled="!cpu">HSCredit 全量</el-radio-button>
+          </el-radio-group>
+          <span v-if="preset === 'light'" class="build-hint">仅含 Python 标准库和天枢 SDK。</span>
+          <span v-else-if="pinnedHscredit" class="build-hint">
+            沿用 {{ pinnedHscredit }}
+            <el-button type="primary" link @click="pinnedHscredit = ''">改用最新版</el-button>
+          </span>
+          <span v-else class="build-hint">构建时安装 hscredit[all] 最新稳定版并锁定版本。</span>
+          <span v-if="preset === 'hscredit' && !pinnedHscredit && profile === 'cpu' && builtinHint" class="build-hint">{{ builtinHint }}</span>
+        </el-form-item>
+        <el-form-item label="直接依赖">
+          <el-input v-model="requirements" aria-label="直接依赖" type="textarea" :rows="6" :disabled="profilesLoading"
+            placeholder="可选，每行一个额外依赖及版本约束。" />
+          <span v-if="duplicateHscredit" class="build-hint">全量环境已包含 hscredit[all]。如需指定版本，请选轻量环境。</span>
+        </el-form-item>
       </el-form>
       <el-alert v-if="buildError" type="error" :title="buildError" :closable="false" />
       <template #footer>
         <el-button :disabled="submitting" @click="buildVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="!buildName.trim()" @click="submit">开始构建</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="!buildReady" @click="submit">开始构建</el-button>
       </template>
     </el-dialog>
   </div>
@@ -148,7 +174,7 @@ const page = ref(1)
 const pageSize = ref(DEFAULT_TABLE_PAGE_SIZE)
 const allColumns = [
   { key: 'scope', label: '作用范围' }, { key: 'project', label: '所属项目' }, { key: 'name', label: '环境名称' },
-  { key: 'id', label: '版本 ID' }, { key: 'pythonVersion', label: 'Python 版本' }, { key: 'count', label: '依赖数' },
+  { key: 'device', label: '运行基座' }, { key: 'id', label: '版本 ID' }, { key: 'pythonVersion', label: 'Python 版本' }, { key: 'count', label: '依赖数' },
   { key: 'state', label: '发布状态' }, { key: 'envDigest', label: '环境摘要' },
 ]
 const columns = ref(null)
@@ -157,10 +183,12 @@ const loading = ref(false)
 const error = ref('')
 const projectName = id => id ? props.projects.find(p => String(p.id) === String(id))?.projectName || String(id) : '全局'
 const dependencyText = item => typeof item === 'string' ? item : [item.name, item.version].filter(Boolean).join('==')
+const deviceName = row => row.profile === 'gpu' ? 'GPU' : 'CPU'
+const hscreditVersion = row => row.dependencies?.map(dependencyText).find(line => /^hscredit==/i.test(line))?.slice(10)
 const filtered = computed(() => {
   const term = query.value.trim().toLowerCase()
   return items.value.filter(row => (!stateFilter.value || stateOf(row) === stateFilter.value)
-    && [row.name, row.id, row.pythonVersion].some(value => String(value || '').toLowerCase().includes(term)))
+    && [row.name, row.id, row.pythonVersion, deviceName(row)].some(value => String(value || '').toLowerCase().includes(term)))
 })
 const pageItems = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 const canBuild = computed(() => hasPermission('model:python-code') && hasPermission('model:upload', { projectId: projectId.value }))
@@ -180,8 +208,29 @@ function migrationBatch(sourceId, project) {
 const buildVisible = ref(false)
 const buildName = ref('')
 const profiles = ref([])
-const profile = ref('custom')
+const profilesLoading = ref(false)
+const profile = ref('cpu')
+const preset = ref('light')
+const pinnedHscredit = ref('')
 const requirements = ref('')
+const lines = computed(() => requirements.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean))
+const duplicateHscredit = computed(() => preset.value === 'hscredit' && lines.value.some(line => /^hscredit(?![\w.-])/i.test(line)))
+const cpu = computed(() => profiles.value.find(item => item.id === 'cpu'))
+const gpu = computed(() => profiles.value.find(item => item.id === 'gpu'))
+const gpuAvailable = computed(() => !!cpu.value && gpu.value?.available === true)
+const deviceHint = computed(() => {
+  if (profilesLoading.value) return '正在检测运行节点…'
+  if (!profiles.value.length) return '运行基座不可用，请检查 Python 运行时连接。'
+  if (!cpu.value) return '请更新 Python 运行时以使用新基座。'
+  if (!gpuAvailable.value) return gpu.value?.reason || '当前运行节点未启用 GPU。'
+  return profile.value === 'gpu' ? '使用 NVIDIA CUDA，模型代码需指定 GPU。' : '使用处理器运行模型。'
+})
+const builtinHint = computed(() => ({
+  PENDING: '全局 CPU 全量环境已排队。', RUNNING: '全局 CPU 全量环境正在构建。',
+  FAILED: '全局 CPU 全量环境初始化失败，可在此重新构建。',
+})[cpu.value?.hscreditState])
+const buildReady = computed(() => !!buildName.value.trim() && !profilesLoading.value && !duplicateHscredit.value
+  && (profile.value === 'gpu' ? gpuAvailable.value : !!cpu.value || (preset.value === 'light' && profiles.value.some(item => item.id === 'custom'))))
 const submitting = ref(false)
 const buildError = ref('')
 const job = ref(null)
@@ -200,6 +249,7 @@ const jobTitle = computed(() => {
 const viewActive = ref(true)
 let sequence = 0
 let detailSequence = 0
+let buildSequence = 0
 let pollSequence = 0
 let timer
 async function load() {
@@ -228,13 +278,31 @@ async function openDetail(row) {
   } catch (cause) { if (request === detailSequence) detailError.value = cause.message || '环境详情加载失败' }
 }
 async function openBuild(row) {
+  const sequence = ++buildSequence
   buildName.value = row ? row.name + ' 副本' : ''
-  requirements.value = (row?.requirements || row?.dependencies || []).map(dependencyText).join('\n')
+  // 克隆保留完整的直接依赖及已选版本，不在复制时自动升级。
+  const direct = (row?.requirements || row?.dependencies || []).map(dependencyText)
+  pinnedHscredit.value = ''
+  requirements.value = direct.join('\n')
   buildError.value = ''
   buildVisible.value = true
-  profile.value = row?.profile || 'custom'
-  try { profiles.value = (await getPythonProfiles()).data || [] }
-  catch { profiles.value = [] }
+  profile.value = row?.profile === 'gpu' ? 'gpu' : 'cpu'
+  preset.value = 'light'
+  profiles.value = []
+  profilesLoading.value = true
+  try {
+    const result = await getPythonProfiles()
+    if (sequence !== buildSequence) return
+    profiles.value = result.data || []
+    const pinned = direct.find(line => /^hscredit\[all\]==[\w.+-]+$/i.test(line))
+    if (cpu.value && pinned) {
+      pinnedHscredit.value = pinned
+      preset.value = 'hscredit'
+      requirements.value = direct.filter(line => line !== pinned).join('\n')
+    }
+  } catch (cause) {
+    if (sequence === buildSequence) buildError.value = cause.message || '无法读取运行基座，请重新打开窗口。'
+  } finally { if (sequence === buildSequence) profilesLoading.value = false }
 }
 function canSubmit(row) {
   return hasPermission('model:python-code') && hasPermission({ allOf: ['model:submit','approval:submit'], projectId: row.projectId })
@@ -328,13 +396,14 @@ async function pollJob() {
   } catch (cause) { if (request === pollSequence) jobError.value = cause.message || '任务状态读取失败' }
 }
 async function submit() {
-  if (submitting.value || busy.value || !canBuild.value || !buildName.value.trim()) return
+  if (submitting.value || busy.value || !canBuild.value || !buildReady.value) return
   const scope = projectId.value
   submitting.value = true
   buildError.value = ''
   try {
-    const result = await buildPythonEnvironment({ name: buildName.value.trim(), projectId: scope || null, ...(profiles.value.length && { profile: profile.value }),
-      requirements: requirements.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean) })
+    const result = await buildPythonEnvironment({ name: buildName.value.trim(), projectId: scope || null,
+      profile: cpu.value ? profile.value : 'custom',
+      requirements: preset.value === 'hscredit' ? [pinnedHscredit.value || 'hscredit[all]', ...lines.value] : lines.value })
     if (scope !== projectId.value) return
     stopPolling()
     jobProject.value = scope
@@ -366,6 +435,11 @@ defineExpose({ showEnvironment })
 
 <style scoped>
 .python-job, .el-pagination { margin-block: 12px; }
+.build-hint { width: 100%; margin-top: 4px; color: var(--el-text-color-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+:global(.el-dialog.python-environment-build) { height: min(600px, 92dvh); }
+:global(.python-environment-build .el-dialog__body) { scrollbar-gutter: stable; }
+.python-environment-build :deep(.el-radio-group) { row-gap: 4px; }
+.python-environment-build :deep(.el-form-item__content) { min-width: 0; }
 .uiue-compact-workbench code { overflow-wrap: anywhere; }
 :global(.el-dialog.python-environment-detail) { height: min(760px, 92dvh); }
 :global(.python-environment-detail .el-dialog__body) { scrollbar-gutter: stable; }

@@ -2,6 +2,23 @@
 
 平台进程处理认证、制品、环境、队列和截止时间。每个模型执行版本使用其冻结环境中的常驻 CPython 进程。Worker 通过私有 socketpair 交换长度受限的 JSON。标准输出和标准错误自解释器启动起走独立日志通道，容量统计保留字节数。部署启用的模型代码与私有 Wheel 均须经过审核。Linux 进程组和 Windows Job Object 用于清理阻塞任务及其子进程。
 
+## 运行设备与内置环境
+
+在「模型管理 → Python 环境 → 构建环境」分别选择运行基座和内置环境。默认选 CPU 和轻量环境。
+
+| 内置环境 | 构建内容 |
+| --- | --- |
+| 轻量环境 | 受管 CPython、标准库、天枢 SDK。直接依赖留空即可。 |
+| HSCredit 全量 | 在轻量环境上安装 `hscredit[all]`。从受管源选择当前 Python 可用的最新稳定版，固定版本后解析整套依赖。出现冲突时构建失败。 |
+
+首次启动会准备两套全局 CPU 环境。已有的「标准库 CPU」可继续使用。全量环境通过后台任务构建，准备完成后在环境列表刷新查看，按现有流程审批发布。全量环境下载量较大，部署时需给共享制品和各节点安装目录预留空间。初次构建失败时，检查受管源、网络和磁盘后，在控制台选择 HSCredit 全量重新构建。重启不升级已有版本。克隆默认保留原直接依赖，可选择「改用最新版」重新解析 HSCredit。历史模板的冻结版本仍按原清单恢复。
+
+CPU 进程设置 `CUDA_VISIBLE_DEVICES=-1`。GPU 使用 NVIDIA CUDA，要求每个运行节点都可见 GPU 且驱动支持 CUDA 12.8 或更高版本。构建前、环境恢复和启动推理进程时均检查设备。GPU 基座的轻量环境也不预装 Torch。需要时添加 `torch` 或选用 HSCredit 全量，系统分别使用 PyTorch CPU 和 cu128 索引。模型需显式选择设备，例如 `torch.tensor(values, device=os.environ["TIANSHU_DEVICE"])`，设备值为 `cpu` 或 `cuda`。
+
+Docker 部署时，默认配置保留 CPU 模式。配置 NVIDIA 容器运行环境后，在当前 Compose 文件组合末尾叠加 `docker/docker-compose.python-gpu.yml`，为 Python Runtime 申请一块显卡。统一 Compose 部署也可把该覆盖文件中 `python-runtime` 的设备预留配置合并到对应服务。单独核算主机内存和显存，原有进程内存限额不管理显存。可在运行时执行 `python -m tianshu_runtime.environment_cli profiles` 检查实际可见性。
+
+全量构建沿用二进制安装和离线恢复。默认 PyPI 上的 `pure-sasl 0.6.2` 和 `autograd-gamma 0.5.0` 缺少 Python 3 Wheel，运行时核对固定发行归档的 SHA-256 后，仅取指定的纯 Python 模块和许可证生成可复现 Wheel，不执行源包构建脚本。使用企业源或离线部署时，请预先提供兼容的 Wheel。GPU 使用 `torch-scatter` 时需要另行登记匹配 PyTorch 和 CUDA 的原生 Wheel。
+
 ## 环境和离线恢复
 
 在 Runtime 安装目录运行运维命令。镜像内解释器为 `/opt/supervisor/bin/python`。本地开发可用 `uv run --locked python`。环境制品默认写在 `$PYTHON_STATE_DIR/environments`，`--state` 可显式选择共享目录。环境版本 ID 与环境内容摘要是两个独立字段，构建结果会返回两者。
@@ -10,7 +27,8 @@
 python -m tianshu_runtime.environment_cli profiles
 python -m tianshu_runtime.environment_cli register-wheel --project 17 --file /approved/example_weights-1.0-py3-none-any.whl --sha256 "$APPROVED_SHA256"
 python -m tianshu_runtime.environment_cli build --project 17 --name score-cpu --requirement 'example-weights==1.0'
-python -m tianshu_runtime.environment_cli build --project 17 --name graph-cpu --profile torch-pyg-cpu
+python -m tianshu_runtime.environment_cli build --project 17 --name light-cpu --profile cpu
+python -m tianshu_runtime.environment_cli build --project 17 --name hscredit-gpu --profile gpu --requirement 'hscredit[all]'
 python -m tianshu_runtime.environment_cli list --project 17
 python -m tianshu_runtime.environment_cli --installs /node/restored verify --project 17 --version-id "$ENVIRONMENT_VERSION_ID"
 ```
@@ -41,7 +59,7 @@ Windows 会优先采用文件系统提供的 8.3 短路径启动 Worker，以兼
 
 构建进程从 `UV_INDEX_ENTERPRISE_USERNAME` 和 `UV_INDEX_ENTERPRISE_PASSWORD` 读取该源凭据。下载器只向对应索引主机和显式授权的 `authHosts` 发送认证。模型进程使用独立的环境变量清单。
 
-### Torch / PyG CPU 的离线构建与预热
+### 旧版 Torch / PyG CPU 环境的离线构建与预热
 
 在隔离网络中，按 `benchmarks/cpu-environment/uv.lock` 的平台标记、解释器标签和 SHA-256 选取 Wheel，通过上面的 `register-wheel` 登记模板依赖和传递依赖。项目 0 对所有项目可用。注意同时备齐 CPU 版 Torch、对应的原生 torch-scatter，以及 Torch 和 Pydantic 分别要求的 sympy、pydantic-core 版本。构建后用 `verify` 核对制品，再用下方图计算样例验证预热和推理。
 

@@ -4,6 +4,60 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
 
+test('Python 环境按设备和依赖独立构建，克隆保留版本，禁用不可用的 GPU', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const routes = new Map([...createManagementApiData(), ...createDetailApiData()])
+  const api = '/api/rule/python-environment/'
+  const permissions = ['model:view', 'model:python-code', 'model:upload']
+  routes.set('/api/auth/console/me', { username: 'e2e', permissions, defaultPermissions: permissions })
+  const full = { id: 'a'.repeat(64), name: '原全量环境', state: 'BUILT', profile: 'gpu', projectId: null,
+    requirements: ['hscredit[all]==1.0', 'example==1.2'], dependencies: ['hscredit==1.0', 'example==1.2'] }
+  const legacy = { ...full, id: 'b'.repeat(64), name: '旧通用环境', profile: 'general-cpu', requirements: ['numpy==2.2.6', 'pandas==2.3.3'] }
+  let available = false
+  const builds = []
+  routes.set(api + 'list', [full, legacy])
+  routes.set(api + 'profiles', () => [{ id: 'cpu', available: true }, { id: 'gpu', available, reason: available ? '' : '节点未挂载显卡' }])
+  routes.set('POST ' + api + 'build', ({ request }) => {
+    builds.push(request.postDataJSON())
+    return { jobId: 'job', state: 'READY' }
+  })
+  const harness = await installDistRoutes(page, { apiData: routes, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+  await page.goto(origin + '/index.html#/model')
+  await page.getByRole('tab', { name: 'Python 环境', exact: true }).click()
+  const panel = page.getByRole('tabpanel', { name: 'Python 环境' })
+  const dialog = page.getByRole('dialog', { name: '构建 Python 环境' })
+  const deps = dialog.getByRole('textbox', { name: '直接依赖' })
+  const submit = dialog.getByRole('button', { name: '开始构建' })
+  const clone = row => panel.getByRole('row').filter({ hasText: row.name }).getByRole('button', { name: '克隆' }).click()
+  await clone(legacy)
+  await expect(dialog).toContainText('节点未挂载显卡')
+  await expect(dialog.getByRole('radio', { name: 'GPU', exact: true })).toBeDisabled()
+  await expect(deps).toHaveValue(legacy.requirements.join('\n'))
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  await clone(full)
+  await expect(dialog).toContainText('hscredit[all]==1.0')
+  await expect(submit).toBeDisabled()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  available = true
+  await clone(full)
+  await expect(dialog.getByRole('radio', { name: 'GPU', exact: true })).toBeChecked()
+  await expect(deps).toHaveValue('example==1.2')
+  await dialog.getByRole('button', { name: '改用最新版' }).click()
+  await deps.fill('hscredit==0.9')
+  await expect(submit).toBeDisabled()
+  await deps.fill('example==1.2')
+  await dialog.getByText('轻量环境', { exact: true }).click()
+  await dialog.getByText('HSCredit 全量', { exact: true }).click()
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  expect(builds).toEqual([
+    { name: legacy.name + ' 副本', projectId: null, profile: 'cpu', requirements: legacy.requirements },
+    { name: full.name + ' 副本', projectId: null, profile: 'gpu', requirements: ['hscredit[all]', 'example==1.2'] },
+  ])
+  harness.assertClean()
+})
+
 test('环境详情只迁移选定的现行执行版本，并展示成功与冲突的逐项回执', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const routes = new Map([...createManagementApiData(), ...createDetailApiData()])

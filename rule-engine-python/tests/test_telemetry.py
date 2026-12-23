@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from tianshu_runtime.telemetry import CallStages, LifecycleJournal
-from tianshu_runtime.server import Service, serve
+from tianshu_runtime.server import HSCREDIT_NAME, LIGHT_NAME, Service, serve
 from tianshu_runtime.supervisor import Supervisor
 from test_worker_pool import WorkerFixture, key
 
@@ -36,14 +36,20 @@ class LifecycleJournalTest(unittest.IsolatedAsyncioTestCase):
             if sig == signal.SIGTERM:
                 on_stop.set_result(callback)
 
-        with patch.dict(os.environ, settings), patch("tianshu_runtime.server.Environments"), \
+        with patch.dict(os.environ, settings), patch("tianshu_runtime.server.Environments") as environments, \
                 patch.object(loop, "add_signal_handler", side_effect=watch_signal):
+            # 已完成首次初始化的节点本次只产生启动和停机事件。
+            environments.return_value.catalog.return_value = [
+                {"name": LIGHT_NAME, "profile": "cpu", "requirements": []},
+                {"name": HSCREDIT_NAME, "profile": "cpu", "requirements": ["hscredit[all]==1.0"]},
+            ]
             running = asyncio.create_task(serve())
             try:
                 stop = await asyncio.wait_for(on_stop, 5)
                 stop()
             finally:
                 await asyncio.wait_for(running, 5)
+            environments.return_value.build.assert_not_called()
         reopened = self.journal("state", "recreated-node")
         batch = reopened.read(100)
         self.assertEqual([(r["stage"], r["mode"]) for r in batch["events"]],

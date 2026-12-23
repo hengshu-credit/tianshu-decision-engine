@@ -22,14 +22,9 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
 from .artifacts import hash_file, safe_digest
+from .devices import CUDA_INDEX, PROFILES, TORCH_PACKAGES, TORCH_SUFFIX
 
 MAX_WHEEL = 2 << 30
-CPU_PROFILES = {
-    "custom": [],
-    "general-cpu": ["numpy==2.2.6", "pandas==2.3.3"],
-    "torch-pyg-cpu": ["numpy==2.2.6", "pandas==2.3.3", "pydantic==2.11.7", "torch==2.5.1+cpu",
-                      "torch-geometric==2.6.1", "torch-scatter==2.1.2+pt25cpu"],
-}
 SCATTER = {"linux_x86_64": "66d556de874e0e3d217a126ed6a3771e1c076311040fafa1a0347081983c15f4",
            "win_amd64": "25d081cae29b4425fdd55806d66b6b0de3576890d38e9d7a0ee805a49dd7d3d4"}
 
@@ -122,8 +117,8 @@ class Wheelhouse:
             config = json.loads(Path(config_path).read_bytes())
         self.default_index = config.get("defaultIndex", os.getenv("TIANSHU_WHEEL_INDEX", "https://pypi.org/simple"))
         self.hosts = {"pypi.org", "files.pythonhosted.org", "download.pytorch.org", "download-r2.pytorch.org", "data.pyg.org"}
-        self.indexes = {"pytorch-cpu": {"url": "https://download.pytorch.org/whl/cpu",
-                                        "packages": ["torch", "torchvision", "torchaudio"]}}
+        self.indexes = {"pytorch-cpu": {"url": "https://download.pytorch.org/whl/cpu", "packages": TORCH_PACKAGES},
+                        CUDA_INDEX: {"url": "https://download.pytorch.org/whl/cu128", "packages": []}}
         self.indexes.update(config.get("indexes", {}))
         self.routes = {}
         self.urls = set()
@@ -254,7 +249,7 @@ class Wheelhouse:
         输入参数
             entry (dict[str, str]) 包含 file 和 sha256 的文件记录，分别为合法 Wheel 文件名和 64 位十六进制内容摘要。
             link (str) 经运维允许的 HTTPS 下载地址，每次重定向都要重新校验。
-            expected_size (int | None) 锁文件中以字节计的预期大小，默认 None。下载时还会校验响应声明长度和 2 GiB 上限。
+            expected_size (int | None) 锁文件中的字节数。通常上限为 2 GiB，官方 CUDA Torch 包为 4 GiB。
 
         返回值
             pathlib.Path 缓存中已核验的文件路径。长度、摘要不符或离线缓存不可用时抛出 ValueError。
@@ -281,8 +276,17 @@ class Wheelhouse:
                     path = store.fetch(entry, url, expected_size=len(payload))
                 assert path.read_bytes() == payload
         """
-        self._url(link)
+        url = self._url(link)
         target = self.path(entry)
+        # Windows CUDA 版 Torch 含原生库，单个官方 Wheel 已超过 2 GiB。
+        cuda_torch = (url.hostname in {"download.pytorch.org", "download-r2.pytorch.org"}
+                      and url.path.startswith("/whl/cu128/torch-") and entry["file"].startswith("torch-")
+                      and "+cu128-" in entry["file"])
+        return self._fetch_verified(target, link, entry["sha256"], expected_size, limit=4 << 30 if cuda_torch else MAX_WHEEL)
+
+    def _fetch_verified(self, target, link, digest, expected_size, *, limit=MAX_WHEEL):
+        """在受管主机白名单中下载到已确定的缓存路径，只有长度与摘要均通过才原子落盘。"""
+        self._url(link)
         target.parent.mkdir(parents=True, exist_ok=True)
         validate = self._url
         authorize = self.authorize
@@ -366,7 +370,7 @@ class Wheelhouse:
                 return authorize(redirected) if redirected is not None else None
 
         with FileLock(str(target.parent / "fetch.lock")):
-            if target.is_file() and hash_file(target) == entry["sha256"]:
+            if target.is_file() and hash_file(target) == digest:
                 return target
             if os.environ.get("UV_OFFLINE", "").lower() in ("true", "1"):
                 raise ValueError("离线 Wheel 缺失或摘要不符")
@@ -390,16 +394,16 @@ class Wheelhouse:
                 with response as remote, part.open("wb") as out:
                     header_length = remote.headers.get("Content-Length")
                     declared = int(header_length) if header_length is not None else None
-                    if declared is not None and not 0 < declared <= MAX_WHEEL:
+                    if declared is not None and not 0 < declared <= limit:
                         raise ValueError("Wheel 下载体积超限")
                     done = 0
                     while chunk := remote.read(1 << 20):
                         done += len(chunk)
-                        if done > MAX_WHEEL or expected_size and done > expected_size:
+                        if done > limit or expected_size and done > expected_size:
                             raise ValueError("Wheel 体积或锁定长度不符")
                         out.write(chunk)
                 if ((expected_size is not None and done != expected_size) or
-                        (declared is not None and done != declared) or hash_file(part) != entry["sha256"]):
+                        (declared is not None and done != declared) or hash_file(part) != digest):
                     raise ValueError("下载的 Wheel 长度或摘要不符")
                 part.replace(target)
         return target
@@ -564,7 +568,7 @@ class Wheelhouse:
         """
         records = self.private(project)
         # 先排除与模板冲突的本地包，避免按声明顺序误选旧版本并引入其传递依赖。
-        pins = {canonicalize_name(req.name): req.specifier for req in map(Requirement, CPU_PROFILES[profile])}
+        pins = {canonicalize_name(req.name): req.specifier for req in map(Requirement, PROFILES[profile])}
         records = [w for w in records if w["name"] not in pins or
                    (pins[w["name"]].contains(w["version"], prereleases=True) and any(t in tags for t in w["tags"]))]
         constraints = {}
@@ -582,6 +586,11 @@ class Wheelhouse:
             candidates = [w for w in records if w["name"] == name]
             if not candidates:
                 continue
+            if name == "torch" and profile in TORCH_SUFFIX:
+                suffix = TORCH_SUFFIX[profile]
+                candidates = [w for w in candidates if w["version"].endswith(suffix)]
+                if not candidates:
+                    raise ValueError(f"当前基座要求 PyTorch {suffix}，请登记匹配的私有 Wheel")
             constraints.setdefault(name, []).append(req.specifier)
             choices = []
             for w in candidates:

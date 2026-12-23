@@ -6,11 +6,11 @@ import os
 from pathlib import Path
 
 from tianshu_runtime.environments import Environments
-from tianshu_runtime.wheelhouse import CPU_PROFILES
+from tianshu_runtime.devices import PROFILES, profiles
 
 
 def main():
-    """读取命令行参数，按项目登记 Wheel、构建、列举、恢复或验证环境。profiles 只展示 CPU 模板，其他子命令会初始化受管目录。
+    """读取命令行参数，按项目登记 Wheel、构建、列举、恢复或验证环境。profiles 展示运行设备，其他子命令会初始化受管目录。
     状态根路径和解释器可通过 --state、--installs 与 --python 指定。参数非法时 argparse 会退出，制品核验错误向上传播。
 
     输入参数
@@ -40,13 +40,13 @@ def main():
             sub.add_argument("--sha256", required=True)
         if cmd == "build":
             sub.add_argument("--name", required=True)
-            sub.add_argument("--profile", choices=CPU_PROFILES, default="custom")
+            sub.add_argument("--profile", choices=PROFILES, default="cpu")
             sub.add_argument("--requirement", action="append", default=[])
         if cmd in ("restore", "verify"):
             sub.add_argument("--version-id", required=True)
     args = parser.parse_args()
     if args.command == "profiles":
-        result = CPU_PROFILES
+        result = profiles()
     else:
         envs = Environments(args.state, args.python, args.installs)
         if args.command == "register-wheel":

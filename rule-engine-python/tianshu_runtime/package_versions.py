@@ -13,6 +13,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
+from .devices import CUDA_INDEX, TORCH_SUFFIX
 from .wheelhouse import scope
 
 
@@ -39,19 +40,20 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _files(store, name):
+def _files(store, name, *, building=False):
     """读取受管索引中一个规范包名的发行文件清单，响应上限为 8 MiB。"""
     route = store.routes.get(name)
     index = store.indexes[route]["url"] if route else store.default_index
     request = Request(index.rstrip("/") + "/" + name + "/", headers={
         "Accept": "application/vnd.pypi.simple.v1+json, text/html;q=0.8", "Accept-Encoding": "identity"})
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + (90 if building else 8)
     for attempt in range(3):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
         try:
-            with build_opener(_NoRedirect(), *store.tls_handlers()).open(store.authorize(request), timeout=min(3, remaining)) as response:
+            with build_opener(_NoRedirect(), *store.tls_handlers()).open(
+                    store.authorize(request), timeout=min(30 if building else 3, remaining)) as response:
                 limit = 8 << 20
                 data = response.read(limit + 1)
                 if len(data) > limit:
@@ -73,7 +75,7 @@ def _files(store, name):
     raise ValueError("软件源查询超时，请重试或手动填写版本")
 
 
-def package_versions(envs, project, package, newer_than=""):
+def package_versions(envs, project, package, newer_than="", *, building=False):
     """按项目和目标平台选择可安装的版本，按 Python 版本号从高到低返回。
 
     输入参数
@@ -81,6 +83,7 @@ def package_versions(envs, project, package, newer_than=""):
         project (str) 环境所属项目，0 为全局。
         package (str) 单个包名，不含版本约束。
         newer_than (str) 升级时传原版本，新增时为空。
+        building (bool) 后台构建允许较长的索引响应时间，交互查询仍使用原超时。
 
     返回值
         list[str] 去重后的兼容 Wheel 版本。
@@ -98,12 +101,13 @@ def package_versions(envs, project, package, newer_than=""):
     elif private:
         versions = {Version(w["version"]) for w in private if any(t in envs.tags for t in w["tags"])}
     elif name == "torch-scatter":
-        versions = {Version("2.1.2+pt25cpu")}
+        versions = set() if envs.store.routes.get("torch") == CUDA_INDEX else {Version("2.1.2+pt25cpu")}
     elif os.getenv("UV_OFFLINE", "").lower() in ("true", "1"):
         versions = set()
     else:
         versions = set()
-        for item in _files(envs.store, name):
+        files = _files(envs.store, name, building=True) if building else _files(envs.store, name)
+        for item in files:
             filename = item.get("filename", "")
             if (item.get("yanked") is not None and item["yanked"] is not False) or not filename.endswith(".whl"):
                 continue
@@ -116,4 +120,7 @@ def package_versions(envs, project, package, newer_than=""):
                 versions.add(version)
             except ValueError:
                 continue
+    if name == "torch":
+        device = "gpu" if envs.store.routes.get("torch") == CUDA_INDEX else "cpu"
+        versions = {v for v in versions if str(v).endswith(TORCH_SUFFIX[device])}
     return [str(v) for v in sorted(versions, reverse=True) if minimum is None or v > minimum]
