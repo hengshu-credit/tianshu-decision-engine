@@ -8,29 +8,27 @@
           {{ form.id ? '分流实验详情' : '新建分流实验' }}
         </div>
         <div class="detail-meta">
-          {{ displayedExperiment.experimentName || '未命名实验' }} /
-          {{ displayedExperiment.experimentCode || '待填写编码' }}
+          {{ form.experimentName || '未命名实验' }} /
+          {{ form.experimentCode || '待填写编码' }}
         </div>
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
         <detail-version-select v-if="form.id" resource-type="EXPERIMENT" :resource-id="form.id"
-          :selected="detailVersion" :draft-id="workspaceDraft?.id" :dirty="configurationHasUnsavedChanges"
-          :disabled="actionBusy" @change="detailVersion = $event" />
-        <rule-designer-action-bar v-if="!detailVersion" label="分流实验操作" :permissions="actionPermissions"
-          :titles="actionTitles" :busy="actionBusy" can-edit :can-publish="!!form.id && !submitted"
+          :selected="detailVersion" :draft-id="workspaceDraft?.id" :dirty="detailVersion ? versionChanged : configurationHasUnsavedChanges"
+          :disabled="actionBusy" @change="selectDetailVersion" />
+        <rule-designer-action-bar v-if="!versionLocked" label="分流实验操作" :permissions="actionPermissions"
+          :titles="actionTitles" :busy="actionBusy" can-edit :can-publish="!!form.id && (detailVersion ? !!detailVersion.editable : !submitted)"
           can-test
           @check="handleCheck" @compile="handleCompile" @save="handleSave" @publish="handlePublish" @test="handleTest" />
-        <el-button v-else-if="detailVersion.testable" v-permission="actionPermissions.test" size="small"
+        <el-button v-else-if="detailVersion?.testable" v-permission="actionPermissions.test" size="small"
           @click="handleTest">测试</el-button>
       </div>
     </div>
 
     <designer-test-dialog v-model:visible="previewVisible" target-type="EXPERIMENT"
       :definition-id="form.id" :project-id="form.projectId" :model-json="previewConfig" />
-    <version-snapshot-panel v-if="detailVersion" :key="detailVersion.value" resource-type="EXPERIMENT"
-      :snapshot="detailVersion.snapshot" :modified-label="detailVersion.label" :modified-version="detailVersion.row" />
-    <div v-show="!detailVersion" :inert="!!detailVersion || refreshing">
+    <div :inert="refreshing">
     <guidance-group guide-id="experiment-detail.steps" label="实验配置引导" :items="experimentGuideCards" />
     <el-dialog v-model="compileVisible" title="分流编译结果" width="min(800px, 96vw)" destroy-on-close>
       <p>当前配置已通过编译。下表显示各组的分流条件和规则版本，未执行规则或调用外数。</p>
@@ -49,6 +47,8 @@
 
     <el-form
       ref="form"
+      :key="detailVersion?.value || 'workspace'"
+      :disabled="versionLocked"
       :model="form"
       :rules="rules"
       label-width="96px"
@@ -66,7 +66,8 @@
         </el-col>
         <el-col v-if="form.scope === 'PROJECT'" :span="4">
           <el-form-item label="项目" prop="projectId">
-            <project-resource-select
+            <el-input v-if="detailVersion" :model-value="form.projectName || form.projectCode || form.projectId" disabled />
+            <project-resource-select v-else
               v-model="form.projectId"
               :disabled="!!contextProjectId"
               style="width: 100%"
@@ -93,7 +94,8 @@
         </el-col>
         <el-col :span="5">
           <el-form-item label="请求键">
-            <operand-picker
+            <operand-value-display v-if="versionLocked" :operand="form.requestKeyOperand" empty-text="自动识别请求号" />
+            <operand-picker v-else
               :value="form.requestKeyOperand"
               :vars="varPickerOptions"
               :functions="projectFunctions"
@@ -156,7 +158,7 @@
             </div>
           </div>
           <el-radio-group
-            v-model="form.routingMode"
+            v-model="form.routingMode" :disabled="versionLocked"
             size="small"
             @change="onRoutingModeChange"
           >
@@ -166,7 +168,7 @@
         </div>
 
         <el-form-item v-if="form.routingMode === 'CONDITION'" label="分流条件异常">
-          <el-select v-model="form.routingErrorPolicy" aria-label="分流条件异常" style="width: 240px">
+          <el-select v-model="form.routingErrorPolicy" :disabled="versionLocked" aria-label="分流条件异常" style="width: 240px">
             <el-option label="暂停订单，修复后继续" value="PAUSE" />
             <el-option label="执行兜底组" value="FALLBACK" />
           </el-select>
@@ -207,7 +209,7 @@
                 <span class="ratio-group-code">{{ row.groupCode }}</span>
               </div>
               <el-input-number
-                v-model="row.trafficRatio"
+                v-model="row.trafficRatio" :disabled="versionLocked"
                 :min="0"
                 :max="100"
                 :precision="2"
@@ -223,7 +225,7 @@
             :key="row._uid"
             class="action-card"
           >
-            <group-action-form
+            <group-action-form :read-only="versionLocked"
               :row="row"
               :rules-for-project="rulesForProject"
               :rule-catalog-state="ruleCatalogState"
@@ -252,6 +254,7 @@
               <condition-group-editor
                 v-else-if="row.conditionConfig"
                 :group="row.conditionConfig"
+                :read-only="versionLocked" :compact="versionLocked"
                 :vars="varPickerOptions"
                 :functions="projectFunctions"
                 :list-options="projectLists"
@@ -261,6 +264,7 @@
               <monaco-editor
                 v-else
                 v-model:value="row.conditionExpression"
+                :read-only="versionLocked"
                 language="ql"
                 height="70px"
                 :references="editorReferences"
@@ -269,7 +273,7 @@
             </div>
             <div class="route-action">
               <div class="route-panel-title">命中动作</div>
-              <group-action-form
+              <group-action-form :read-only="versionLocked"
                 :row="row"
                 :rules-for-project="rulesForProject"
                 :rule-catalog-state="ruleCatalogState"
@@ -283,7 +287,7 @@
             </div>
           </div>
         </div>
-        <div class="table-actions">
+        <div v-if="!versionLocked" class="table-actions">
           <el-button size="small" :icon="ElIconPlus" @click="addChallenger"
             >添加挑战组</el-button
           >
@@ -307,7 +311,7 @@
           </div>
           <div class="test-mode">
             <el-radio-group
-              v-model="form.testRoutingMode"
+              v-model="form.testRoutingMode" :disabled="versionLocked"
               size="small"
               @change="onTestRoutingModeChange"
             >
@@ -316,7 +320,7 @@
             </el-radio-group>
             <el-switch
               v-if="form.testRoutingMode === 'CONDITION'"
-              v-model="form.testExclusive"
+              v-model="form.testExclusive" :disabled="versionLocked"
               :active-value="1"
               :inactive-value="0"
               active-text="互斥"
@@ -366,7 +370,7 @@
                 <span class="ratio-group-code">{{ row.groupCode }}</span>
               </div>
               <el-input-number
-                v-model="row.trafficRatio"
+                v-model="row.trafficRatio" :disabled="versionLocked"
                 :min="0"
                 :max="100"
                 :precision="2"
@@ -382,7 +386,7 @@
             :key="row._uid"
             class="action-card"
           >
-            <group-action-form
+            <group-action-form :read-only="versionLocked"
               :row="row"
               :rules-for-project="rulesForProject"
               :rule-catalog-state="ruleCatalogState"
@@ -407,6 +411,7 @@
               <condition-group-editor
                 v-else-if="row.conditionConfig"
                 :group="row.conditionConfig"
+                :read-only="versionLocked" :compact="versionLocked"
                 :vars="varPickerOptions"
                 :functions="projectFunctions"
                 :list-options="projectLists"
@@ -416,6 +421,7 @@
               <monaco-editor
                 v-else
                 v-model:value="row.conditionExpression"
+                :read-only="versionLocked"
                 language="ql"
                 height="70px"
                 :references="editorReferences"
@@ -424,7 +430,7 @@
             </div>
             <div class="route-action">
               <div class="route-panel-title">空跑动作</div>
-              <group-action-form
+              <group-action-form :read-only="versionLocked"
                 :row="row"
                 :rules-for-project="rulesForProject"
                 :rule-catalog-state="ruleCatalogState"
@@ -438,7 +444,7 @@
             </div>
           </div>
         </div>
-        <div class="table-actions">
+        <div v-if="!versionLocked" class="table-actions">
           <el-button size="small" :icon="ElIconPlus" @click="addTestGroup"
             >添加测试组</el-button
           >
@@ -497,7 +503,7 @@
           <el-table-column label="字段校验" min-width="240" class-name="field-validation-cell" :show-overflow-tooltip="false">
             <template #default="{ row }">
               <el-select
-                :model-value="inputValidationIds(row)"
+                :model-value="inputValidationIds(row)" :disabled="versionLocked"
                 multiple
                 clearable
                 filterable
@@ -795,13 +801,14 @@ import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
-import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
+import OperandValueDisplay from '@/components/common/OperandValueDisplay.vue'
 import DesignerTestDialog from '@/components/common/DesignerTestDialog.vue'
 import RuleDesignerActionBar from '@/components/rule/RuleDesignerActionBar.vue'
 import { experimentTestLocation } from './experimentTestLocation'
 import { hasPermission } from '@/security/permissionState'
 import { getWorkspaceDraft, preflightGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
+import { saveDetailVersion, savedDetailVersion } from '@/utils/detailVersionDraft'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
@@ -882,7 +889,7 @@ export default {
       ruleVersionFields: {},
       fieldValidationOptions: [],
       inputValidationConfigMap: {},
-      form: this.emptyForm(),
+      workspaceForm: this.emptyForm(),
       rules: {
         projectId: [
           { required: true, message: '请选择项目', trigger: 'change' },
@@ -918,7 +925,7 @@ export default {
   },
   name: 'ExperimentDetail',
   components: { GuidanceGroup,
-    DetailVersionSelect, VersionSnapshotPanel, RuleDesignerActionBar, DesignerTestDialog,
+    DetailVersionSelect, OperandValueDisplay, RuleDesignerActionBar, DesignerTestDialog,
     ConditionGroupEditor,
     OperandPicker,
     ProjectResourceSelect,
@@ -926,9 +933,16 @@ export default {
     GroupActionForm,
     TraceTree,
   },
-  mixins: [pageTabState('activeTab', ['champion', 'test', 'inputFields', 'outputFields', 'logs']), configurationDraftMixin(vm => ({ form: vm.form, inputValidationConfigMap: vm.inputValidationConfigMap })), varPickerMixin, workspaceTabTitleMixin(vm => vm.form.experimentName)],
+  mixins: [pageTabState('activeTab', ['champion', 'test', 'inputFields', 'outputFields', 'logs']), configurationDraftMixin(vm => ({ form: vm.workspaceForm, inputValidationConfigMap: vm.inputValidationConfigMap, versionChanged: vm.versionChanged })), varPickerMixin, workspaceTabTitleMixin(vm => vm.form.experimentName)],
   computed: {
-    displayedExperiment() { return this.detailVersion?.snapshot || this.form },
+    form: {
+      get() { return this.detailVersion?.snapshot || this.workspaceForm },
+      set(value) { this.workspaceForm = value },
+    },
+    versionLocked() { return !!this.detailVersion && this.detailVersion.group !== 'VERSION' && !this.detailVersion.editable },
+    versionChanged() {
+      return !!this.detailVersion && this.versionFingerprint() !== this.detailVersion.baseline
+    },
     actionBusy() { return this.configurationBaseline === null || this.previewVisible || this.refreshing || this.saving || this.compiling || this.publishing },
     actionPermissions() {
       const action = this.form.id ? 'experiment:edit' : 'experiment:create'
@@ -944,11 +958,14 @@ export default {
     actionTitles() {
       return {
         check: '检查当前实验配置', compile: '编译当前分流条件并核对执行规则', save: '保存工作区草稿',
-        publish: this.submitted ? '已提交发布审批' : '提交已保存的草稿进行发布审批',
-        test: this.needsPreview ? '离线试算当前配置（可选）' : '离线测试当前生产版本（可选）',
+        publish: this.submitted && !this.detailVersion ? '已提交发布审批' : '提交已保存的草稿进行发布审批',
+        test: this.needsPreview ? '离线试算当前配置（可选）' : '离线测试所选版本（可选）',
       }
     },
-    needsPreview() { return !this.form.id || !!this.workspaceDraft || this.configurationHasUnsavedChanges },
+    needsPreview() {
+      if (this.detailVersion) return !this.versionLocked && (!this.detailVersion.testable || this.versionChanged)
+      return !this.form.id || !!this.workspaceDraft || this.configurationHasUnsavedChanges
+    },
     canCreateGlobal() { return hasPermission('experiment:create', { scope: 'GLOBAL' }) },
     editorFunctions() {
       return this.$data.projectFunctions || []
@@ -1197,7 +1214,7 @@ export default {
           JSON.parse(JSON.stringify(config))
         )
       try {
-        return normalizeConditionTreeOperands(JSON.parse(config))
+        return normalizeConditionTreeOperands(parseMetadataResponse(config))
       } catch (e) {
         return null
       }
@@ -1209,20 +1226,44 @@ export default {
         ? (await getWorkspaceDraft('EXPERIMENT', res.data.id))?.data : null
       const snapshot = this.workspaceDraft?.draftSnapshotJson
       const data = snapshot ? parseMetadataResponse(snapshot) : res.data || {}
-      this.form = {
+      this.form = this.experimentForm(data, res.data.id)
+      this.inputValidationConfigMap = this.parseInputValidationConfig(data.inputValidationConfig)
+      await Promise.all([this.loadRules(this.form.projectId), this.loadExperimentRefs(this.form.projectId)])
+      this.markConfigurationSaved()
+    },
+    experimentForm(data, id) {
+      return {
         ...this.emptyForm(),
         ...JSON.parse(JSON.stringify(data)),
-        id: res.data.id,
+        id,
         scope: normalizeProjectId(data.projectId) ? 'PROJECT' : 'GLOBAL',
         routingErrorPolicy: data.routingErrorPolicy || 'FALLBACK',
         requestKeyOperand: this.parseRequestKeyOperand(data.requestKeyPath),
         groups: (data.groups || []).map((g) => this.normalizeGroupForEdit(g)),
       }
-      this.inputValidationConfigMap = this.parseInputValidationConfig(data.inputValidationConfig)
-      await Promise.all([this.loadRules(this.form.projectId), this.loadExperimentRefs(this.form.projectId)])
-      this.markConfigurationSaved()
+    },
+    selectDetailVersion(item) {
+      if (this.actionBusy) return
+      if (!item) {
+        this.detailVersion = null
+        return
+      }
+      if (!Array.isArray(item.snapshot.groups) || item.snapshot.groups.some(group => !group || typeof group !== 'object')) {
+        this.$message.error('所选版本缺少可读取的实验分组')
+        return
+      }
+      this.detailVersion = {
+        ...item,
+        snapshot: this.experimentForm(item.snapshot, this.workspaceForm.id),
+        validations: this.parseInputValidationConfig(item.snapshot.inputValidationConfig),
+      }
+      this.detailVersion.baseline = this.versionFingerprint()
+    },
+    versionFingerprint() {
+      return JSON.stringify([this.form, this.detailVersion.validations])
     },
     async loadRules(projectId) {
+      if (this.detailVersion) return
       const requestId = ++this.rulesRequestId
       const global = this.form.scope === 'GLOBAL'
       this.rulesForProject = []
@@ -1270,6 +1311,7 @@ export default {
       this.ruleFieldMap = map
     },
     syncGroupRuleCodes() {
+      if (this.detailVersion) return
       (this.form.groups || []).forEach((group) => {
         if (group.ruleId == null) return
         const rule = this.rulesForProject.find(item => String(item.id) === String(group.ruleId))
@@ -1282,12 +1324,13 @@ export default {
       if (!value) return null
       if (typeof value === 'object') return JSON.parse(JSON.stringify(value))
       try {
-        return JSON.parse(value)
+        return parseMetadataResponse(value)
       } catch (e) {
         return null
       }
     },
     onRequestKeyInput(operand) {
+      if (this.versionLocked) return
       this.form['requestKeyOperand'] = operand || null
     },
     ruleFieldsForGroup(group, direction) {
@@ -1335,14 +1378,16 @@ export default {
       return `PATH:${field?.fieldName || ''}`
     },
     inputValidationIds(field) {
-      const value = this.inputValidationConfigMap[this.inputValidationKey(field)]
+      const value = (this.detailVersion?.validations || this.inputValidationConfigMap)[this.inputValidationKey(field)]
       return Array.isArray(value) ? value : []
     },
     setInputValidationIds(field, ids) {
+      if (this.versionLocked) return
       const key = this.inputValidationKey(field)
       const values = Array.isArray(ids) ? ids : []
-      if (values.length) this.inputValidationConfigMap[key] = values
-      else delete this.inputValidationConfigMap[key]
+      const validations = this.detailVersion?.validations || this.inputValidationConfigMap
+      if (values.length) validations[key] = values
+      else delete validations[key]
     },
     fieldValidationLabel(item) {
       return `${item.builtIn ? '【系统内置】' : ''}${item.validationName}（${item.validationType}）`
@@ -1358,7 +1403,7 @@ export default {
     onScopeChange() {
       this.onProjectChange(null)
     },
-    onProjectSelected(project) { this.form.projectCode = project?.projectCode || '' },
+    onProjectSelected(project) { if (!this.detailVersion) this.form.projectCode = project?.projectCode || '' },
     onProjectChange(projectId) {
       this.form.projectId = normalizeProjectId(projectId)
       this.form.projectCode = ''
@@ -1496,7 +1541,7 @@ export default {
     },
     // 保存允许暂存尚未配齐的组。检查、编译和发布要求可执行的完整配置。
     async validateEditor(strict) {
-      if (this.detailVersion || this.actionBusy) return false
+      if (this.versionLocked || this.actionBusy) return false
       const valid = await new Promise(resolve => this.$refs.form.validate(resolve))
       if (!valid) return false
       let error = ''
@@ -1519,7 +1564,7 @@ export default {
         if (issues.length) error = '请求键：' + issues[0].message
       }
       if (error) this.$message.error(error)
-      return !error && !this.detailVersion && !this.actionBusy
+      return !error && !this.versionLocked && !this.actionBusy
     },
     experimentPayload() {
       const data = { ...this.form, groups: this.prepareGroupsForSave() }
@@ -1552,6 +1597,20 @@ export default {
     },
     async handleSave() {
       if (!await this.validateEditor(false)) return false
+      if (this.detailVersion) {
+        if (!this.versionChanged) { this.$message.info('配置未修改，无需保存'); return true }
+        this.saving = true
+        const baseline = this.versionFingerprint()
+        try {
+          const { data } = await saveDetailVersion('EXPERIMENT', this.form.id, this.detailVersion, this.experimentPayload(), '修改分流实验版本')
+          this.detailVersion = { ...savedDetailVersion(this.detailVersion, data), baseline }
+          this.$message.success('分流实验已保存到草稿')
+          return true
+        } catch (error) {
+          if (!error.requestErrorNotified) this.$message.error(error.message || '实验草稿保存失败')
+          return false
+        } finally { this.saving = false }
+      }
       if (this.skipUnchangedConfiguration(this.form.id)) return true
       this.saving = true
       const submittedFingerprint = this.configurationFingerprint
@@ -1572,9 +1631,11 @@ export default {
       } finally { this.saving = false }
     },
     async handlePublish() {
-      if (this.submitted || !this.form.id || !await this.validateEditor(true)) return
-      const draft = this.workspaceDraft
-      if (this.configurationHasUnsavedChanges || !draft?.id || !draft.snapshotDigest || draft.status !== 'EDITING'
+      if ((!this.detailVersion && this.submitted) || !this.form.id || !await this.validateEditor(true)) return
+      const current = () => this.detailVersion ? this.detailVersion.row : this.workspaceDraft
+      const changed = () => this.detailVersion ? this.versionChanged : this.configurationHasUnsavedChanges
+      const draft = current()
+      if (changed() || !draft?.id || !draft.snapshotDigest || draft.status !== 'EDITING'
         || !['CREATE', 'UPDATE', 'RESTORE', 'ENABLE'].includes(draft.action)) {
         this.$message.warning('请先保存当前修改，再提交发布审批')
         return
@@ -1583,21 +1644,22 @@ export default {
       try {
         const { data } = await preflightGovernanceRequest(draft.id)
         if (data?.valid !== true) throw new Error(data?.errors?.map(issue => issue.message).join('；') || '实验发布前检查未通过')
-        if (this.configurationHasUnsavedChanges) throw new Error('配置已变化，请保存后重新发布')
+        if (changed()) throw new Error('配置已变化，请保存后重新发布')
         await this.$confirm('提交实验“' + this.form.experimentName + '”的已保存草稿？审批通过后才会生效。', '提交发布审批', {
           confirmButtonText: '提交审批', cancelButtonText: '取消',
         })
-        if (this.configurationHasUnsavedChanges || this.workspaceDraft !== draft) throw new Error('草稿已变化，请重新检查后发布')
+        if (changed() || current() !== draft) throw new Error('草稿已变化，请重新检查后发布')
         await submitGovernanceRequest(draft.id, '提交分流实验发布审批', draft.snapshotDigest)
-        this.submitted = true
+        if (this.detailVersion) this.detailVersion = null
+        else this.submitted = true
         this.$message.success('分流实验已提交发布审批')
       } catch (error) {
         if (error !== 'cancel' && error !== 'close' && !error.requestErrorNotified) this.$message.error(error.message || '提交发布审批失败')
       } finally { this.publishing = false }
     },
     async handleTest() {
-      if (this.actionBusy || (this.detailVersion && !this.detailVersion.testable)) return
-      if (!this.detailVersion && this.needsPreview) {
+      if (this.actionBusy || this.versionLocked) return
+      if (this.needsPreview) {
         if (!await this.validateEditor(true)) return
         this.previewConfig = JSON.parse(JSON.stringify(this.experimentPayload()))
         this.previewVisible = true
@@ -1754,6 +1816,7 @@ export default {
       return result
     },
     _syncModelVarRefs() {
+      if (this.detailVersion) return
       let changed = false
       const requestKey = syncOperandReference(
         this.form.requestKeyOperand,

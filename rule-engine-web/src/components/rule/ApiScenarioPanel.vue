@@ -3,7 +3,8 @@
     <div class="scenario-toolbar">
       <div>
         <div class="scenario-title">API 测试用例</div>
-        <div class="scenario-hint">
+        <div v-if="readOnly" class="scenario-hint">当前规则的测试用例仅供查看，适用版本见“规则版本”列。</div>
+        <div v-else class="scenario-hint">
           为每个场景填写示例请求和预期响应。启用后可在规则测试页执行固定用例。勾选收录且版本匹配的场景会进入 API 文档。
           调用生成响应仅做离线校验。需要生产调用时，请到规则测试页提交审批。
         </div>
@@ -20,6 +21,7 @@
           size="small"
           type="primary"
           :icon="ElIconPlus"
+          v-if="!readOnly"
           @click="openCreate"
           >新增场景</el-button
         >
@@ -72,7 +74,7 @@
       <el-table-column label="规则版本" width="90" align="center">
         <template v-slot="{ row }">v{{ row.ruleVersion }}</template>
       </el-table-column>
-      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '复制', '上移', '下移', '删除'])" fixed="right">
+      <el-table-column v-if="!readOnly" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '复制', '上移', '下移', '删除'])" fixed="right">
         <template v-slot="{ row, $index }">
           <el-button
             link
@@ -117,6 +119,7 @@
     </el-table>
 
     <el-dialog
+      v-if="!readOnly"
       :title="draft.id ? '编辑 API 测试用例' : '新增 API 测试用例'"
       v-model="draftVisible"
       width="1100px"
@@ -373,6 +376,7 @@ export default {
   name: 'ApiScenarioPanel',
   components: { MonacoEditor, ProtocolPathPicker },
   props: {
+    readOnly: Boolean,
     executionSource: { type: Object, default: null },
     executionSourceName: { type: String, default: '' },
     rule: {

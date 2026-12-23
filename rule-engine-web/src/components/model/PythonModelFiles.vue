@@ -14,7 +14,7 @@
       </template>
       <el-button v-else-if="editable && !draft" size="small" type="primary" @click="$emit('create-draft')">创建编辑草稿</el-button>
       <slot name="history" />
-      <span class="file-status" role="status">{{ draft ? '草稿 #' + draft.id : '版本 ' + version + ' · 只读' }}</span>
+      <span class="file-status" role="status">{{ draft ? '草稿 #' + draft.id : '版本 ' + version + (canWrite ? ' · 修改后另存草稿' : ' · 只读') }}</span>
       <el-tag v-if="dirty" size="small" type="warning">{{ changes.length }} 项待保存</el-tag>
       <button v-if="dirty" type="button" class="tool" :disabled="saving" @click="discard">放弃本地修改</button>
       <el-button v-if="canWrite" type="primary" size="small" :disabled="!dirty || uploading" :loading="saving"
@@ -191,6 +191,7 @@ export default {
   components: { AppIcon, SftpDialog, PythonFileTabMenu, PythonPackageEditor, MonacoDiffEditor, PythonSnippetLibrary },
   props: {
     modelId: { type: [Number, String], required: true }, config: { type: Object, required: true }, draft: { type: Object, default: null },
+    ensureDraft: { type: Function, default: null }, editorKey: { type: String, default: '' },
     version: { type: [Number, String], default: null }, projectId: { type: [Number, String], default: null }, editable: Boolean, sftp: Boolean,
   },
   emits: ['saved', 'create-draft', 'dirty', 'busy'],
@@ -202,8 +203,8 @@ export default {
     diffVisible: false, adapterVisible: false, adapter: '', adapterError: '', declarations: [], snippetsVisible: false, snippetSelection: '', customSnippets: [],
   } },
   computed: {
-    identity() { return [this.modelId, this.draft ? 'draft-' + this.draft.id : 'version-' + this.version].join('/') },
-    canWrite() { return Boolean(this.editable && this.draft?.id && this.draft?.snapshotDigest) },
+    identity() { return [this.modelId, this.editorKey || (this.draft ? 'draft-' + this.draft.id : 'version-' + this.version)].join('/') },
+    canWrite() { return Boolean(this.editable && (this.draft ? this.draft.id && this.draft.snapshotDigest : this.ensureDraft && this.version)) },
     canDownload() { return hasPermission('model:python-code') && hasPermission('model:download', { projectId: this.projectId }) },
     changes() { return Object.values(this.pending) },
     dirty() { return this.changes.length > 0 },
@@ -338,7 +339,7 @@ export default {
         path: (this.saving && this.pending[tab.path]?.target) || tab.path, view: tab.view,
       }))
       this.reset()
-      this.$emit('saved', draft)
+      if (draft) this.$emit('saved', draft)
       await this.$nextTick()
       if (this.identity !== identity) return
       const paths = new Set(this.files.map(file => file.path))
@@ -415,7 +416,7 @@ export default {
     },
     stage(change) {
       if (!this.canWrite || this.saving) return
-      if (!this.dirty) { this.revision = this.draft.snapshotDigest; this.revisionTree = this.config.fileTreeDigest || this.config.treeDigest }
+      if (!this.dirty) { this.revision = this.draft?.snapshotDigest; this.revisionTree = this.config.fileTreeDigest || this.config.treeDigest }
       this.operation = null; this.error = ''; this.pending[change.path] = change
       if (change.path === this.path && !this.textReady) this.outline = []
     },
@@ -478,7 +479,9 @@ export default {
       const identity = this.identity
       this.uploading = true
       try {
-        const { data } = await stagePythonModelFile(this.modelId, this.draft.id, form, event => {
+        const draft = this.draft || await this.ensureDraft()
+        if (identity !== this.identity) return
+        const { data } = await stagePythonModelFile(this.modelId, draft.id, form, event => {
           if (event.total && identity === this.identity) this.progress = Math.round(100 * event.loaded / event.total)
         })
         if (identity !== this.identity) return
@@ -548,12 +551,17 @@ export default {
       this.operation ||= operationId()
       const identity = this.identity
       try {
-        const { data } = await savePythonModelFiles(this.modelId, this.draft.id, {
+        if (this.ensureDraft && this.revision && this.draft?.snapshotDigest !== this.revision) throw new Error('当前草稿已变化，请核对后再保存')
+        // 同时修改字段时，先按旧摘要保存字段，再用返回的新摘要保存同一份草稿的文件。
+        const draft = this.ensureDraft ? await this.ensureDraft(true) : this.draft
+        if (identity !== this.identity) return false
+        if (this.ensureDraft) this.revision = draft.snapshotDigest
+        const { data } = await savePythonModelFiles(this.modelId, draft.id, {
           expectedSnapshotDigest: this.revision, expectedFileTreeDigest: this.revisionTree, operationId: this.operation,
           changes: this.changes, ...(this.entrypoint && { entrypoint: this.entrypoint }),
         })
         if (identity !== this.identity) return false
-        if (String(data?.id) !== String(this.draft.id) || !data.snapshotDigest) throw new Error('保存响应未包含当前草稿的新摘要')
+        if (String(data?.id) !== String(draft.id) || !data.snapshotDigest) throw new Error('保存响应未包含当前草稿的新摘要')
         await this.reloadDraft(data, this.pending[this.path]?.target || this.path)
         this.$message.success('文件已保存至草稿'); return true
       } catch (cause) { this.error = cause.message || '保存失败，待保存内容已保留'; return false }

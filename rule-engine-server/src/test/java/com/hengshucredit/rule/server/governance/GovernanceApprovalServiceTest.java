@@ -129,6 +129,29 @@ public class GovernanceApprovalServiceTest {
     }
 
     @Test
+    public void pythonVersionWorkspaceUsesExactSourceEvenWithAnotherActiveDraft() {
+        TestService service = new TestService();
+        service.resource.setId(5L); service.resource.setResourceType("MODEL"); service.resource.setResourceId(7L);
+        service.resource.setEffectiveVersionId(3L); service.resource.setEffectiveVersionNo(3);
+        service.request.setId(9L); service.request.setResourceType("MODEL"); service.request.setResourceId(7L);
+        service.request.setActiveResourceKey("MODEL:7"); service.request.setStatus("EDITING");
+        var source = service.oldVersion;
+        source.setResourceType("MODEL"); source.setResourceId(7L); source.setId(23L);
+        source.setVersionNo(2); source.setEffectiveStatus("ACTIVE");
+        source.setSnapshotJson("{\"id\":7,\"modelFormat\":\"PYTHON_PACKAGE\",\"_modelContentVersionId\":41}");
+        var result = service.openPythonVersionWorkspace(7L, 23L, "owner");
+        Assert.assertNotEquals(Long.valueOf(9), result.id());
+        Assert.assertEquals(Long.valueOf(23), result.sourceVersionId());
+        Assert.assertEquals("NEW", result.publishMode());
+        Assert.assertEquals(source.getSnapshotJson(), result.draftSnapshotJson());
+        Assert.assertTrue(service.request.getActiveResourceKey().startsWith("MODEL:7:VERSION:"));
+        Assert.assertThrows(IllegalArgumentException.class, () -> service.openPythonVersionWorkspace(8L, 23L, "owner"));
+        source.setDeleted(true);
+        Assert.assertThrows(IllegalArgumentException.class, () -> service.openPythonVersionWorkspace(7L, 23L, "owner"));
+        Assert.assertEquals(1, service.insertRequestCalls);
+    }
+
+    @Test
     public void independentVersionDraftCanCoexistWithPendingApplication() {
         TestService service = new TestService();
         service.resource.setId(5L); service.resource.setResourceType("VARIABLE"); service.resource.setResourceId(7L);

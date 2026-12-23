@@ -2,10 +2,34 @@ import { shallowMount } from '@test-utils'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
 import { getResourceVersions } from '@/api/resourceVersions'
 import { getVersionById, listPublishedVersions } from '@/api/definition'
+import { savedDetailVersion } from '@/utils/detailVersionDraft'
 
 vi.mock('@/api/resourceVersions', () => ({ getResourceVersions: vi.fn() }))
 const id = '9007199254740995'
 const owner = { resourceType: 'MODEL', resourceId: '7' }
+
+test('从版本编辑时拒绝误用工作区或其他版本的草稿，后续保存也不能换申请', () => {
+  const selected = { group: 'VERSION', row: { id }, snapshot: { id: 7 } }
+  const result = { id: '21', resourceId: 7, sourceVersionId: id, status: 'EDITING', snapshotDigest: 'a' }
+  for (const changed of [{ sourceVersionId: null }, { sourceVersionId: '10' }, { resourceId: 8 }, { status: 'PENDING' }]) {
+    expect(() => savedDetailVersion(selected, { ...result, ...changed })).toThrow('不匹配')
+  }
+  const draft = savedDetailVersion(selected, result)
+  expect(draft).toMatchObject({ value: 'DRAFT:21', editable: true, row: { snapshotDigest: 'a' } })
+  expect(() => savedDetailVersion(draft, { ...result, id: '31' })).toThrow('不匹配')
+  expect(savedDetailVersion(draft, { ...result, snapshotDigest: 'b' }).row.snapshotDigest).toBe('b')
+})
+
+test('同一资源仅开放本人编辑中的申请，其他申请不获得编辑权限', async () => {
+  const wrapper = shallowMount(DetailVersionSelect, { props: owner })
+  const draft = { status: 'EDITING', action: 'RESTORE', snapshotDigest: 'abc', applicant: 'me' }
+  getResourceVersions.mockResolvedValueOnce({ data: { actor: 'me', drafts: [
+    { ...draft, id: 12 }, { ...draft, id: 13, applicant: 'other' }, { ...draft, id: 14, status: 'PENDING' },
+  ] } })
+  await wrapper.vm.load(true)
+  expect(wrapper.vm.options.slice(1).map(item => item.editable)).toEqual([true, false, false])
+  wrapper.unmount()
+})
 
 test('同号修订只按快照主键读取，保留大整数，不重复当前草稿', async () => {
   const wrapper = shallowMount(DetailVersionSelect, { props: { ...owner, draftId: '9' } })

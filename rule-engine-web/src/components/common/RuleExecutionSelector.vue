@@ -1,7 +1,7 @@
 <template>
   <div class="rule-execution-selector">
     <var-picker
-      :value="selectedId"
+      :value="selectedId" :disabled="disabled"
       :vars="pickerRules" value-key="id" :allow-custom="false"
       :visible-tags="['rule']" :selectable-tags="['rule']"
       :version-selection="inputVersion"
@@ -92,6 +92,7 @@ export default {
     currentRuleId: { type: [String, Number], default: null },
     currentRuleCode: { type: String, default: '' },
     versioned: Boolean,
+    disabled: Boolean,
     versionMode: { type: String, default: 'LATEST' },
     versionBindingId: { type: [String, Number], default: null },
     catalogMode: { type: String, default: 'LIVE' },
@@ -154,6 +155,7 @@ export default {
       return current != null && Number(current) > 0 ? `最新 · v${current}` : '最新版'
     },
     onChange(ruleId) {
+      if (this.disabled) return
       const rule =
         this.rules.find((item) => String(item.id) === String(ruleId)) || null
       $emit(this, 'update:value', rule ? rule.id : null)

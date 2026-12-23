@@ -62,18 +62,24 @@ public class PythonPackageController {
         return ApiResponse.ok(runtime.inspect(projectId, source.getOriginalFilename(), scanned.digest()));
     }
 
+    public record FileWorkspace(Long sourceVersionId) {}
+
     /**
-     * 校验模型实际所属项目的编辑权限，打开当前操作者的文件工作区。
+     * 校验模型实际所属项目的编辑权限，打开当前工作区或从指定治理快照创建独立草稿。
      *
      * @param id 模型主键
      * @return 可供继续编辑的模型草稿
      */
     @PostMapping("/{id}/python-draft")
     @RequirePermission("model:python-code")
-    public ApiResponse<GovernanceRequestView> open(@PathVariable Long id) {
+    public ApiResponse<GovernanceRequestView> open(@PathVariable Long id, @RequestBody(required = false) FileWorkspace request) {
         models.requirePythonManagement();
         var model = models.getDetail(id);
         access.requirePermission("model:edit", model.getProjectId());
+        if (request != null && request.sourceVersionId() != null) {
+            access.requirePermission("model:replace", model.getProjectId());
+            return ApiResponse.ok(approvals.openPythonVersionWorkspace(id, request.sourceVersionId(), operator.resolve()));
+        }
         return ApiResponse.ok(approvals.openPythonFileWorkspace(id, operator.resolve()));
     }
     /**

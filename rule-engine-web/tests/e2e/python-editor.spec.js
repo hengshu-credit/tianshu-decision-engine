@@ -5,7 +5,7 @@ const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const source = 'from tianshu import model\n\n@model\ndef predict(data):\n    return {"score":len(data)}\n'
 
-async function openFiles(page, { readOnly = false, sources = {}, onRead, snippets = [], clipboard = false } = {}) {
+async function openFiles(page, { readOnly = false, sources = {}, onRead, snippets = [], clipboard = false, configureVersions } = {}) {
   const origin = process.env.E2E_DEV_BASE_URL || (clipboard ? 'https://tianshu.local' : 'http://tianshu.local')
   if (clipboard) await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
   const apiData = createDetailApiData()
@@ -58,6 +58,7 @@ async function openFiles(page, { readOnly = false, sources = {}, onRead, snippet
     model.modelConfig.fileTreeDigest = 'new-tree'
     return { ...draft, snapshotDigest: 'saved-revision', draftSnapshotJson: JSON.stringify(model) }
   })
+  configureVersions?.(apiData, model)
   const { assertClean } = await installDistRoutes(page, { origin, liveStatic: !!process.env.E2E_DEV_BASE_URL, apiData })
   await page.goto(origin + '/index.html#/model/41')
   await page.getByRole('tab', { name: '文件与代码' }).click()
@@ -65,6 +66,78 @@ async function openFiles(page, { readOnly = false, sources = {}, onRead, snippet
   const editor = files.locator('.file-content .monaco-editor[role="code"]')
   return { files, editor, saved, reads, snippetWrites, assertClean }
 }
+
+test('详情切换 Python 文件版本后直接编辑，保存到独立草稿，切回保留工作区和未保存代码', async ({ page }) => {
+  let created = 0, changes = 0
+  const { files, editor, saved, assertClean } = await openFiles(page, { configureVersions(apiData, model) {
+    const fileId = '9007199254740999'
+    const snapshot = { ...model, modelName: '历史模型包', _modelContentVersionId: fileId,
+      modelConfig: { ...model.modelConfig, fileTreeDigest: 'past', files: [{ path: 'entry.py', sha256: 'past', size: 24 }] } }
+    apiData.set('/api/rule/resource-versions/MODEL/41', {
+      history: [{ id: '990', versionNo: 1, revisionNo: 5, snapshotJson: JSON.stringify(snapshot) }],
+    })
+    apiData.set('/api/rule/model/versions/41', [
+      { id: '9007199254740998', modelId: 41, version: 2 }, { id: fileId, modelId: 41, version: 7 },
+    ])
+    apiData.set('/api/rule/model/version/41/7/python-file', { path: 'entry.py', sha256: 'past', text: 'old_score = 135\n' })
+    const draft = { id: '123', resourceId: 41, status: 'EDITING', action: 'RESTORE', sourceVersionId: '990' }
+    const edited = { ...snapshot, modelConfig: { ...snapshot.modelConfig, fileTreeDigest: 'new-tree',
+      files: [{ path: 'entry.py', sha256: 'new', size: 30 }] } }
+    apiData.set('POST /api/rule/model/41/python-draft', ({ request }) => {
+      created++
+      expect(request.postDataJSON()).toEqual({ sourceVersionId: '990' })
+      return { ...draft, snapshotDigest: 'base', draftSnapshotJson: JSON.stringify(snapshot) }
+    })
+    apiData.set('POST /api/rule/model/draft/41/123/python-files', ({ request }) => {
+      changes++
+      expect(request.postDataJSON()).toMatchObject({ expectedSnapshotDigest: 'base', expectedFileTreeDigest: 'past',
+        changes: [{ op: 'REPLACE_TEXT', path: 'entry.py', expectedOldSha256: 'past', text: '# version edit\nold_score = 135\n' }] })
+      return { ...draft, snapshotDigest: 'next', draftSnapshotJson: JSON.stringify(edited) }
+    })
+    apiData.set('/api/rule/model/draft/41/123/python-file', { path: 'entry.py', sha256: 'new', text: '# version edit\nold_score = 135\n' })
+  } })
+  await files.getByText('entry.py', { exact: true }).click()
+  await expect(editor).toContainText('def predict')
+  const uri = await editor.getAttribute('data-uri')
+  await editor.click()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.insertText('# unsaved edit\n')
+  await expect(files.getByText('1 项待保存')).toBeVisible()
+  const choose = async label => {
+    await page.getByTestId('detail-version-select').click()
+    await page.getByRole('option', { name: label }).click()
+  }
+  await choose(/版本 · 1 · 修订 5/)
+  await button(page, '切换查看').click()
+  await expect(page.locator('.model-detail-header')).toContainText('历史模型包')
+  await expect(page.getByRole('tab', { name: '文件与代码' })).toHaveAttribute('aria-selected', 'true')
+  await expect(files).toContainText('版本 7 · 修改后另存草稿')
+  await files.getByText('entry.py', { exact: true }).click()
+  await expect(editor).toContainText('old_score = 135')
+  await expect(button(files, '新建文件')).toBeEnabled()
+  await expect(button(files, '创建编辑草稿')).toHaveCount(0)
+  await editor.click()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.insertText('# version edit\n')
+  await expect(button(files, '保存至草稿')).toBeEnabled()
+  expect(created).toBe(0)
+  await choose(/工作区草稿 #95/)
+  await button(page, '继续编辑').click()
+  await expect(editor).toContainText('version edit')
+  await editor.click()
+  await page.keyboard.press('Control+s')
+  await expect(files).toContainText('草稿 #123')
+  await expect(editor).toContainText('version edit')
+  expect(created).toBe(1)
+  expect(changes).toBe(1)
+  await choose(/工作区草稿 #95/)
+  await expect(editor).toHaveAttribute('data-uri', uri)
+  await expect(editor).toContainText('unsaved edit')
+  await expect(files.getByText('1 项待保存')).toBeVisible()
+  await expect(button(files, '保存至草稿')).toBeEnabled()
+  expect(saved).toHaveLength(0)
+  assertClean()
+})
 
 test('未打开文件和关闭最后一个标签时，资源管理器占满文件区，长目录独立滚动', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 })

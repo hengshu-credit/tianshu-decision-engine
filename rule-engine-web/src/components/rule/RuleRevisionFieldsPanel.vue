@@ -26,7 +26,8 @@
       <template v-if="view.status === 'AVAILABLE'">
         <div class="revision-fields-caption">
           <strong>{{ direction === 'input' ? '输入字段' : '输出字段' }} · {{ fields.length }} 个</strong>
-          <el-tag size="small" type="info">只读</el-tag>
+          <route-button v-if="designerLocation" size="small" :to="designerLocation">在设计器中编辑</route-button>
+          <el-tag v-else size="small" type="info">只读</el-tag>
         </div>
         <p v-if="focusPath && view.status === 'AVAILABLE' && focusedIndex < 0" role="status">当前修订中找不到校验报告所指的字段（{{ focusPath }}）。</p>
         <el-table :row-class-name="focusRowClass" :data="pagedFields" border size="small" max-height="500" data-testid="revision-fields-table">
@@ -61,7 +62,7 @@
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ContentReference from '@/components/common/ContentReference.vue'
-import { getRuleRevisionFieldView } from '@/api/definition'
+import { readRevisionFields } from '@/utils/ruleRevisionFields'
 import { varTypeLabel } from '@/constants/varTypes'
 
 const STATES = { DRAFT: '草稿', REVIEW: '评审中', APPROVED: '已批准', REJECTED: '已驳回', PUBLISHED: '已发布', OFFLINE: '已下线' }
@@ -76,6 +77,7 @@ export default {
     direction: { type: String, default: 'input' },
     focusPath: { type: String, default: '' },
     workspaceAvailable: { type: Boolean, default: false },
+    designerLocation: { type: Object, default: null },
   },
   emits: ['update:modelValue', 'workspace'],
   data() { return { view: null, loading: false, error: '', requestId: 0, active: true, page: 1, pageSize: DEFAULT_TABLE_PAGE_SIZE } },
@@ -129,13 +131,8 @@ export default {
         return
       }
       try {
-        const response = await getRuleRevisionFieldView(this.definitionId, this.modelValue)
+        const view = await readRevisionFields(this.definitionId, this.modelValue)
         if (!this.active || requestId !== this.requestId || context !== this.requestContext) return
-        const view = response?.data !== undefined ? response.data : response
-        if (!view || String(view.definitionId) !== String(this.definitionId) || String(view.revisionId) !== String(this.modelValue)
-          || view.readOnly !== true || !['AVAILABLE', 'UNAVAILABLE', 'INVALID'].includes(view.status)) throw new Error('字段视图响应与所选修订不一致，请重试')
-        if (view.status === 'AVAILABLE' && (!Array.isArray(view.inputFields) || !Array.isArray(view.outputFields)
-          || !['FROZEN_ARTIFACT', 'DRAFT_ANALYSIS'].includes(view.source))) throw new Error('字段视图内容不完整，请重试')
         this.view = view
       } catch (error) {
         if (this.active && requestId === this.requestId && context === this.requestContext) this.error = error.message || '读取修订字段失败，请重试'

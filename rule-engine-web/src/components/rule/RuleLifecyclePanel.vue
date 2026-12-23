@@ -26,27 +26,27 @@
     <el-alert v-if="state === 'REJECTED'" title="本次申请已驳回并终止；审批记录已保留，规则继续使用当前生效版本。" type="warning" :closable="false" />
     <el-alert v-if="state === 'APPROVED'" title="制品已固化，可发布；后续源模型变化不会修改该制品。" type="success" :closable="false" />
 
-    <div v-if="validationReport && validationReport.breakingSchemaChange && state === 'REVIEW'" class="risk-reason">
+    <div v-if="!historical && validationReport && validationReport.breakingSchemaChange && state === 'REVIEW'" class="risk-reason">
       <label>风险接受原因</label>
       <el-input v-model="forceReason" type="textarea" :rows="2" placeholder="说明兼容窗口、调用方通知或回滚安排" />
     </div>
-    <div v-if="state === 'REVIEW' && !approvalRequestId" class="risk-reason">
+    <div v-if="!historical && state === 'REVIEW' && !approvalRequestId" class="risk-reason">
       <label>评审意见 / 驳回原因</label>
       <el-input v-model="comment" type="textarea" :rows="2" placeholder="驳回申请时必须填写原因" />
     </div>
 
     <div class="action-row">
-      <route-button v-if="lifecycleRevision.id" data-testid="view-design" :disabled="actionLoading" :to="designerLocation" :navigate="() => emitAction('view-design')">{{ state === 'DRAFT' ? '进入设计' : '查看设计' }}</route-button>
-      <el-button v-if="state === 'DRAFT'" data-testid="preflight" @click="emitAction('preflight')">发布前校验</el-button>
-      <el-button v-if="state === 'DRAFT'" v-permission="{ allOf: ['approval:submit', 'rule:submit'] }" data-testid="submit" type="primary" @click="emitAction('submit')">提交评审</el-button>
+      <route-button v-if="lifecycleRevision.id" data-testid="view-design" :disabled="actionLoading" :to="designerLocation" :navigate="() => emitAction('view-design')">{{ !historical && state === 'DRAFT' ? '进入设计' : '查看设计' }}</route-button>
+      <el-button v-if="!historical && state === 'DRAFT'" data-testid="preflight" @click="emitAction('preflight')">发布前校验</el-button>
+      <el-button v-if="!historical && state === 'DRAFT'" v-permission="{ allOf: ['approval:submit', 'rule:submit'] }" data-testid="submit" type="primary" @click="emitAction('submit')">提交评审</el-button>
       <route-button v-if="state === 'REVIEW' && approvalRequestId" data-testid="go-approval" type="primary" :to="'/approval/' + approvalRequestId" :navigate="() => emitAction('go-approval')">前往统一审批</route-button>
-      <el-button v-if="state === 'REVIEW' && !approvalRequestId" v-permission="'rule:approve'" data-testid="reject" :disabled="!comment.trim()" @click="emitAction('reject')">驳回本次申请</el-button>
-      <el-button v-if="state === 'REVIEW' && !approvalRequestId" v-permission="'rule:approve'" data-testid="approve" type="primary" :disabled="approvalReasonMissing" @click="emitAction('approve')">批准并固化制品</el-button>
-      <el-button v-if="state === 'APPROVED'" v-permission="'rule:submit'" data-testid="publish" type="primary" @click="emitAction('publish')">发布修订 v{{ lifecycleRevision.revisionNo }}</el-button>
-      <route-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state)" data-testid="edit-design" :loading="actionLoading" :disabled="actionLoading" :to="designerLocation" :navigate="() => emitAction('edit-design')">基于此修订编辑</route-button>
+      <el-button v-if="!historical && state === 'REVIEW' && !approvalRequestId" v-permission="'rule:approve'" data-testid="reject" :disabled="!comment.trim()" @click="emitAction('reject')">驳回本次申请</el-button>
+      <el-button v-if="!historical && state === 'REVIEW' && !approvalRequestId" v-permission="'rule:approve'" data-testid="approve" type="primary" :disabled="approvalReasonMissing" @click="emitAction('approve')">批准并固化制品</el-button>
+      <el-button v-if="!historical && state === 'APPROVED'" v-permission="'rule:submit'" data-testid="publish" type="primary" @click="emitAction('publish')">发布修订 v{{ lifecycleRevision.revisionNo }}</el-button>
+      <route-button v-if="!historical && ['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state)" data-testid="edit-design" :loading="actionLoading" :disabled="actionLoading" :to="designerLocation" :navigate="() => emitAction('edit-design')">基于此修订编辑</route-button>
       <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state) && lifecycleRevision.artifactId" v-permission="'rule:download'" data-testid="download" @click="emitAction('download')">下载制品</el-button>
       <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state) && lifecycleRevision.artifactId" v-permission="{ allOf: ['rule:download', 'transfer:export'] }" data-testid="migration-download" @click="emitAction('migration-download')">下载当前配置迁移包</el-button>
-      <el-button v-if="state === 'PUBLISHED'" v-permission="'rule:submit'" data-testid="offline" @click="emitAction('offline')">下线</el-button>
+      <el-button v-if="!historical && state === 'PUBLISHED'" v-permission="'rule:submit'" data-testid="offline" @click="emitAction('offline')">下线</el-button>
     </div>
   </el-card>
 </template>
@@ -55,6 +55,7 @@
 export default {
   name: 'RuleLifecyclePanel',
   props: {
+    historical: Boolean,
     designerLocation: { type: Object, default: null },
     lifecycleRevision: { type: Object, default: () => ({ state: 'DRAFT' }) },
     validationReport: { type: Object, default: null },

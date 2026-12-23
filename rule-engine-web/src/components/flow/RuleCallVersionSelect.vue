@@ -1,7 +1,7 @@
 <template>
   <div class="rule-call-version" :class="{ 'rule-call-version--compact': compact }">
     <span v-if="!compact">调用版本</span>
-    <el-select v-if="catalogMode === 'LIVE'" :model-value="versionMode === 'FIXED' ? String(versionBindingId || '') : 'LATEST'" :loading="loading" :disabled="!ruleId"
+    <el-select v-if="catalogMode === 'LIVE'" :model-value="versionMode === 'FIXED' ? String(versionBindingId || '') : 'LATEST'" :loading="loading" :disabled="disabled || !ruleId"
       size="small" aria-label="调用规则版本" @change="select">
       <el-option value="LATEST" :label="latestLabel" />
       <el-option v-for="version in versions" :key="String(version.bindingId)" :value="String(version.bindingId)"
@@ -18,7 +18,7 @@ import { selectedRuleCallVersion } from '@/utils/ruleCallConfig'
 import { listPublishedVersions } from '@/api/definition'
 export default {
   name: 'RuleCallVersionSelect',
-  props: { ruleId: { type: [String, Number], default: null }, versionMode: { type: String, default: 'LATEST' }, versionBindingId: { type: [String, Number], default: null },
+  props: { disabled: Boolean, ruleId: { type: [String, Number], default: null }, versionMode: { type: String, default: 'LATEST' }, versionBindingId: { type: [String, Number], default: null },
     catalogMode: { type: String, default: 'LIVE' }, catalogKey: { type: String, default: '' }, frozenVersions: { type: Array, default: () => [] }, compact: Boolean },
   emits: ['change', 'fields'],
   data: () => ({ versions: [], loading: false, error: false, requestSequence: 0 }),
@@ -56,7 +56,7 @@ export default {
       finally { if (sequence === this.requestSequence && context === this.contextKey) this.loading = false }
     },
     select(value) {
-      if (this.catalogMode !== 'LIVE') return
+      if (this.disabled || this.catalogMode !== 'LIVE') return
       if (value !== 'LATEST' && !this.versions.some(version => String(version.bindingId) === value && version.available !== false)) return
       this.$emit('change', { versionMode: value === 'LATEST' ? 'LATEST' : 'FIXED', versionBindingId: value === 'LATEST' ? null : value })
     },

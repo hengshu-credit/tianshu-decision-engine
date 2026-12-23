@@ -6,7 +6,6 @@
       :disabled="disabled || switching" :loading="loading" :allow-delete="false"
       @visible-change="load" @change="choose"
     />
-    <el-tag v-if="selected" type="info" size="small">只读</el-tag>
   </div>
 </template>
 
@@ -71,7 +70,10 @@ export default {
         }
         for (const row of this.catalog.drafts || []) {
           if (!row.id || String(row.id) === String(this.draftId)) continue
-          rows.push({ group: 'REVISION', value: 'DRAFT:' + row.id, row,
+          const owned = row.applicant && (this.catalog.actorNames || [this.catalog.actor]).includes(row.applicant)
+          const editable = !!owned && row.status === 'EDITING' && !!row.snapshotDigest
+            && ['CREATE', 'UPDATE', 'RESTORE', 'ENABLE'].includes(row.action)
+          rows.push({ group: 'REVISION', value: 'DRAFT:' + row.id, row, editable,
             label: (stateLabels[row.status] || '草稿') + ' #' + row.id + withTime(row.updateTime) })
         }
       }
@@ -107,17 +109,19 @@ export default {
       this.loading = false
       this.switching = true
       try {
-        if (value === this.current.value) { this.$emit('change', null); return }
-        const snapshot = await this.readSnapshot(item)
+        const returning = value === this.current.value
+        const snapshot = returning ? null : await this.readSnapshot(item)
         if (sequence !== this.sequence || this.disabled) return
-        if (!this.selected && this.dirty) {
+        if (this.dirty) {
           try {
-            await this.$confirm('当前工作区有未保存的修改。切换版本不会保存这些修改，返回工作区可继续编辑。', '未保存提醒', {
-              type: 'warning', confirmButtonText: '切换查看', cancelButtonText: '继续编辑',
+            await this.$confirm(this.selected
+              ? '当前版本有未保存的修改，切换后将放弃这些修改。'
+              : '当前工作区有未保存的修改。切换版本不会保存这些修改，返回工作区可继续编辑。', '未保存提醒', {
+              type: 'warning', confirmButtonText: this.selected ? '放弃并切换' : '切换查看', cancelButtonText: '继续编辑',
             })
           } catch { return }
         }
-        if (sequence === this.sequence && !this.disabled) this.$emit('change', { ...item, snapshot })
+        if (sequence === this.sequence && !this.disabled) this.$emit('change', returning ? null : { ...item, snapshot })
       } catch (error) {
         if (sequence === this.sequence && !error.requestErrorNotified) this.$message.error(error.message || '版本读取失败')
       } finally { if (sequence === this.sequence) this.switching = false }
@@ -126,7 +130,10 @@ export default {
       if (this.isRule) {
         const snapshot = group === 'VERSION' ? (await getVersionById(this.resourceId, row.id, true)).data : row
         if (!snapshot || String(snapshot.id) !== String(row.id)
-          || String(snapshot.definitionId) !== String(this.resourceId)) throw new Error('所选版本与当前规则不匹配')
+          || String(snapshot.definitionId) !== String(this.resourceId)
+          || (row.revisionId != null && snapshot.revisionId != null && String(row.revisionId) !== String(snapshot.revisionId))) {
+          throw new Error('所选版本与当前规则不匹配')
+        }
         return snapshot
       }
       const raw = group === 'VERSION' ? row.snapshotJson

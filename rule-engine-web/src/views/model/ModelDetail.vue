@@ -11,14 +11,14 @@
           title="返回模型列表"
           to="/model"
         />
-        <h2 style="margin: 0">{{ (detailVersion ? detailVersion.snapshot.modelName : model.modelName) || '模型详情' }}</h2>
+        <h2 style="margin: 0">{{ model.modelName || '模型详情' }}</h2>
       </div>
       <div class="uiue-detail-header__actions model-detail-actions">
         <detail-version-select v-if="model.id" resource-type="MODEL" :resource-id="model.id"
-          :selected="detailVersion" :draft-id="workspaceDraft?.id" :dirty="configurationHasUnsavedChanges"
-          :disabled="versionSwitchBusy" @change="detailVersion = $event" />
-        <template v-if="!detailVersion">
-        <template v-if="isPythonModel && canEditPython && hasReplacePermission">
+          :selected="detailVersion" :draft-id="workspaceDraft?.id" :dirty="detailVersion ? versionChanged : configurationHasUnsavedChanges"
+          :disabled="versionSwitchBusy" @change="selectDetailVersion" />
+        <template v-if="!versionLocked">
+        <template v-if="!detailVersion && isPythonModel && canEditPython && hasReplacePermission">
           <el-dropdown v-for="source in (canReadSftpInbox ? ['LOCAL','SFTP'] : ['LOCAL'])" :key="source"
             trigger="click" @command="target => choosePythonReplacement(source, target)">
             <el-button size="small">{{ source === 'LOCAL' ? '替换模型文件' : '从 SFTP 替换' }} ▾</el-button>
@@ -28,13 +28,14 @@
             </el-dropdown-menu></template>
           </el-dropdown>
         </template>
-        <el-button v-if="model.id && !isPythonModel" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE')">替换模型文件</el-button>
-        <el-button v-if="model.id && !isPythonModel && canReadSftpInbox" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE', true)">从 SFTP 替换</el-button>
+        <el-button v-if="!detailVersion && model.id && !isPythonModel" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE')">替换模型文件</el-button>
+        <el-button v-if="!detailVersion && model.id && !isPythonModel && canReadSftpInbox" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE', true)">从 SFTP 替换</el-button>
         <el-button
           v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
           size="small"
           data-action="run-model-preflight"
-          :disabled="loading || !model.id"
+          :disabled="loading || !model.id || !!detailVersion && !currentModelDraft"
+          :title="detailVersion && !currentModelDraft ? '请先保存为草稿再检查' : '检查已保存的配置'"
           @click="runModelPreflight"
           >检查</el-button
         >
@@ -42,7 +43,7 @@
           v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
           size="small"
           :loading="modelSaving"
-          :disabled="loading || !model.id"
+          :disabled="loading || modelPublishing || pythonFilesBusy || !model.id"
           @click="saveModelDraft"
           >保存</el-button
         >
@@ -51,7 +52,7 @@
           size="small"
           type="primary"
           :loading="modelPublishing"
-          :disabled="loading || !model.id"
+          :disabled="loading || modelSaving || !model.id || !!detailVersion && !currentModelDraft"
           @click="publishModelDraft"
           >发布</el-button
         >
@@ -59,7 +60,7 @@
           size="small"
           type="primary"
           :icon="ElIconVideoPlay"
-          :disabled="loading || !model.id"
+          :disabled="loading || !model.id || !!detailVersion && !currentModelDraft && !historyFileVersion"
           data-testid="model-open-test"
           @click="openTestDialog"
           >模型测试</el-button
@@ -69,10 +70,7 @@
       <input ref="replaceFile" type="file" :accept="replaceAccept" hidden @change="handleReplaceFile" />
     </div>
 
-    <version-snapshot-panel v-if="detailVersion" :key="detailVersion.value" resource-type="MODEL"
-      :snapshot="detailVersion.snapshot" :modified-label="detailVersion.label" :modified-version="detailVersion.row" />
-    <!-- 保持工作区挂载，以保留 Python 文件编辑器内尚未保存的内容。 -->
-    <div v-show="!detailVersion" :inert="!!detailVersion">
+    <div class="model-detail-body" :inert="modelSaving || modelPublishing">
     <!-- 基本信息 -->
     <el-descriptions
       :column="2"
@@ -117,7 +115,7 @@
         </el-descriptions-item>
         <el-descriptions-item label="输入模式">{{ parsedModelConfig.entrypoint?.inputMode }}</el-descriptions-item>
         <el-descriptions-item label="执行校验值"><model-digest execution :value="parsedModelConfig.executionDigest" /></el-descriptions-item>
-        <el-descriptions-item label="生产运行状态">
+        <el-descriptions-item v-if="!detailVersion" label="生产运行状态">
           <el-tag size="small" :type="productionRuntime.type">{{ productionRuntime.label }}</el-tag>
           <el-button v-if="productionActive" link type="primary" @click="openPythonRuntime">查看就绪节点</el-button>
         </el-descriptions-item>
@@ -158,12 +156,12 @@
       >
     </el-descriptions>
 
-    <resource-preflight-panel
+    <resource-preflight-panel v-if="!detailVersion || currentModelDraft" :key="detailVersion?.value || 'workspace'"
       ref="modelPreflight"
       resource-type="MODEL"
       :resource-id="model.id"
       :config-signature="preflightConfigSignature"
-      :draft-id="isPythonModel ? workspaceDraft?.id : null" :draft-digest="isPythonModel ? workspaceDraft?.snapshotDigest : ''"
+      :draft-id="currentModelDraft?.id" :draft-digest="currentModelDraft?.snapshotDigest"
       :show-action="false"
     />
 
@@ -194,12 +192,12 @@
           <span style="color: var(--tianshu-text-tertiary); font-size: 12px">
             共
             {{ model.inputFields ? model.inputFields.length : 0 }}
-            个字段，请关联引擎变量
+            个字段{{ versionLocked ? '' : '，请关联引擎变量' }}
           </span>
           <div class="uiue-action-group">
             <el-button v-if="isPythonModel" size="small" @click="openPythonConfig('input')">输入契约</el-button>
             <el-button v-if="isPythonModel && canEditPython" size="small" @click="generateDeclaration('input')">生成输入声明</el-button>
-            <el-button size="small" :icon="ElIconRefresh" @click="load">刷新</el-button>
+            <el-button v-if="!detailVersion" size="small" :icon="ElIconRefresh" @click="load">刷新</el-button>
           </div>
         </div>
 
@@ -309,7 +307,7 @@
             </template>
           </el-table-column>
           <!-- 操作 -->
-          <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false"
+          <el-table-column v-if="!versionLocked" class-name="table-operation-column" :show-overflow-tooltip="false"
             label="操作"
             :width="operationColumnWidth(['保存', '取消'])"
             align="center"
@@ -373,12 +371,12 @@
           <span style="color: var(--tianshu-text-tertiary); font-size: 12px">
             共
             {{ model.outputFields ? model.outputFields.length : 0 }}
-            个字段，请关联引擎变量
+            个字段{{ versionLocked ? '' : '，请关联引擎变量' }}
           </span>
           <div class="uiue-action-group">
             <el-button v-if="isPythonModel" size="small" @click="openPythonConfig('output')">输出契约</el-button>
             <el-button v-if="isPythonModel && canEditPython" size="small" @click="generateDeclaration('output')">生成输出声明</el-button>
-            <el-button size="small" :icon="ElIconRefresh" @click="load">刷新</el-button>
+            <el-button v-if="!detailVersion" size="small" :icon="ElIconRefresh" @click="load">刷新</el-button>
           </div>
         </div>
 
@@ -499,13 +497,13 @@
                 v-if="row.transformOperand"
                 class="transform-formula"
                 :value="transformExpression(row.transformOperand)"
-                :options="varPickerOptions"
+                :options="detailVersion ? [] : varPickerOptions"
               />
               <span v-else-if="!row._editing" class="transform-formula">-</span>
             </template>
           </el-table-column>
           <!-- 操作 -->
-          <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false"
+          <el-table-column v-if="!versionLocked" class-name="table-operation-column" :show-overflow-tooltip="false"
             label="操作"
             :width="operationColumnWidth(['保存', '取消'])"
             align="center"
@@ -557,17 +555,30 @@
           暂无输出字段
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="isPythonModel" label="文件与代码" name="files" lazy>
-        <python-model-files v-if="canReadPythonCode" ref="pythonFiles" :model-id="model.id" :draft="workspaceDraft" :version="model.currentVersion"
-          :config="parsedModelConfig" :editable="canEditPython" :sftp="canReadSftpInbox" :project-id="model.scope === 'GLOBAL' ? null : model.projectId"
-          @saved="pythonDraftSaved" @dirty="pythonFilesDirty = $event" @busy="pythonFilesBusy = $event" @create-draft="createPythonDraft">
-        </python-model-files>
+      <el-tab-pane v-if="isPythonModel || pythonFilesDirty" :disabled="!isPythonModel" label="文件与代码" name="files" lazy>
+        <template v-if="canReadPythonCode">
+          <!-- 仅缓存可编辑工作区。切换历史文件不能复用草稿的 Monaco 模型。 -->
+          <keep-alive>
+            <python-model-files v-if="!detailVersion" ref="pythonFiles" :model-id="model.id" :draft="workspaceDraft" :version="model.currentVersion"
+              :config="parsedModelConfig" :editable="canEditPython" :sftp="canReadSftpInbox" :project-id="model.scope === 'GLOBAL' ? null : model.projectId"
+              @saved="pythonDraftSaved" @dirty="pythonFilesDirty = $event" @busy="pythonFilesBusy = $event" @create-draft="createPythonDraft" />
+          </keep-alive>
+          <template v-if="detailVersion && isPythonModel">
+            <python-model-files v-if="historyFileVersion || currentModelDraft" ref="versionFiles"
+              :key="detailVersion.editorKey" :editor-key="detailVersion.editorKey" :model-id="model.id"
+              :version="historyFileVersion" :draft="currentModelDraft" :ensure-draft="ensurePythonVersionDraft"
+              :config="parsedModelConfig" :project-id="model.scope === 'GLOBAL' ? null : model.projectId"
+              :editable="canEditPython" :sftp="canReadSftpInbox"
+              @saved="pythonDraftSaved" @dirty="versionFilesDirty = $event" @busy="pythonFilesBusy = $event" />
+            <el-empty v-else :description="fileVersionLoading ? '正在读取文件版本…' : '该修订没有可读取的模型文件版本'" :image-size="64" />
+          </template>
+        </template>
         <el-empty v-else description="查看源码需要 Python 代码权限" :image-size="64" />
       </el-tab-pane>
     </el-tabs>
-    <python-config-dialog v-if="configMode" :key="[configMode,workspaceDraft?.id].join(':')" :visible="true" :mode="configMode" :field-name="configField" :model="model"
-      :draft="workspaceDraft" :writable="canEditPython && !!workspaceDraft?.snapshotDigest" @close="closePythonConfig"
-      :can-start="canEditPython && !workspaceDraft" @create-draft="createPythonDraft"
+    <python-config-dialog v-if="configMode" :key="[configMode,currentModelDraft?.id].join(':')" :visible="true" :mode="configMode" :field-name="configField" :model="model"
+      :draft="currentModelDraft" :writable="canEditPython && !!currentModelDraft?.snapshotDigest" @close="closePythonConfig"
+      :can-start="canEditPython && !currentModelDraft" @create-draft="createPythonDraft"
       @saved="pythonDraftSaved" @dirty="pythonConfigDirty = $event" @busy="pythonConfigBusy = $event" />
 
 
@@ -670,7 +681,7 @@
             size="small"
             :icon="ElIconDocument"
             :loading="testSaving"
-            :disabled="testSaving || isHistoricalModelTest"
+            :disabled="testSaving || isHistoricalModelTest || !!detailVersion && !testVersionContext?.draftId"
             @click="handleSaveParams"
             >保存测试参数</el-button
           >
@@ -914,8 +925,8 @@ import { getWorkspaceDraft, submitGovernanceRequest } from '@/api/governance'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { getResourceVersions } from '@/api/resourceVersions'
+import { saveDetailVersion, savedDetailVersion } from '@/utils/detailVersionDraft'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
-import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import { versionDisplayLabel } from '@/utils/versionRestore'
 import ResourcePicker from '@/components/common/ResourcePicker.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
@@ -987,7 +998,10 @@ export default {
       loading: false,
       detailActivated: false,
       detailVersion: null,
-      model: {},
+      workspaceModel: {},
+      historyFileVersion: null,
+      fileVersionLoading: false,
+      versionFilesDirty: false,
       modelSaving: false,
       modelPublishing: false,
       impactVisible: false,
@@ -1061,7 +1075,7 @@ export default {
     }
   },
   components: { SftpDialog, ResourceTestCases, DismissibleGuidance,
-    DetailVersionSelect, VersionSnapshotPanel,
+    DetailVersionSelect,
     ResourcePicker,
     OperandPicker,
     OperandValueDisplay,
@@ -1076,9 +1090,23 @@ export default {
     ResourcePreflightPanel,
   },
   name: 'ModelDetail',
-  mixins: [pageTabState('activeModelTab', ['inputs', 'outputs', 'files']), configurationDraftMixin(vm => ({ model: vm.model,
-    pythonFilesDirty: vm.pythonFilesDirty, pythonConfigDirty: vm.pythonConfigDirty }), vm => vm.pythonFilesBusy || vm.pythonConfigBusy), workspaceTabTitleMixin(vm => vm.model.modelName)],
+  mixins: [pageTabState('activeModelTab', ['inputs', 'outputs', 'files']), configurationDraftMixin(vm => ({ model: vm.workspaceModel,
+    versionChanged: vm.versionChanged, pythonFilesDirty: vm.pythonFilesDirty, pythonConfigDirty: vm.pythonConfigDirty }), vm => vm.pythonFilesBusy || vm.pythonConfigBusy), workspaceTabTitleMixin(vm => vm.model.modelName)],
   computed: {
+    model: {
+      get() { return this.detailVersion?.snapshot || this.workspaceModel },
+      set(value) { this.workspaceModel = value },
+    },
+    versionLocked() { return this.detailVersion?.editable === false },
+    currentModelDraft() {
+      if (!this.detailVersion) return this.workspaceDraft
+      return this.detailVersion.group === 'REVISION' && this.detailVersion.editable ? this.detailVersion.row : null
+    },
+    filesDirty() { return this.detailVersion ? this.versionFilesDirty : this.pythonFilesDirty },
+    versionFieldsChanged() {
+      return !!this.detailVersion && this.detailVersion.baseline !== this.modelFingerprint(this.model)
+    },
+    versionChanged() { return this.versionFieldsChanged || this.versionFilesDirty },
     versionSwitchBusy() {
       return this.loading || this.modelSaving || this.modelPublishing || this.pythonFilesBusy || this.pythonConfigBusy
         || this.testVisible || this.impactVisible || !!this.configMode
@@ -1091,13 +1119,13 @@ export default {
       ? [this.model.projectId || '', this.parsedModelConfig.environmentVersionId].join('/') : '' },
     canReadPythonCode() { return hasPermission('model:python-code') },
     canTestModelDraft() { return hasPermission('model:edit', this.model) && (!this.isPythonModel || this.canReadPythonCode) },
-    canEditPython() { return this.canReadPythonCode && hasPermission('model:edit', this.model) && this.hasReplacePermission },
+    canEditPython() { return !this.versionLocked && this.canReadPythonCode && hasPermission('model:edit', this.model) && this.hasReplacePermission },
     hasReplacePermission() { return hasPermission('model:replace', this.model) },
     replaceAccept() { return this.isPythonModel ? pythonFileAccept : this.model.modelFormat === 'PMML' ? '.pmml' : '.onnx' },
     canReadSftpInbox() { return hasPermission('builtin-sftp:download', { scope: 'GLOBAL' }) },
     preflightConfigSignature() {
       if (!this.model || !this.model.id) return ''
-      return [this.model.id, this.model.updateTime, this.model.currentVersion, this.model.publishedVersion, this.workspaceDraft?.snapshotDigest].join(':')
+      return [this.model.id, this.model.updateTime, this.model.currentVersion, this.model.publishedVersion, this.currentModelDraft?.snapshotDigest].join(':')
     },
     modelSampleStatus() {
       try {
@@ -1313,16 +1341,18 @@ export default {
   methods: {
     modelFormatLabel,
     pythonValidationLabel,
+    filesEditor() { return this.detailVersion ? this.$refs.versionFiles : this.$refs.pythonFiles },
     async generateDeclaration(direction) {
-      if (!this.workspaceDraft) await this.createPythonDraft()
-      if (!this.workspaceDraft) return
-      this.activeModelTab = 'files'; await this.$nextTick(); this.$refs.pythonFiles?.previewAdapter([direction])
+      if (!this.currentModelDraft && !this.detailVersion) await this.createPythonDraft()
+      if (!this.currentModelDraft && !this.detailVersion) return
+      this.activeModelTab = 'files'; await this.$nextTick(); this.filesEditor()?.previewAdapter([direction])
     },
     async openPythonConfig(mode, field = '') {
-      if ((this.pythonFilesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
-      if (!this.workspaceDraft && this.canEditPython && mode === 'runtime') {
+      if (this.versionFieldsChanged) { this.$message.info('请先保存字段修改，再调整契约'); return }
+      if ((this.filesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
+      if (!this.currentModelDraft && this.canEditPython && (this.detailVersion || mode === 'runtime')) {
         await this.createPythonDraft()
-        if (!this.workspaceDraft) return
+        if (!this.currentModelDraft) return
       }
       this.configMode = mode; this.configField = field
     },
@@ -1346,17 +1376,38 @@ export default {
       }
     },
     async pythonDraftSaved(draft) {
-      this.pythonFilesDirty = false; this.pythonConfigDirty = false
+      this.pythonConfigDirty = false
+      if (this.detailVersion) {
+        this.applyModelVersionDraft(draft)
+        this.versionFilesDirty = false
+        return
+      }
+      this.pythonFilesDirty = false
       if (draft?.draftSnapshotJson) {
         this.workspaceDraft = { id: draft.id, action: draft.action, snapshotDigest: draft.snapshotDigest }
         this.model = parseMetadataResponse(draft.draftSnapshotJson)
         this.normalizeModelFields(); this.markConfigurationSaved()
       } else await this.load()
     },
+    async ensurePythonVersionDraft(saveFields = false) {
+      if (!this.canEditPython || !this.detailVersion) throw new Error('当前版本无法编辑')
+      if (saveFields && this.versionFieldsChanged) {
+        await this.saveSelectedModel(true)
+        if (this.versionFieldsChanged) throw new Error('字段保存失败，文件修改已保留')
+      }
+      if (this.currentModelDraft) return this.currentModelDraft
+      const selected = this.detailVersion
+      if (selected.group !== 'VERSION') throw new Error('请选择可编辑的模型版本')
+      const { data } = await beginPythonModelDraft(this.model.id, null, selected.row.id)
+      if (this.detailVersion !== selected) throw new Error('所选版本已变化，请重新打开')
+      this.detailVersion = savedDetailVersion(selected, data)
+      return data
+    },
     async createPythonDraft() {
       if (!this.canEditPython || this.modelSaving) return
       this.modelSaving = true
       try {
+        if (this.detailVersion) { await this.ensurePythonVersionDraft(); return }
         const response = await beginPythonModelDraft(this.model.id, this.model.currentVersion)
         await this.pythonDraftSaved(response.data)
       } catch (error) { this.$message.error(error.message || '创建模型编辑草稿失败') }
@@ -1371,10 +1422,10 @@ export default {
     },
     async confirmPythonFilesSaved() {
       if (this.pythonFilesBusy) return false
-      if (!this.pythonFilesDirty) return true
+      if (!this.filesDirty) return true
       try { await this.$confirm('当前有未保存的文件修改。保存本次修改后继续？', '保存模型草稿', { confirmButtonText: '保存并继续', cancelButtonText: '继续编辑' }) }
       catch { return false }
-      return Boolean(await this.$refs.pythonFiles?.save())
+      return Boolean(await this.filesEditor()?.save())
     },
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     openImpact(action, fromSftp = false) {
@@ -1422,7 +1473,7 @@ export default {
       if (!value) return null
       if (typeof value === 'object') return JSON.parse(JSON.stringify(value))
       try {
-        return JSON.parse(value)
+        return parseMetadataResponse(value)
       } catch (e) {
         return null
       }
@@ -1511,7 +1562,7 @@ export default {
       row.transformOperand.args[index] = operand || null
     },
     transformExpression(operand) {
-      if (operand.kind !== 'FUNCTION' || operand.versionMode === 'FIXED' || operand.functionId == null) return operand
+      if (this.detailVersion || operand.kind !== 'FUNCTION' || operand.versionMode === 'FIXED' || operand.functionId == null) return operand
       const fn = this.projectFunctions.find(item => String(item.id) === String(operand.functionId))
       if (!fn) return operand
       return {
@@ -1521,9 +1572,48 @@ export default {
         valueType: fn.returnType || operand.valueType,
       }
     },
-    normalizeModelFields() {
-      if (this.model.inputFields) {
-        this.model.inputFields.forEach((f) => {
+    selectDetailVersion(item) {
+      if (this.versionSwitchBusy) return
+      if (item) {
+        const snapshot = { ...item.snapshot, id: this.workspaceModel.id }
+        if ([snapshot.inputFields, snapshot.outputFields].some(fields => fields != null && !Array.isArray(fields))) {
+          this.$message.error('所选模型的字段配置无法读取')
+          return
+        }
+        this.normalizeModelFields(snapshot)
+        this.detailVersion = { ...item, snapshot, editorKey: item.value, baseline: this.modelFingerprint(snapshot) }
+      } else {
+        this.detailVersion = null
+      }
+      this.versionFilesDirty = false
+      this.normalizeFieldPages()
+      if (!this.isPythonModel && this.activeModelTab === 'files') this.activeModelTab = 'inputs'
+      this.resolveFileVersion()
+    },
+    async resolveFileVersion() {
+      const selection = this.detailVersion
+      this.historyFileVersion = null
+      this.fileVersionLoading = false
+      if (selection?.group !== 'VERSION' || (this.isPythonModel && !this.canReadPythonCode)) return
+      const { id, _modelContentVersionId: fileId, currentVersion } = selection.snapshot
+      // 治理版本号和文件版本号各自独立，覆盖发布时用不可变的文件记录 ID 定位。
+      if (fileId == null) {
+        if (positiveId(currentVersion)) this.historyFileVersion = currentVersion
+        return
+      }
+      this.fileVersionLoading = true
+      try {
+        const { data } = await api.listVersions(id)
+        if (selection !== this.detailVersion) return
+        const file = data?.find(row => String(row.id) === String(fileId) && (row.modelId == null || String(row.modelId) === String(id)))
+        if (positiveId(file?.version)) this.historyFileVersion = file.version
+      } catch (error) {
+        if (selection === this.detailVersion && !isRequestErrorNotified(error)) this.$message.error(error.message || '文件版本读取失败')
+      } finally { if (selection === this.detailVersion) this.fileVersionLoading = false }
+    },
+    normalizeModelFields(model = this.model) {
+      if (model.inputFields) {
+        model.inputFields.forEach((f) => {
           f['_editing'] = false
           const sourceOperand = this.parseOperand(f.sourceOperand) || operandFromReferenceFields({ ...f, valueType: f.fieldType }, 'scriptName', 'varId', 'refType')
           if (sourceOperand && !sourceOperand.valueType) sourceOperand.valueType = f.fieldType || ''
@@ -1531,8 +1621,8 @@ export default {
           f['defaultOperand'] = this.parseOperand(f.defaultOperand) || (f.defaultValue ? createLiteralOperand(f.defaultValue, f.fieldType) : null)
         })
       }
-      if (this.model.outputFields) {
-        this.model.outputFields.forEach((f) => {
+      if (model.outputFields) {
+        model.outputFields.forEach((f) => {
           f['_editing'] = false
           const targetOperand = this.parseOperand(f.targetOperand) || operandFromReferenceFields({ ...f, valueType: f.fieldType }, 'scriptName', 'varId', 'refType')
           if (targetOperand && !targetOperand.valueType) targetOperand.valueType = f.fieldType || ''
@@ -1540,14 +1630,48 @@ export default {
           f['transformOperand'] = this.parseOperand(f.transformOperand)
         })
       }
+      if (model === this.model) this.normalizeFieldPages()
+    },
+    modelFingerprint(model) {
+      return JSON.stringify(model, (key, value) => ['_editing', '_saving', '_origin'].includes(key) ? undefined : value)
+    },
+    applyModelVersionDraft(draft) {
+      const selected = savedDetailVersion(this.detailVersion, draft)
+      const snapshot = parseMetadataResponse(draft.draftSnapshotJson)
+      if (!snapshot || (snapshot.id != null && String(snapshot.id) !== String(this.model.id))) {
+        throw new Error('未能核对保存后的模型内容')
+      }
+      snapshot.id = this.model.id
+      this.normalizeModelFields(snapshot)
+      this.detailVersion = { ...selected, snapshot, baseline: this.modelFingerprint(snapshot) }
       this.normalizeFieldPages()
+    },
+    async saveSelectedModel(withFiles = false) {
+      if (this.versionLocked || this.modelSaving || this.modelPublishing) return
+      if (!this.versionFieldsChanged) { this.$message.info('模型字段未修改，无需保存'); return }
+      if (this.versionFilesDirty && !withFiles) { this.$message.warning('请点击顶部保存，一并保存模型字段和文件'); return }
+      this.modelSaving = true
+      try {
+        const snapshot = parseMetadataResponse(this.modelFingerprint(this.model))
+        for (const row of [...(snapshot.inputFields || []), ...(snapshot.outputFields || [])]) {
+          for (const key of ['sourceOperand', 'defaultOperand', 'targetOperand', 'transformOperand']) {
+            if (row[key] && typeof row[key] === 'object') row[key] = JSON.stringify(row[key])
+          }
+        }
+        const { data } = await saveDetailVersion('MODEL', this.model.id, this.detailVersion, snapshot, '修改模型版本字段')
+        this.applyModelVersionDraft(data)
+        this.$message.success('模型字段已保存到草稿')
+      } catch (error) {
+        if (!isRequestErrorNotified(error)) this.$message.error(error.message || '保存模型版本失败')
+      } finally { this.modelSaving = false }
     },
     async runModelPreflight() {
       await this.$refs.modelPreflight?.runCheck?.()
     },
     async saveModelDraft() {
-      if (this.detailVersion) return
-      if (this.pythonFilesDirty) { await this.$refs.pythonFiles?.save(); return }
+      if (this.versionLocked) return
+      if (this.filesDirty) { await this.filesEditor()?.save(); return }
+      if (this.detailVersion) return this.saveSelectedModel()
       if (this.modelSaving || !this.model.id || this.skipUnchangedConfiguration(this.model.id)) return
       this.modelSaving = true
       try {
@@ -1563,16 +1687,23 @@ export default {
       }
     },
     async publishModelDraft() {
-      if (this.detailVersion || this.modelPublishing || !this.model.id) return
-      if ((this.pythonFilesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
+      if (this.versionLocked || this.modelPublishing || !this.model.id || this.modelSaving) return
+      if (this.detailVersion && (!this.currentModelDraft || this.versionFieldsChanged)) {
+        this.$message.warning('请先保存当前版本的修改再发布')
+        return
+      }
+      if ((this.filesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
       this.modelPublishing = true
       try {
-        const response = await api.publishModel(this.model.id, '提交模型发布审批')
+        const response = this.detailVersion ? { data: this.currentModelDraft } : await api.publishModel(this.model.id, '提交模型发布审批')
         const draft = response?.data
         if (draft?.id && draft.status === 'EDITING') {
           await submitGovernanceRequest(draft.id, '提交模型发布审批', draft.snapshotDigest)
           this.$message.success('模型已提交发布审批')
-          await this.load()
+          if (this.detailVersion) {
+            this.detailVersion = null
+            this.normalizeFieldPages()
+          } else await this.load()
         } else {
           await completeResourceChange(this, response, () => this.load())
         }
@@ -1842,7 +1973,7 @@ export default {
 
     // ========== 输入字段编辑 ==========
     editInputField(row) {
-      if (this.detailVersion) return
+      if (this.versionLocked) return
       if (this.model.inputFields) {
         this.model.inputFields.forEach((f) => {
           if (f !== row) f['_editing'] = false
@@ -1860,7 +1991,7 @@ export default {
       }
     },
     async saveInputField(row, index) {
-      if (this.detailVersion) return
+      if (this.detailVersion) return this.saveSelectedModel()
       row['_saving'] = true
       try {
         const response = await api.updateModelInputField(
@@ -1912,7 +2043,7 @@ export default {
 
     // ========== 输出字段编辑 ==========
     editOutputField(row) {
-      if (this.detailVersion) return
+      if (this.versionLocked) return
       if (this.model.outputFields) {
         this.model.outputFields.forEach((f) => {
           if (f !== row) f['_editing'] = false
@@ -1930,7 +2061,7 @@ export default {
       }
     },
     async saveOutputField(row, index) {
-      if (this.detailVersion) return
+      if (this.detailVersion) return this.saveSelectedModel()
       row['_saving'] = true
       try {
         const response = await api.updateModelOutputField(
@@ -1994,10 +2125,11 @@ export default {
     },
     async openTestDialog(selectedVersion) {
       if (this.loading || !this.model.id) return
-      if ((this.pythonFilesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
+      if (this.versionFieldsChanged) { this.$message.info('请先保存当前版本的字段修改，再测试'); return }
+      if ((this.filesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
       const requestId = ++this.testSetupRequestId
       const modelId = this.model.id
-      const defaultTarget = this.workspaceDraft ? 'd:' + this.workspaceDraft.id : this.effectiveTestVersion
+      const defaultTarget = this.currentModelDraft ? 'd:' + this.currentModelDraft.id : this.detailVersion ? this.historyFileVersion : this.effectiveTestVersion
       let version = defaultTarget
       if (selectedVersion === 'current') version = this.effectiveTestVersion
       else if (typeof selectedVersion === 'number' || typeof selectedVersion === 'string') version = selectedVersion
@@ -2012,8 +2144,8 @@ export default {
       this.testLoadError = ''
       this.testLoadWarnings = []
       this.testDraftCatalogError = ''
-      this.testDraftIds = [...new Set([this.workspaceDraft?.id, draftId].filter(positiveId).map(String))]
-      this.testVersionOptions = this.workspaceDraft?.action === 'CREATE' ? []
+      this.testDraftIds = [...new Set([this.currentModelDraft?.id, draftId].filter(positiveId).map(String))]
+      this.testVersionOptions = this.currentModelDraft?.action === 'CREATE' ? []
         : [this.effectiveTestVersion].filter(positiveId).map(value => ({ version: value }))
       this.testParamSource = 'DEFAULTS'
       this.testFields = []
@@ -2336,7 +2468,7 @@ export default {
     },
     async handleSaveParams() {
       if (this.testSaving || !this.testReady || !this.testVersionContext) return
-      if (this.isHistoricalModelTest) {
+      if (this.isHistoricalModelTest || (this.detailVersion && !this.testVersionContext.draftId)) {
         this.$message.error('历史版本的测试参数不能覆盖当前模型配置')
         return
       }
@@ -2353,7 +2485,10 @@ export default {
           ? await api.saveTestParams(modelId, paramsJson, context.version)
           : await api.saveModelDraftTestParams(modelId, context.draftId, context.snapshotDigest, paramsJson)
         if (!this.isActiveTestSave(requestId, modelId)) return
-        await completeResourceChange(this, response, () => this.load())
+        if (this.detailVersion) {
+          if (String(context.draftId) === String(this.currentModelDraft?.id)) this.applyModelVersionDraft(response.data)
+          await completeResourceChange(this, response)
+        } else await completeResourceChange(this, response, () => this.load())
         if (context.draftId != null && this.isActiveTestSave(requestId, modelId)) {
           await this.openTestDialog('d:' + context.draftId)
         }

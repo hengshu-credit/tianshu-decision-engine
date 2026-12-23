@@ -23,7 +23,8 @@
         <detail-version-select v-if="rule.id" ref="versionSelect" resource-type="RULE" :resource-id="rule.id"
           :active-revision="activeRevision" :revisions="revisions" :selected="detailVersion"
           :dirty="workspaceChanged" :disabled="versionSwitchBusy" @change="selectDetailVersion" />
-        <el-button v-if="hasEditableWorkspace && !canEditDraft" size="small" @click="showWorkspaceFields">返回工作区草稿</el-button>
+        <el-button v-if="hasEditableWorkspace && (!canEditDraft || detailVersion)" size="small" @click="showWorkspaceFields">返回工作区草稿</el-button>
+        <route-button v-if="detailVersion && canEditDraft" size="small" :icon="ElIconEdit" :to="selectedDesignerLocation">编辑设计</route-button>
         <el-button
           v-if="!detailVersion"
           v-permission="'rule:edit'"
@@ -44,23 +45,6 @@
       </div>
     </div>
 
-    <el-tabs v-if="detailVersion" :key="detailVersion.value" type="border-card">
-      <el-tab-pane label="版本内容">
-        <version-snapshot-panel resource-type="RULE" :model-type="rule.modelType"
-          :historical="detailVersion.group === 'VERSION'" :modified-label="detailVersion.label"
-          :snapshot="detailVersion.group === 'VERSION' ? detailVersion.snapshot : { modelType: rule.modelType, ...detailVersion.snapshot }" />
-        <el-button v-if="lifecycleRevision.artifactId && ['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(lifecycleRevision.state)"
-          v-permission="'rule:download'" data-testid="download" size="small" @click="handleLifecycleAction({ action: 'download' })">下载制品</el-button>
-      </el-tab-pane>
-      <template v-if="lifecycleRevision.id">
-        <el-tab-pane v-for="direction in ['input', 'output']" :key="direction" :label="direction === 'input' ? '输入字段' : '输出字段'" lazy>
-          <rule-revision-fields-panel :model-value="lifecycleRevision.id" :definition-id="detailDefinitionId"
-            :revisions="revisions" :direction="direction" :workspace-available="hasEditableWorkspace"
-            @update:model-value="selectFieldRevision" @workspace="showWorkspaceFields" />
-        </el-tab-pane>
-      </template>
-    </el-tabs>
-    <template v-else>
     <!-- 基本信息 -->
     <el-descriptions ref="basicInfo"
       :column="2"
@@ -85,7 +69,8 @@
         rule.projectName || '—'
       }}</el-descriptions-item>
       <el-descriptions-item label="状态">
-        <el-tag size="small" :type="statusType(rule.status)">{{
+        <el-tag v-if="detailVersion" size="small" type="info">{{ lifecycleRevision.id ? lifecycleStateLabel(lifecycleRevision.state) : '已发布' }}</el-tag>
+        <el-tag v-else size="small" :type="statusType(rule.status)">{{
           statusLabel(rule.status)
         }}</el-tag>
       </el-descriptions-item>
@@ -103,10 +88,11 @@
 
     <el-card v-if="selectedRevisionReadonly" shadow="never" class="release-progress-card" data-testid="rule-revision-status">
       <div class="release-progress-header">
-        <div><strong>{{ lifecycleRevision.id ? lifecycleStateLabel(lifecycleRevision.state) + '修订' : '历史发布记录' }}</strong>
+        <div v-if="detailVersion"><strong>{{ detailVersion.label }}</strong><span class="release-progress-summary">{{ versionEditHint }}</span></div>
+        <div v-else><strong>{{ lifecycleRevision.id ? lifecycleStateLabel(lifecycleRevision.state) + '修订' : '历史发布记录' }}</strong>
           <span class="release-progress-summary">{{ lifecycleRevision.id ? revisionOptionLabel(lifecycleRevision) : '没有对应的修订制品记录' }}</span>
         </div>
-        <el-button v-if="lifecycleRevision.id" size="small" @click="showRevisionFields">查看修订字段</el-button>
+        <el-button v-if="lifecycleRevisionId" size="small" @click="showRevisionFields">查看修订字段</el-button>
       </div>
       <p class="revision-scope-note">发布与审批状态来自版本记录。当前页面的管理测试不作为该修订的测试证据。</p>
     </el-card>
@@ -175,7 +161,8 @@
       v-if="lifecycleRevision.id"
       class="governance-section"
       :lifecycle-revision="lifecycleRevision"
-      :designer-location="designerLocation('REVISION', lifecycleRevision.id)"
+      :historical="!!detailVersion && !selectedDraft"
+      :designer-location="selectedDesignerLocation"
       :validation-report="preflightReport"
       :online-artifact-digest="publishedRevision.artifactDigest || ''"
       :online-revision="publishedRevision"
@@ -184,9 +171,17 @@
       @action="handleLifecycleAction"
       @show-regression="releaseReportsVisible = true"
     />
+    <el-card v-else-if="detailVersion" shadow="never" class="governance-section">
+      <p>该版本没有关联的生命周期修订，可直接查看当时的规则设计。</p>
+      <route-button data-testid="view-design" size="small" :to="selectedDesignerLocation">查看设计</route-button>
+    </el-card>
+    <el-card v-if="selectedScript" shadow="never" class="governance-section">
+      <template #header><strong>QL 脚本</strong></template>
+      <pre class="version-script">{{ selectedScript }}</pre>
+    </el-card>
     <regression-report-drawer v-if="releaseReportsVisible && rule.id" :key="rule.id" :definition-id="rule.id" :revision-id="lifecycleRevision.id" @close="releaseReportsVisible = false" />
     <el-card
-      v-if="!loading && !revisions.length"
+      v-if="!detailVersion && !loading && !revisions.length"
       data-testid="legacy-governance"
       shadow="never"
       class="governance-section"
@@ -239,7 +234,7 @@
       <template #header>
         <div class="governance-card-header">
           <span>审计时间线</span>
-          <el-upload v-permission="{ code: 'rule:upload', scope: 'GLOBAL' }" :auto-upload="false" :show-file-list="false" :on-change="handleArtifactFile">
+          <el-upload v-if="!detailVersion" v-permission="{ code: 'rule:upload', scope: 'GLOBAL' }" :auto-upload="false" :show-file-list="false" :on-change="handleArtifactFile">
             <el-button size="small">导入跨环境制品</el-button>
           </el-upload>
         </div>
@@ -256,9 +251,11 @@
             ><el-icon><el-icon-arrow-down /></el-icon> 输入字段</span
           >
         </template>
+        <el-empty v-if="detailVersion && !lifecycleRevisionId" description="该版本未记录修订字段" />
         <rule-revision-fields-panel
-          v-if="detailDefinitionId && fieldViewMode === 'revision' && activeDetailTab === 'inputs' && !loading && !loadError"
+          v-else-if="detailDefinitionId && fieldViewMode === 'revision' && activeDetailTab === 'inputs' && !loading && !loadError"
           :model-value="lifecycleRevisionId" @update:model-value="selectFieldRevision" :focus-path="fieldIssuePath" :definition-id="detailDefinitionId" :revisions="revisions" direction="input"
+          :designer-location="detailVersion && canEditDraft ? selectedDesignerLocation : null"
           :workspace-available="hasEditableWorkspace" @workspace="showWorkspaceFields"
         />
         <template v-if="fieldViewMode === 'workspace'">
@@ -440,9 +437,11 @@
             ><el-icon><el-icon-arrow-up /></el-icon> 输出字段</span
           >
         </template>
+        <el-empty v-if="detailVersion && !lifecycleRevisionId" description="该版本未记录修订字段" />
         <rule-revision-fields-panel
-          v-if="detailDefinitionId && fieldViewMode === 'revision' && activeDetailTab === 'outputs' && !loading && !loadError"
+          v-else-if="detailDefinitionId && fieldViewMode === 'revision' && activeDetailTab === 'outputs' && !loading && !loadError"
           :model-value="lifecycleRevisionId" @update:model-value="selectFieldRevision" :focus-path="fieldIssuePath" :definition-id="detailDefinitionId" :revisions="revisions" direction="output"
+          :designer-location="detailVersion && canEditDraft ? selectedDesignerLocation : null"
           :workspace-available="hasEditableWorkspace" @workspace="showWorkspaceFields"
         />
         <template v-if="fieldViewMode === 'workspace'">
@@ -583,7 +582,10 @@
         <span><el-icon><el-icon-setting /></el-icon> 执行配置</span>
       </template>
       <div class="open-api-panel execution-policy-panel">
-        <p class="field-workspace-notice" data-testid="workspace-config-scope">
+        <p v-if="detailVersion" class="field-workspace-notice" data-testid="version-config-scope">
+          {{ detailVersion.label }} · {{ versionEditHint }}
+        </p>
+        <p v-else class="field-workspace-notice" data-testid="workspace-config-scope">
           当前工作区配置，不是所选修订的冻结配置。
           <span v-if="canEditDraft">修改后仅保存到工作区草稿。</span>
           <span v-else-if="hasEditableWorkspace">当前只读；请返回工作区草稿后编辑。</span>
@@ -687,8 +689,11 @@
             ><el-icon><el-icon-connection /></el-icon> 开放接口</span
           >
         </template>
-        <div class="open-api-panel">
-        <p class="field-workspace-notice" data-testid="workspace-config-scope">
+        <div :key="detailVersion?.value || 'workspace'" class="open-api-panel">
+        <p v-if="detailVersion" class="field-workspace-notice" data-testid="version-config-scope">
+          {{ detailVersion.label }} · {{ versionEditHint }}
+        </p>
+        <p v-else class="field-workspace-notice" data-testid="workspace-config-scope">
           当前工作区配置，不是所选修订的冻结配置。
           <span v-if="canEditDraft">修改后仅保存到工作区草稿。</span>
           <span v-else-if="hasEditableWorkspace">当前只读；请返回工作区草稿后编辑。</span>
@@ -980,10 +985,9 @@
             ><el-icon><el-icon-document-checked /></el-icon> API 测试用例</span
           >
         </template>
-        <api-scenario-panel v-if="rule.id" :rule="rule" :execution-source="selectedTestExecutionSource" :execution-source-name="lifecycleRevision.id ? revisionOptionLabel(lifecycleRevision) : ''" />
+        <api-scenario-panel v-if="rule.id" :read-only="!!detailVersion && !canEditDraft" :rule="rule" :execution-source="selectedTestExecutionSource" :execution-source-name="lifecycleRevision.id ? revisionOptionLabel(lifecycleRevision) : ''" />
       </el-tab-pane>
     </el-tabs>
-    </template>
 
     <el-dialog
       title="开放接口响应预览"
@@ -1220,7 +1224,7 @@
 
       <template v-slot:footer>
         <div>
-          <save-rule-test-input :definition-id="rule.id" :project-id="rule.projectId" :disabled="!testReady || testExecuting"
+          <save-rule-test-input v-if="!detailVersion" :definition-id="rule.id" :project-id="rule.projectId" :disabled="!testReady || testExecuting"
             :read-input="() => testMode === 'json' ? testJsonStr : JSON.stringify(buildNestedTestParams(testFields, testParams))" />
           <el-button size="small" @click="testVisible = false">关闭</el-button>
         </div>
@@ -1293,7 +1297,9 @@ import SaveRuleTestInput from '@/components/test/SaveRuleTestInput.vue'
 import ApiScenarioPanel from '@/components/rule/ApiScenarioPanel'
 import RuleLifecyclePanel from '@/components/rule/RuleLifecyclePanel.vue'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
-import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
+import { parseMetadataResponse } from '@/utils/metadataResponse'
+import { readRevisionFields } from '@/utils/ruleRevisionFields'
+import { hasPermission } from '@/security/permissionState'
 import RegressionReportDrawer from '@/components/rule/RegressionReportDrawer.vue'
 import RuleValidationReport from '@/components/rule/RuleValidationReport.vue'
 import RuleLifecycleTimeline from '@/components/rule/RuleLifecycleTimeline.vue'
@@ -1411,6 +1417,7 @@ export default {
       rule: {},
       ruleContent: {},
       detailVersion: null,
+      workspaceBeforeVersion: null,
       openApiBaseline: null,
       activeDetailTab: 'lifecycle',
       fieldViewMode: 'workspace',
@@ -1508,7 +1515,7 @@ export default {
     }
   },
   components: { DismissibleGuidance,
-    DetailVersionSelect, VersionSnapshotPanel,
+    DetailVersionSelect,
     SaveRuleTestInput, ApiScenarioPanel,
     RuleLifecyclePanel,
     RegressionReportDrawer,
@@ -1570,6 +1577,24 @@ export default {
       if (!this.detailActive || (this.detailRoutePath && this.detailRoutePath !== this.$route?.path)) return null
       return normalizeDefinitionId(id)
     },
+    selectedDraft() {
+      return this.detailVersion?.group === 'REVISION' && this.lifecycleRevision.state === 'DRAFT'
+        ? this.lifecycleRevision : null
+    },
+    versionEditHint() {
+      if (!this.canEditDraft) return this.lifecycleRevision.state === 'REVIEW' ? '评审中，暂不可修改' : '当前账号无编辑权限'
+      return this.selectedDraft ? '修改保存到此草稿' : '保存时生成新草稿'
+    },
+    selectedDesignerLocation() {
+      if (this.detailVersion) return this.designerLocation(this.detailVersion.group, this.detailVersion.row.id)
+      return this.designerLocation('REVISION', this.lifecycleRevision.id)
+    },
+    selectedScript() {
+      if (!this.detailVersion || this.rule.modelType !== 'SCRIPT') return ''
+      const model = this.ruleContent.modelJson
+      try { return (typeof model === 'string' ? JSON.parse(model) : model)?.script || '' }
+      catch { return typeof model === 'string' ? model : '' }
+    },
     selectedTestExecutionSource() {
       if (this.detailVersion?.group === 'VERSION') return { sourceType: 'VERSION', sourceId: String(this.detailVersion.row.id) }
       return revisionTestSource(this.lifecycleRevision) || { sourceType: 'WORKSPACE' }
@@ -1599,7 +1624,9 @@ export default {
       return !this.loading && !this.loadError && Boolean(this.activeRevision.id && this.activeRevision.state === 'DRAFT')
     },
     canEditDraft() {
-      return !this.detailVersion && this.hasEditableWorkspace && String(this.lifecycleRevisionId) === String(this.activeRevision.id)
+      if (this.detailVersion) return !this.loading && !this.loadError && hasPermission('rule:edit', this.rule)
+        && (this.detailVersion.group === 'VERSION' || ['DRAFT', 'REJECTED', 'PUBLISHED', 'OFFLINE', 'APPROVED'].includes(this.lifecycleRevision.state))
+      return this.hasEditableWorkspace && String(this.lifecycleRevisionId) === String(this.activeRevision.id)
     },
     inputFieldsTotal() {
       return this.rule && this.rule.inputFieldsJson
@@ -1789,6 +1816,9 @@ export default {
     '$route.query.focus'() {
       if (this.ownsDetailRoute()) this.syncDetailTabFromRoute()
     },
+    activeDetailTab(tab) {
+      if (['open-api', 'execution'].includes(tab)) this.loadVersionContractFields()
+    },
     lifecycleRevisionId() {
       this.fieldIssuePath = ''
       this.preflightRequestId++
@@ -1820,6 +1850,17 @@ export default {
       this.$refs.versionSelect?.choose('REVISION:' + id)
     },
     selectDetailVersion(item) {
+      if (this.versionSwitchBusy) return
+      if (item && !this.detailVersion) {
+        // 只暂存工作区对象引用，不重新拉取草稿。JSON 模板的未完成输入也要原样恢复。
+        this.workspaceBeforeVersion = {
+          rule: this.rule, ruleContent: this.ruleContent, openApiForm: this.openApiForm,
+          openSuccessDataText: this.openSuccessDataText, openErrorDataText: this.openErrorDataText,
+          openResponseHeadersText: this.openResponseHeadersText, openApiBaseline: this.openApiBaseline,
+          openRequestSampleText: this.openRequestSampleText, openRequestSamplePaths: this.openRequestSamplePaths,
+          openRequestSampleError: this.openRequestSampleError,
+        }
+      }
       this.detailVersion = item
       this.lifecycleRevisionId = item
         ? (item.group === 'VERSION' ? item.snapshot.revisionId || item.row.revisionId : item.row.id) || null
@@ -1828,8 +1869,44 @@ export default {
       this.preflightRequestId++
       this.preflightReport = null
       this.releaseReportsVisible = false
+      this.fieldIssuePath = ''
+      if (!item) {
+        if (this.workspaceBeforeVersion) Object.assign(this, this.workspaceBeforeVersion)
+        this.workspaceBeforeVersion = null
+        return
+      }
+      // 旧快照只存设计内容，沿用规则身份信息。字段和执行配置不得回退到工作区。
+      const { snapshot } = item
+      const base = this.workspaceBeforeVersion.rule
+      this.rule = {
+        ...base, ruleName: snapshot.ruleName ?? base.ruleName, ruleCode: snapshot.ruleCode ?? base.ruleCode,
+        description: snapshot.description ?? base.description, modelType: snapshot.modelType || base.modelType,
+        inputFieldsJson: [], outputFieldsJson: [],
+      }
+      this.ruleContent = snapshot
+      this.openRequestSampleText = '{}'
+      this.openRequestSamplePaths = []
+      this.openRequestSampleError = ''
+      this.loadOpenApiConfig(snapshot.openApiConfigJson)
+      if (['open-api', 'execution'].includes(this.activeDetailTab)) this.loadVersionContractFields()
+    },
+    async loadVersionContractFields() {
+      const version = this.detailVersion
+      const revisionId = this.lifecycleRevisionId
+      if (!version || !revisionId || version.fieldsLoaded || version.loadingFields) return
+      version.loadingFields = true
+      try {
+        const fields = await readRevisionFields(this.rule.id, revisionId)
+        if (this.detailVersion !== version || fields.status !== 'AVAILABLE') return
+        this.rule.inputFieldsJson = fields.inputFields
+        this.rule.outputFieldsJson = fields.outputFields
+        version.fieldsLoaded = true
+      } catch (error) {
+        if (this.detailVersion === version && !isRequestErrorNotified(error)) this.$message.error(error.message || '读取修订字段失败')
+      } finally { version.loadingFields = false }
     },
     showWorkspaceFields() {
+      if (this.detailVersion) return this.$refs.versionSelect?.choose(this.$refs.versionSelect.current.value)
       if (this.hasEditableWorkspace) this.selectDetailVersion(null)
     },
     preflightActionLabel(issue) { return preflightDestination(issue).label },
@@ -1938,6 +2015,7 @@ export default {
       if (!id || !this.ownsDetailRoute()) return
       const requestId = ++this.detailLoadRequestId
       this.detailVersion = null
+      this.workspaceBeforeVersion = null
       this.preflightRequestId++
       this.preflightReport = null
       this.testResult = null
@@ -2109,6 +2187,10 @@ export default {
       }
     },
     async handleLifecycleAction(payload) {
+      if (this.detailVersion && !this.selectedDraft) {
+        if (payload?.action === 'view-design') return this.$router.push(this.selectedDesignerLocation)
+        if (!['download', 'migration-download', 'go-approval'].includes(payload?.action)) return
+      }
       const revision = this.lifecycleRevision
       if (!revision.id) {
         this.$message.warning('请先选择要操作的规则修订')
@@ -2327,7 +2409,7 @@ export default {
       try {
         const stored =
           typeof value === 'string' && value.trim()
-            ? JSON.parse(value)
+            ? parseMetadataResponse(value)
             : value || {}
         parsed = { ...parsed, ...stored }
         parsed.idempotency = {
@@ -2731,16 +2813,30 @@ export default {
       this.openApiSaving = true
       try {
         const openApiConfigJson = JSON.stringify(contract)
-        const saved = await api.saveContent({
-          definitionId: this.rule.id,
-          revisionId: this.activeRevision.id,
-          lockVersion: this.activeRevision.lockVersion,
-          modelJson: this.ruleContent.modelJson || '{}',
-          openApiConfigJson,
-          updateOpenApiConfig: true,
-        })
+        const draft = this.selectedDraft || this.activeRevision
+        const saved = this.detailVersion && !this.selectedDraft
+          ? await api.createDraftFromSource(this.rule.id, {
+            sourceType: this.detailVersion.group, sourceId: this.detailVersion.row.id,
+            openApiConfigJson, updateOpenApiConfig: true,
+          })
+          : await api.saveContent({
+            definitionId: this.rule.id, revisionId: draft.id, lockVersion: draft.lockVersion,
+            modelJson: this.ruleContent.modelJson || '{}', openApiConfigJson, updateOpenApiConfig: true,
+          })
         const saveResult = this.unwrapData(saved) || {}
-        this.activateDraftRevision(saveResult.revision, false)
+        if (this.detailVersion) {
+          const revision = saveResult.revision
+          if (!revision?.id || revision.state !== 'DRAFT' || String(revision.definitionId) !== String(this.rule.id)
+            || (this.selectedDraft && String(this.selectedDraft.id) !== String(revision.id))) {
+            throw new Error('保存返回的修订与当前规则不一致')
+          }
+          this.revisions = [revision, ...this.revisions.filter(item => String(item.id) !== String(revision.id))]
+          this.lifecycleRevisionId = revision.id
+          this.detailVersion = { value: 'REVISION:' + revision.id, group: 'REVISION', row: revision, snapshot: revision }
+          this.ruleContent = revision
+          this.loadOpenApiConfig(revision.openApiConfigJson ?? openApiConfigJson)
+          this.preflightReport = null
+        } else this.activateDraftRevision(saveResult.revision, false)
         if (saveResult.designVersion !== undefined) {
           this.rule.currentVersion = saveResult.designVersion
         }
@@ -3524,6 +3620,7 @@ export default {
 </script>
 
 <style scoped>
+.version-script { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tianshu-text-primary); }
 .rule-detail-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .rule-detail-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .field-workspace-notice { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; color: var(--tianshu-text-secondary); line-height: 1.6; }

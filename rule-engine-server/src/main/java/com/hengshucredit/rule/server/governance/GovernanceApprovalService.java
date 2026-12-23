@@ -435,6 +435,28 @@ public class GovernanceApprovalService {
         return GovernanceRequestView.from(createDraft(request, actor, false, Set.of(), true));
     }
 
+    /** 编辑指定文件版本时从不可变快照建立独立草稿，不复用或覆盖当前工作区。 */
+    @Transactional
+    public GovernanceRequestView openPythonVersionWorkspace(Long modelId, Long sourceVersionId, String actor) {
+        requireResourcePermission("MODEL", "edit");
+        var source = requireRestoreVersion("MODEL", modelId, sourceVersionId);
+        if (!"PYTHON_PACKAGE".equals(CanonicalJson.readMap(source.getSnapshotJson()).get("modelFormat")))
+            throw new IllegalArgumentException("所选版本不是 Python 模型包");
+        var request = new GovernanceDraftRequest();
+        request.setResourceType("MODEL");
+        request.setResourceId(modelId);
+        request.setSourceVersionId(source.getId());
+        request.setAction("RESTORE");
+        request.setRestoreMode("NEW");
+        request.setPublishMode("NEW");
+        request.setSnapshotJson(source.getSnapshotJson());
+        request.setSecretPayloadCiphertext(source.getSecretPayloadCiphertext());
+        request.setSecretDigest(source.getSecretDigest());
+        request.setChangeSummary("基于模型版本 v" + source.getDisplayVersion() + " 编辑 Python 模型包");
+        // 只在实际编辑文件时允许初始草稿与生产相同，提交审批仍会核对配置差异。
+        return GovernanceRequestView.from(createDraft(request, actor, false, Set.of(), true));
+    }
+
     /**
      * 核对权限、资源归属和目标版本，合并保留凭据并按活动键锁定草稿。支持工作区的新增资源先预留实际 ID。
      *

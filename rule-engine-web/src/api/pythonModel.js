@@ -89,8 +89,8 @@ export function getPythonRuntimeStatus(id) {
   return request.get(`/rule/model/${id}/runtime-status`, { ...metadataResponse, inlineError: true })
 }
 
-export function beginPythonModelDraft(id, version) {
-  return request.post(`/rule/model/${id}/python-draft`, { version }, metadataResponse)
+export function beginPythonModelDraft(id, version, sourceVersionId) {
+  return request.post(`/rule/model/${id}/python-draft`, sourceVersionId ? { sourceVersionId } : { version }, metadataResponse)
 }
 
 export function getPythonRollout(modelId, requestId) {

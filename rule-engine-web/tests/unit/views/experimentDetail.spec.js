@@ -445,15 +445,18 @@ describe('分流实验详情操作', () => {
     expect(submit).toHaveBeenCalledWith(23, '提交分流实验发布审批', 'draft-a')
   })
 
-  test('只读版本禁止写入和误测，只有可执行版本按所选快照 ID 打开离线测试', async () => {
-    ctx.detailVersion = { row: { id: '9007199254740997' }, testable: false }
+  test('审批中的申请禁止直接改写，未修改的可执行版本按快照 ID 打开离线测试', async () => {
+    Object.defineProperty(ctx, 'versionLocked', { get() { return ExperimentDetail.computed.versionLocked.call(ctx) } })
+    ctx.detailVersion = { group: 'REVISION', row: { id: '9007199254740997', status: 'PENDING' }, editable: false, testable: false }
+    expect(ctx.versionLocked).toBe(true)
     await ctx.handleSave()
     await ctx.handlePublish()
     await ctx.handleTest()
     expect(saveExperiment).not.toHaveBeenCalled()
     expect(preflight).not.toHaveBeenCalled()
     expect(ctx.$router.push).not.toHaveBeenCalled()
-    ctx.detailVersion.testable = true
+    ctx.detailVersion = { group: 'VERSION', row: { id: '9007199254740997' }, testable: true }
+    expect(ctx.versionLocked).toBe(false)
     await ctx.handleTest()
     expect(ctx.$router.push).toHaveBeenCalledWith({ path: '/test', query: {
       targetId: 42, projectId: 4, targetType: 'EXPERIMENT', mode: 'OFFLINE', versionId: '9007199254740997',
