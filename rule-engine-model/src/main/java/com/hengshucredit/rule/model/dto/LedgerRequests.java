@@ -17,6 +17,8 @@ public final class LedgerRequests {
      * @param version 发布前读取的文章锁版本
      */
     public record Publish(Long version) { }
+    /** 台账文章独立发布可保留默认阅读版本，旧客户端未传时默认切换。 */
+    public record PublishArticle(Long version, Boolean setLatest) { }
     /**
      * 保存台账事件及其状态选项。更新时可保留原编码，新建事件须显式指定唯一编码。
      *

@@ -26,6 +26,9 @@ public class RulePublicationValidatorTest {
         candidate.setModelJson("{\"type\":\"rule-call\",\"ruleId\":10}");
         RulePublicationValidator validator = new RulePublicationValidator();
         assertThrows(IllegalStateException.class, () -> validator.validateGraph(candidate, List.of(a,b1,b2), history));
+        candidate.setPublishMode("NEW_FIXED");
+        assertTrue(validator.validateGraph(candidate, List.of(a,b1,b2), history).isEmpty());
+        candidate.setPublishMode("NEW");
         history.get(1L).setModelJson("{\"type\":\"rule-call\",\"ruleId\":20,\"versionMode\":\"FIXED\",\"versionBindingId\":2}");
         validator.validateGraph(candidate, List.of(a,b1,b2), history);
     }

@@ -9,6 +9,7 @@
       <p class="ledger-help">{{ dirty ? '有尚未保存的修改' : '草稿已保存或内容未修改' }}。发布版本与草稿独立保存，历史版本保持不变。</p>
     </template>
     <el-dialog v-model="publishDialog" title="文章发布配置" width="620px" class="ledger-dialog" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy">
+      <latest-version-checkbox v-model="setLatest" :disabled="busy" :required="!Number(publishedVersion)" />
       <el-form label-width="95px" size="small" :disabled="busy">
         <el-form-item label="事件类型" required><el-select v-model="content.category"><el-option v-for="item in ledgerTypes" :key="item.value" :label="item.label" :value="item.value" /></el-select><span v-if="ledgerTypesError" role="alert">{{ ledgerTypesError }}<el-button link @click="loadLedgerTypes">重试</el-button></span></el-form-item>
         <scope-project-fields v-model:scope="content.scope" v-model:project-id="content.projectId" scope-label="内容归属" @scope-change="dirty = true" @project-change="dirty = true" />
@@ -18,13 +19,14 @@
         <el-form-item label="变更说明"><el-input v-model="content.changeSummary" type="textarea" :rows="2" maxlength="400" placeholder="说明本次发布或修改内容" /></el-form-item>
       </el-form>
       <p class="ledger-help">本人尚未共享的已检测素材，将按本次文章归属发布。待检、隔离或跨项目素材会阻止发布。</p>
-      <template #footer><el-button :disabled="busy" @click="publishDialog = false">取消</el-button><el-button type="primary" :loading="busy" @click="publish">{{ publishedVersion ? `发布为 v${Number(publishedVersion) + 1}` : '发布文章' }}</el-button></template>
+      <template #footer><el-button :disabled="busy" @click="publishDialog = false">取消</el-button><el-button type="primary" :loading="busy" @click="publish">{{ Number(publishedVersion) ? `发布为 v${nextVersionNo || Number(publishedVersion) + 1}` : '发布文章' }}</el-button></template>
     </el-dialog>
     <el-dialog v-model="assetPicker" title="素材库" width="min(1150px, 96vw)" class="ledger-dialog" destroy-on-close><ledger-assets picker @select="insertAsset" /></el-dialog>
     <ledger-event-dialog v-model="eventDialog" :types="ledgerTypes" :scope="content.scope" :project-id="content.projectId" @saved="eventSaved" />
   </div>
 </template>
 <script>
+import LatestVersionCheckbox from '@/components/common/LatestVersionCheckbox.vue'
 import ScopeProjectFields from '@/components/common/ScopeProjectFields.vue'
 import ledgerTypesMixin from '@/mixins/ledgerTypesMixin'
 import LedgerMarkdownEditor from '@/components/ledger/LedgerMarkdownEditor.vue'
@@ -38,8 +40,8 @@ import '@/styles/ledger.scss'
 const snippets = { table: '\n| 检查项 | 调整前 | 调整后 |\n| --- | --- | --- |\n| 指标 | 待填写 | 待填写 |\n', checklist: '\n- [ ] 核查实际效果\n- [ ] 补充验收结论\n', quote: '\n> 请填写需要团队关注的事项。\n', acceptance: '\n## 验收记录\n\n### 验收标准\n\n待填写\n\n### 实际结果\n\n待填写\n\n### 后续安排\n\n- [ ] 待跟进事项\n' }
 export default {
   mixins: [ledgerTypesMixin],
-  name: 'LedgerEditor', components: { ScopeProjectFields, LedgerMarkdownEditor, LedgerAssets, LedgerEventDialog },
-  data() { return { articleId: this.$route.params.id || null, version: null, publishedVersion: 0, content: newLedgerContent(routeProjectId(this.$route, this.$store.state.currentProject)), loading: false, loadError: '', busy: false, dirty: false, navigating: false, identityCleared: false, leaveApproved: false, unregisterLeaveGuard: null, generation: 0, eventGeneration: 0, events: [], publishDialog: false, assetPicker: false, eventDialog: false, snippet: '' } },
+  name: 'LedgerEditor', components: { LatestVersionCheckbox, ScopeProjectFields, LedgerMarkdownEditor, LedgerAssets, LedgerEventDialog },
+  data() { return { articleId: this.$route.params.id || null, version: null, publishedVersion: 0, nextVersionNo: null, setLatest: true, content: newLedgerContent(routeProjectId(this.$route, this.$store.state.currentProject)), loading: false, loadError: '', busy: false, dirty: false, navigating: false, identityCleared: false, leaveApproved: false, unregisterLeaveGuard: null, generation: 0, eventGeneration: 0, events: [], publishDialog: false, assetPicker: false, eventDialog: false, snippet: '' } },
   mounted() {
     this.load()
     this.unregisterLeaveGuard = registerDesignerLeaveGuard(this.$route.path, async () => {
@@ -70,7 +72,7 @@ export default {
     clearIdentity() {
       this.identityCleared = true; this.generation++; this.eventGeneration++
       this.dirty = false; this.publishDialog = false; this.assetPicker = false; this.eventDialog = false
-      this.content = newLedgerContent(null); this.events = []; this.version = null; this.publishedVersion = 0
+      this.content = newLedgerContent(null); this.events = []; this.version = null; this.publishedVersion = 0; this.nextVersionNo = null; this.setLatest = true
       this.loading = false; this.loadError = ''
     },
     async load() {
@@ -78,7 +80,7 @@ export default {
       try {
         await this.ledgerTypesPromise
         if (generation !== this.generation) return
-        if (this.articleId) { const response = await getLedgerArticleDraft(this.articleId); if (generation !== this.generation) return; this.version = response.data.version; this.publishedVersion = response.data.publishedVersion; this.content = { ...newLedgerContent(null), ...response.data.content }; if (this.content.summaryAuto === true) this.content.summary = '' }
+        if (this.articleId) { const response = await getLedgerArticleDraft(this.articleId); if (generation !== this.generation) return; this.version = response.data.version; this.publishedVersion = response.data.publishedVersion; this.nextVersionNo = response.data.nextVersionNo; this.content = { ...newLedgerContent(null), ...response.data.content }; if (this.content.summaryAuto === true) this.content.summary = '' }
         else { const ids = String(this.$route.query.eventIds || '').split(',').filter(value => /^[1-9]\d*$/.test(value)); this.content.eventIds = ids }
         this.content.category = this.categoryId(this.content.category)
         await this.searchEvents(''); if (generation !== this.generation) return; this.dirty = false
@@ -93,17 +95,17 @@ export default {
       this.syncBody()
       const response = await saveLedgerDraft(this.articleId, { version: this.version, content: { ...this.content, projectId: this.content.scope === 'PROJECT' ? this.content.projectId : null } })
       if (generation !== this.generation || this.identityCleared) throw new Error('编辑会话已结束')
-      this.articleId = response.data.id; this.version = response.data.version; this.publishedVersion = response.data.publishedVersion; this.dirty = false
+      this.articleId = response.data.id; this.version = response.data.version; this.publishedVersion = response.data.publishedVersion; this.nextVersionNo = response.data.nextVersionNo; this.dirty = false
       return response.data
     },
     async saveDraft() { if (this.busy || this.loading || this.loadError || this.identityCleared) return; this.busy = true; const fresh = !this.articleId; try { await this.persistDraft(); this.$message.success('草稿已保存，可在文章管理中继续编辑'); if (fresh) { this.navigating = true; await this.$router.replace(`/ledger/articles/${this.articleId}/edit`) } } catch { /* request 已提示，保留当前正文。 */ } finally { this.busy = false; this.navigating = false } },
-    configure() { this.syncBody(); if (!this.content.title?.trim() || !this.content.body?.trim()) { this.$message.warning('请先填写标题和正文'); return } this.publishDialog = true },
+    configure() { this.syncBody(); if (!this.content.title?.trim() || !this.content.body?.trim()) { this.$message.warning('请先填写标题和正文'); return } this.setLatest = true; this.publishDialog = true },
     async publish() {
       if (this.busy || this.loading || this.loadError || this.identityCleared) return
       if (!this.content.scope || (this.content.scope === 'PROJECT' && !this.content.projectId) || !this.content.occurredAt) { this.$message.warning('请选择归属范围和发生时间'); return }
       this.busy = true
       const generation = this.generation
-      try { await this.persistDraft(); const response = await publishLedgerArticle(this.articleId, this.version); if (generation !== this.generation || this.identityCleared) return; this.publishDialog = false; this.dirty = false; this.navigating = true; this.$message.success(`文章 v${response.data.versionNo} 已发布`); await this.$router.push({ path: `/ledger/articles/${this.articleId}`, query: { revisionId: response.data.id } }) }
+      try { await this.persistDraft(); const response = this.setLatest ? await publishLedgerArticle(this.articleId, this.version) : await publishLedgerArticle(this.articleId, this.version, false); if (generation !== this.generation || this.identityCleared) return; this.publishDialog = false; this.dirty = false; this.navigating = true; this.$message.success(`文章 v${response.data.versionNo} 已发布`); await this.$router.push({ path: `/ledger/articles/${this.articleId}`, query: { revisionId: response.data.id } }) }
       catch { /* 发布失败时已保存的草稿仍保留，弹窗不关闭。 */ } finally { this.busy = false; this.navigating = false }
     },
     insertSnippet(value) { if (snippets[value]) this.$refs.markdown.insert(snippets[value]); this.snippet = '' },

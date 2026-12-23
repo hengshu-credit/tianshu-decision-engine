@@ -9,6 +9,7 @@
 </template>
 <script>
 import { getWorkspaceDraft, preflightGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
+import { publicationConfirmation, submissionArgs } from '@/utils/versionPublication'
 import { watchResourceState } from '@/utils/workspaceDraftState'
 import { hasPermission } from '@/security/permissionState'
 import { resourceActionPermission } from '@/security/pickerAccess'
@@ -65,9 +66,10 @@ export default {
           this.issueVisible = true
           return
         }
-        await this.$confirm('提交当前已保存的草稿？审批通过后才会发布到生产。', '提交发布审批')
+        const choice = publicationConfirmation('提交当前已保存的草稿？审批通过后才会发布。', [draft])
+        await this.$confirm(choice.message, '提交发布审批')
         if (sequence !== this.sequence) return
-        await submitGovernanceRequest(draft.id, '从列表提交发布审批', draft.snapshotDigest)
+        await submitGovernanceRequest(...submissionArgs(draft, '从列表提交发布审批', choice.options(draft)))
         this.$message.success('已提交发布审批，生产内容在审批通过前保持原状')
       } catch (error) {
         if (error !== 'cancel' && error !== 'close' && !error?.requestErrorNotified) this.$message.error(error.message || '提交失败')

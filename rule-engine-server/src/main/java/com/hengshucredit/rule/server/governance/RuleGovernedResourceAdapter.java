@@ -493,6 +493,9 @@ public class RuleGovernedResourceAdapter
                 if (source == null || !"RULE".equals(source.getResourceType()) || !definitionId.equals(source.getResourceId()))
                     throw new IllegalArgumentException("规则恢复来源不匹配");
                 lifecycleService.configureRestoreBusinessVersion(revision, context.nextVersionNo());
+            } else if (context.isolatedPublication()) {
+                // 从统一版本管理创建的规则草稿也须让原生发布绑定保留生产指针。
+                lifecycleService.configureIndependentVersion(revision);
             }
         }
         if (RuleRevisionState.DRAFT.name()

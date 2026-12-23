@@ -1524,7 +1524,13 @@ public class RuleModelService {
      */
     @Transactional
     public void publish(Long modelId, String changeLog, String publishBy) {
-        publishWithBusinessVersion(modelId, changeLog, publishBy, null);
+        publishWithBusinessVersion(modelId, changeLog, publishBy, null, true);
+    }
+
+    /** 生成供固定引用的执行快照，治理事务恢复原投影后不广播生产热加载。 */
+    @Transactional
+    public void publishIndependent(Long modelId, String changeLog, String actor) {
+        publishWithBusinessVersion(modelId, changeLog, actor, null, false);
     }
 
     /**
@@ -1543,7 +1549,7 @@ public class RuleModelService {
         RuleModelVersion source = getVersionWithContent(modelId, anchor.getVersion());
         // 先验证历史执行包的归属与摘要；修改后的内容另存不可变快照。
         modelVersionTests.executableModel(source);
-        publishWithBusinessVersion(modelId, changeLog, actor, businessVersion);
+        publishWithBusinessVersion(modelId, changeLog, actor, businessVersion, true);
     }
 
     /**
@@ -1554,7 +1560,7 @@ public class RuleModelService {
      * @param publishBy 发布操作者
      * @param businessVersion 页面展示的业务版本号
      */
-    private void publishWithBusinessVersion(Long modelId, String changeLog, String publishBy, Integer businessVersion) {
+    private void publishWithBusinessVersion(Long modelId, String changeLog, String publishBy, Integer businessVersion, boolean updateLatest) {
         RuleModel model = modelMapper.selectById(modelId);
         if (model == null) throw new IllegalArgumentException("模型不存在");
         validateSupportedFormat(model);
@@ -1578,7 +1584,7 @@ public class RuleModelService {
 
         saveVersionSnapshot(model, newVersion, changeLog, publishBy,
                 sampleStatus(model.getValidationReportJson()));
-        if (modelReload != null) modelReload.afterPublication(model.getId(), newVersion);
+        if (updateLatest && modelReload != null) modelReload.afterPublication(model.getId(), newVersion);
     }
 
     /** 切换既有模型时核对文件、执行快照和运行环境，按实际内部版本刷新缓存。 */

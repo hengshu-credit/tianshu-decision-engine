@@ -30,7 +30,8 @@ export function approvalActions(row) {
   }
   if (row.status === 'PENDING' && billingRequestAllowed(row, true) && hasPermission('approval:approve', row) &&
     hasPermission(resourceActionPermission(row.resourceType, 'view'), row) && hasPermission(resourceActionPermission(row.resourceType, 'approve'), row)) {
-    actions.push({ key: 'approve', label: '通过', title: isPythonPublication(row) ? '同意并准备候选版本' : '通过并生效', type: 'success' },
+    actions.push({ key: 'approve', label: '通过', title: row.publishMode === 'NEW_FIXED' ? '通过并发布独立版本'
+      : isPythonPublication(row) ? '同意并准备候选版本' : '通过并生效', type: 'success' },
       { key: 'reject', label: '驳回', title: '驳回', type: 'danger' })
   }
   if ((row.status === 'EDITING' || (row.status === 'PENDING' && !isNewContentRequest(row))) && canManageDraft(row)) {

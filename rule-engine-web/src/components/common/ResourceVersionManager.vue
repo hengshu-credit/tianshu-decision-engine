@@ -23,13 +23,14 @@
             <el-button v-if="canEdit && !billing" type="primary" :disabled="loading || !snapshot || busy || editing || selectedVersionDeleted || !!currentDraft && !editableDraft" @click="edit">{{ editableDraft ? '编辑草稿' : '基于此版本编辑' }}</el-button>
           </div>
         </div>
-        <p v-if="billing" class="version-help">恢复只生成配置草稿，审批通过后创建新版本。余额、已用额度和历史账单保持不变。</p>
-        <p v-else class="version-help">{{ provider?.help || '新增发布默认成为最新版。覆盖只更新指定版本，历史修订和变更记录保留。切换最新版须审批，跟随最新版的引用将同步更新，固定版本不变。' }}</p>
+        <p v-if="billing" class="version-help">恢复只生成配置草稿。提交时可选择是否设为最新版，余额、已用额度和历史账单保持不变。</p>
+        <p v-else class="version-help">{{ provider?.help || '新增版本默认设为最新版，取消勾选可保留当前指向。覆盖只更新指定版本，历史修订保留。最新版变更须审批，固定版本引用不随之切换。' }}</p>
         <template v-if="editing">
           <el-form label-width="100px" class="version-edit-form">
             <el-form-item label="变更说明"><el-input v-model="changeSummary" maxlength="500" placeholder="说明本次修改及原因" /></el-form-item>
             <el-form-item v-if="!currentDraft" label="发布方式">
               <el-radio-group v-model="publishMode"><el-radio value="NEW">新增版本</el-radio><el-radio value="OVERWRITE">覆盖指定版本</el-radio></el-radio-group>
+              <latest-version-checkbox v-if="publishMode === 'NEW'" v-model="setLatest" :required="!workspace.latestVersionId" />
               <el-select v-if="publishMode === 'OVERWRITE'" v-model="targetVersionId" aria-label="覆盖目标版本"><el-option v-for="version in writableVersions" :key="version.versionId" :value="String(version.versionId)" :label="label(version)" /></el-select>
             </el-form-item>
             <el-form-item v-for="field in editableFields" :key="field.key" :label="field.label" :error="editCodeIssue?.field === field.key ? editCodeIssue.message : ''"><el-input :model-value="String(editValue[field.key] ?? '')" :type="field.multiline ? 'textarea' : 'text'" :rows="field.multiline ? 3 : undefined" :aria-label="field.label" @update:model-value="editField(field.key, $event)" /></el-form-item>
@@ -90,6 +91,8 @@
   </span>
 </template>
 <script>
+import LatestVersionCheckbox from './LatestVersionCheckbox.vue'
+import { newVersionMode, publicationConfirmation, submissionArgs } from '@/utils/versionPublication'
 import ResourceWorkspaceDrawer from './ResourceWorkspaceDrawer.vue'
 import { resourceCodeIssue } from '@/utils/reservedContentCode'
 import { getResourceVersions, getResourceVersionEvents, getVersionDeletionImpact, createVersionDraft, deleteResourceVersion, submitLatestVersion } from '@/api/resourceVersions'
@@ -116,10 +119,10 @@ const fields = [
 
 export default {
   name: 'ResourceVersionManager',
-  components: { ResourceWorkspaceDrawer, VersionSnapshotPanel, MonacoEditor },
+  components: { LatestVersionCheckbox, ResourceWorkspaceDrawer, VersionSnapshotPanel, MonacoEditor },
   props: { modelType: { type: String, default: '' }, resourceType: { type: String, required: true }, resourceId: { type: [String, Number], required: true }, showTrigger: { type: Boolean, default: true }, provider: { type: Object, default: null } },
   emits: ['changed'],
-  data: () => ({ drawerMounted: false, visible: false, loading: false, busy: false, sequence: 0, contextGeneration: 0, workspace: {}, events: [], error: '', selected: 'LATEST', tab: 'preview', comparison: '', editing: false, editJson: '', changeSummary: '', publishMode: 'NEW', targetVersionId: '' }),
+  data: () => ({ drawerMounted: false, visible: false, loading: false, busy: false, sequence: 0, contextGeneration: 0, workspace: {}, events: [], error: '', selected: 'LATEST', tab: 'preview', comparison: '', editing: false, editJson: '', changeSummary: '', setLatest: true, publishMode: 'NEW', targetVersionId: '' }),
   computed: {
     contextKey() { return `${this.resourceType}:${this.resourceId}` },
     canView() { return hasPermission(resourceActionPermission(this.resourceType, 'view')) },
@@ -228,14 +231,14 @@ export default {
         finally { if (context === this.contextGeneration) this.busy = false }
         return
       }
-      this.editJson = this.pretty(this.snapshot); this.changeSummary = this.currentDraft?.changeSummary || ''; this.publishMode = 'NEW'; this.targetVersionId = ''; this.editing = true
+      this.editJson = this.pretty(this.snapshot); this.changeSummary = this.currentDraft?.changeSummary || ''; this.publishMode = 'NEW'; this.setLatest = true; this.targetVersionId = ''; this.editing = true
     },
     editField(key, value) { this.editJson = JSON.stringify({ ...this.editValue, [key]: value }, null, 2) },
     async cancelEdit() { if (this.editJson !== this.pretty(this.snapshot)) { try { await this.$confirm('放弃当前未保存的修改？', '取消编辑') } catch { return } } this.editing = false },
     async close(done) { if (this.busy) return; if (this.editing) { await this.cancelEdit(); if (this.editing) return } done() },
     async save() {
       if (this.busy || !this.canEdit) return
-      const target = this.writableVersions.find(row => String(row.versionId) === this.targetVersionId)
+      const target = this.publishMode === 'OVERWRITE' && this.writableVersions.find(row => String(row.versionId) === this.targetVersionId)
       if (!this.currentDraft && this.publishMode === 'OVERWRITE' && !target) { this.$message.warning('请选择覆盖目标版本'); return }
       if (this.editCodeIssue) { this.$message.warning(this.editCodeIssue.message); return }
       try { const value = parseMetadataResponse(this.editJson); if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error() } catch { this.$message.error('版本内容必须是有效的 JSON 对象'); return }
@@ -244,7 +247,7 @@ export default {
         const data = { snapshotJson: this.editJson, changeSummary: this.changeSummary }
         const response = this.currentDraft
           ? await saveGovernanceDraft(this.currentDraft.id, { ...data, expectedSnapshotDigest: this.currentDraft.snapshotDigest })
-          : await createVersionDraft(this.resourceType, this.resourceId, { ...data, sourceVersionId: this.currentVersion.id, publishMode: this.publishMode, ...(target ? { targetVersionId: target.versionId, expectedTargetSnapshotId: target.versionId } : {}) })
+          : await createVersionDraft(this.resourceType, this.resourceId, { ...data, sourceVersionId: this.currentVersion.id, publishMode: target ? 'OVERWRITE' : newVersionMode(this.setLatest), ...(target ? { targetVersionId: target.versionId, expectedTargetSnapshotId: target.versionId } : {}) })
         if (context !== this.contextGeneration) return
         this.selected = 'd:' + response.data.id; this.editing = false; await this.load()
         if (context === this.contextGeneration) { this.$message.success('草稿已保存，生产版本保持生效'); this.$emit('changed') }
@@ -258,7 +261,13 @@ export default {
         `将 v${version.versionNo} 设为最新版？系统会校验上下游依赖。审批通过后，跟随最新版的引用将切换到此版本，固定版本不变。`,
         '已提交最新版切换审批，当前生产版本保持不变')
     },
-    async publish() { const draft = this.currentDraft; if (!draft) return; await this.mutate(() => submitGovernanceRequest(draft.id, draft.changeSummary || '提交版本发布', draft.snapshotDigest), '提交此草稿的发布审批？', '已提交发布审批') },
+    async publish() {
+      const draft = this.currentDraft
+      if (!draft) return
+      const choice = publicationConfirmation('提交此草稿的发布审批？', [draft])
+      await this.mutate(() => submitGovernanceRequest(...submissionArgs(draft, draft.changeSummary || '提交版本发布',
+        choice.options(draft))), choice.message, '已提交发布审批')
+    },
     review() { if (this.busy || !this.currentDraft) return; const id = this.currentDraft.id; this.visible = false; this.$router.push('/approval/' + id) },
     async discard() { const draft = this.currentDraft; if (!draft) return; await this.mutate(() => cancelGovernanceRequest(draft.id, '删除版本草稿'), '删除此草稿？生产版本不受影响。', '草稿已删除') },
     async remove(row) {

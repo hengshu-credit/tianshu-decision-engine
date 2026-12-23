@@ -27,7 +27,7 @@ public class GovernanceDraftRequest {
     private Long sourceVersionId;
     /** 恢复为新业务版本用 NEW，复用来源版本号用 REUSE。 */
     private String restoreMode;
-    /** NEW 新增业务版本，OVERWRITE 覆盖选定业务版本。 */
+    /** NEW 新增并设为最新版，NEW_FIXED 保留原最新版，OVERWRITE 覆盖选定业务版本。 */
     private String publishMode;
     /** 覆盖时选定的治理版本主键。 */
     private Long targetVersionId;

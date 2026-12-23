@@ -78,6 +78,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getWorkspaceDraft, createResourceDraft, saveGovernanceDraft, preflightGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
+import { canChooseLatest, publicationConfirmation, submissionArgs } from '@/utils/versionPublication'
 import { accountScopeAllowed, billingAuthority } from '@/security/billingPermissions'
 import { hasPermission } from '@/security/permissionState'
 import { fullName, productName, byId, channels, productKey, canUseProduct, productChannels, fundPlans, isGlobal, prepareSnapshot, copy } from './billingControl'
@@ -147,9 +148,14 @@ async function save(draftOnly) {
     if (!draftOnly) {
       const report = await preflightGovernanceRequest(saved.data.id)
       if (report.data?.valid !== true) throw new Error(report.data?.errors?.map(e => e.message).join('，') || '草稿已保存，审批预检未通过')
-      await submitGovernanceRequest(saved.data.id,changeSummary,saved.data.snapshotDigest)
+      const choice = publicationConfirmation('确认提交计价配置的新增版本？', [saved.data])
+      if (canChooseLatest(saved.data)) {
+        try { await ElMessageBox.confirm(choice.message, '提交发布审批') }
+        catch { ElMessage.info('已保留草稿，尚未提交审批'); return }
+      }
+      await submitGovernanceRequest(...submissionArgs(saved.data, changeSummary, choice.options(saved.data)))
     }
-    ElMessage.success(draftOnly ? '草稿已保存，可在草稿与审批中继续编辑' : '已提交审批，通过后生效')
+    ElMessage.success(draftOnly ? '草稿已保存，可在草稿与审批中继续编辑' : '已提交审批，通过后发布')
     emit('saved')
   } catch (e) {
     if (!e.requestErrorNotified) ElMessage.error(e.message || '保存失败')

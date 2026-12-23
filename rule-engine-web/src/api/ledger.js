@@ -8,7 +8,7 @@ export const getLedgerCalendar = query => request.get(`${base}/calendar`, { ...m
 export const listLedgerArticles = query => request.get(`${base}/articles`, { ...metadataResponse, params: query })
 export const getLedgerArticleDraft = id => request.get(`${base}/articles/${id}/edit`, metadataResponse)
 export const saveLedgerDraft = (id, data) => id ? request.put(`${base}/articles/${id}/draft`, data, metadataResponse) : request.post(`${base}/articles`, data, metadataResponse)
-export const publishLedgerArticle = (id, version) => request.post(`${base}/articles/${id}/publish`, { version }, metadataResponse)
+export const publishLedgerArticle = (id, version, setLatest = true) => request.post(`${base}/articles/${id}/publish`, { version, setLatest }, metadataResponse)
 export const discardLedgerDraft = (id, version) => request.delete(`${base}/articles/${id}/draft`, { params: { version } })
 export const restoreLedgerVersion = (id, revisionId, version) => request.post(`${base}/articles/${id}/restore/${revisionId}`, { version }, metadataResponse)
 export const getLedgerVersions = id => request.get(`${base}/articles/${id}/versions`, metadataResponse)

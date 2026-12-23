@@ -112,7 +112,7 @@ export default {
         ? this.revisions.filter(row => row.state === 'DRAFT' && row.lockVersion != null)
         : (this.catalog.drafts || []).filter(row => row.status === 'EDITING' && row.snapshotDigest
           && row.applicant && owners.includes(row.applicant) && ['UPDATE', 'RESTORE'].includes(row.action)
-          && row.restoreMode !== 'REUSE' && row.publishMode !== 'NEW_FIXED')
+          && row.restoreMode !== 'REUSE' && (row.publishMode !== 'NEW_FIXED' || row.action === 'RESTORE'))
       // 当前草稿可能刚创建或刚保存过，必须使用保存响应中的新摘要和锁版本。
       const targets = drafts.filter(row => String(row.id) !== String(current?.id))
       if (current) targets.unshift(current)
@@ -140,7 +140,9 @@ export default {
         && (!this.isRule || String(row.generation) === String(draft.targetGeneration)))
       const result = await this.ask({
         kind: 'publish', title: '发布' + this.label.slice(0, -2), versions, warnings, comment,
-        publishMode: draft.publishMode === 'OVERWRITE' && prior ? 'OVERWRITE' : 'NEW',
+        publishMode: draft.publishMode === 'OVERWRITE' && prior ? 'OVERWRITE'
+          : draft.publishMode === 'NEW_FIXED' ? 'NEW_FIXED' : 'NEW',
+        fixedOnly: this.isRule && draft.publishMode === 'NEW_FIXED',
         targetVersionId: prior ? String(prior.bindingId) : '',
       })
       if (result.action !== 'publish' || identity !== this.identity) return null

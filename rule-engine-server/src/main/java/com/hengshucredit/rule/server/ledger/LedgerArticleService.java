@@ -93,6 +93,7 @@ public class LedgerArticleService {
         var row = repository.one(TABLE, id, false);
         access.requireEdit(TABLE, row); access.requireDraft(row);
         var response = articleInfo(row);
+        response.put("nextVersionNo", nextVersion(id));
         LedgerContent content = number(row.get("has_draft")) == 1 ? decode((String) row.get("draft_json")) : content(latest(row));
         if (Boolean.TRUE.equals(content.getSummaryAuto())) content.setSummary("");
         response.put("content", content);
@@ -136,13 +137,25 @@ public class LedgerArticleService {
      */
     @Transactional
     public Map<String, Object> publish(long id, Long version) {
+        return publish(id, version, true);
+    }
+
+    /** 同一文章锁内按全部已分配版本取号，独立发布不会改变默认阅读内容和可见范围。 */
+    private int nextVersion(long id) {
+        return repository.queryForObject("SELECT COALESCE(MAX(version_no),0)+1 FROM rule_ledger_revision WHERE article_id=?", Integer.class, id);
+    }
+
+    @Transactional
+    public Map<String, Object> publish(long id, Long version, boolean setLatest) {
         var row = repository.one(TABLE, id, true);
         access.requireEdit(TABLE, row); access.requireDraft(row); LedgerAccess.version(row, version);
         if (number(row.get("has_draft")) != 1) throw new IllegalArgumentException("请先保存文章草稿");
         LedgerContent content = checked(decode((String) row.get("draft_json")), true);
         access.requireTarget(content.getScope(), content.getProjectId());
         checkReferences(content, id, true);
-        int next = (int) number(row.get("published_version")) + 1;
+        int next = nextVersion(id);
+        if (!setLatest && number(row.get("published_version")) == 0)
+            throw new IllegalArgumentException("首次发布必须设为最新版");
         LocalDateTime now = LocalDateTime.now();
         String digest = LedgerAssetService.digest(encode(content).getBytes(StandardCharsets.UTF_8));
         if (next > 1 && digest.equals(latest(row).get("content_digest"))) throw new IllegalArgumentException("文章内容未发生变化，无需新增发布版本");
@@ -151,8 +164,12 @@ public class LedgerArticleService {
         for (long eventId : content.getEventIds()) repository.update("INSERT INTO rule_ledger_revision_reference (revision_id,ref_type,ref_id) VALUES (?,'EVENT',?)", revisionId, eventId);
         for (long assetId : assetIds(content.getBody())) repository.update("INSERT INTO rule_ledger_revision_reference (revision_id,ref_type,ref_id) VALUES (?,'ASSET',?)", revisionId, assetId);
         repository.update("INSERT INTO rule_ledger_revision_reference (revision_id,ref_type,ref_id) VALUES (?,'CATEGORY',?)", revisionId, Long.valueOf(content.getCategory()));
-        repository.update("UPDATE rule_ledger_article SET scope=?,project_id=?,published_version=?,has_draft=0,draft_json=NULL,draft_user_id=NULL,lock_version=lock_version+1,update_time=CURRENT_TIMESTAMP WHERE id=?",
-                content.getScope(), content.getProjectId(), next, id);
+        if (setLatest) {
+            repository.update("UPDATE rule_ledger_article SET scope=?,project_id=?,published_version=?,has_draft=0,draft_json=NULL,draft_user_id=NULL,lock_version=lock_version+1,update_time=CURRENT_TIMESTAMP WHERE id=?",
+                    content.getScope(), content.getProjectId(), next, id);
+        } else {
+            repository.update("UPDATE rule_ledger_article SET has_draft=0,draft_json=NULL,draft_user_id=NULL,lock_version=lock_version+1,update_time=CURRENT_TIMESTAMP WHERE id=?", id);
+        }
         repository.update("DELETE FROM rule_ledger_draft_reference WHERE article_id=?", id);
         return revision(revisionId);
     }

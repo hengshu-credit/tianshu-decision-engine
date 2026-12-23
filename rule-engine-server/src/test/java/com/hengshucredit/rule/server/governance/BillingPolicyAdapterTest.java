@@ -12,6 +12,15 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class BillingPolicyAdapterTest {
+    @Test public void independentPublicationCannotCreditFundsOrReplaceProduction() {
+        var adapter = new BillingPolicyAdapter(null, null, null, null, null, null);
+        var fund = ResourceSnapshot.ofJson("{\"kind\":\"FUND\",\"id\":7}");
+        assertThrows(IllegalArgumentException.class, () -> adapter.apply(
+                new ApprovalApplyContext(3L, 7L, 2, "UPDATE", fund, "reviewer", null, "NEW", true)));
+        assertThrows(IllegalArgumentException.class, () -> adapter.apply(
+                new ApprovalApplyContext(3L, 7L, 2, "RESTORE", fund, "reviewer", 4L, "REUSE", true)));
+    }
+
     @Test public void accountSupportsNoMailOrDistinctApprovedToAndCc() {
         BillingPolicyAdapter.validateRecipients(JSON.parseObject("{}"));
         BillingPolicyAdapter.validateRecipients(JSON.parseObject("""

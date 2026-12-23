@@ -3,6 +3,8 @@
     :close-on-press-escape="!loading" :show-close="!loading">
     <el-form label-position="top" @submit.prevent>
       <el-form-item label="审批单号">{{ request?.requestNo }}</el-form-item>
+      <latest-version-checkbox v-if="action === 'submit' && canChooseLatest(request)" v-model="setLatest" :disabled="loading" />
+      <el-alert v-else-if="request?.publishMode === 'NEW_FIXED'" type="info" :closable="false" title="新增独立版本，保留当前最新版及其引用" />
       <el-form-item :label="action === 'reject' ? '驳回原因' : '操作说明'" :required="action === 'reject'">
         <el-input v-model="comment" type="textarea" :rows="4" :disabled="loading"
           :placeholder="action === 'reject' ? '请说明需要修改的具体内容' : '填写本次操作说明（可选）'" />
@@ -16,6 +18,8 @@
 </template>
 
 <script>
+import LatestVersionCheckbox from '@/components/common/LatestVersionCheckbox.vue'
+import { canChooseLatest, publicationOptions, submissionArgs } from '@/utils/versionPublication'
 import { ElMessage } from 'element-plus'
 import { approveGovernanceRequest, cancelGovernanceRequest, rejectGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
@@ -23,22 +27,26 @@ import { cancelLabel, isPythonPublication } from './approvalActions'
 
 export default {
   name: 'ApprovalActionDialog',
+  components: { LatestVersionCheckbox },
   emits: ['completed', 'refresh'],
   data() {
-    return { request: null, action: '', comment: '', visible: false, loading: false }
+    return { request: null, setLatest: true, action: '', comment: '', visible: false, loading: false }
   },
   computed: {
     title() {
       if (this.action === 'cancel') return cancelLabel(this.request)
+      if (this.action === 'approve' && this.request?.publishMode === 'NEW_FIXED') return '通过并发布独立版本'
       if (this.action === 'approve' && isPythonPublication(this.request)) return '同意并准备候选版本'
       return { submit: '提交审批', approve: '通过并立即生效', reject: '驳回申请' }[this.action] || ''
     },
   },
   deactivated() { this.visible = false },
   methods: {
+    canChooseLatest,
     open(request, action) {
       if (this.loading) return
       this.request = request
+      this.setLatest = request.publishMode !== 'NEW_FIXED'
       this.action = action
       this.comment = ''
       this.visible = true
@@ -50,12 +58,12 @@ export default {
         ElMessage.warning('请填写驳回原因')
         return
       }
-      const { id, snapshotDigest } = this.request
+      const { id } = this.request
       this.loading = true
       try {
         const actions = { approve: approveGovernanceRequest, reject: rejectGovernanceRequest, cancel: cancelGovernanceRequest }
         const response = this.action === 'submit'
-          ? await submitGovernanceRequest(id, comment, snapshotDigest)
+          ? await submitGovernanceRequest(...submissionArgs(this.request, comment, publicationOptions(this.request, this.setLatest)))
           : await actions[this.action](id, comment)
         const stillOpen = this.visible
         this.visible = false
@@ -68,6 +76,8 @@ export default {
           ElMessage.success(isNewContentRequest(this.request) ? '已驳回，新增草稿可继续编辑或删除' : '已驳回，资源继续使用当前生效版本')
         } else if (this.action === 'approve' && response.data?.status === 'PENDING') {
           ElMessage.success('审核决定已记录，正在等待候选版本就绪')
+        } else if (this.action === 'approve' && this.request?.publishMode === 'NEW_FIXED') {
+          ElMessage.success('独立版本已发布，最新版保持不变')
         } else {
           ElMessage.success({ submit: '已提交审批', approve: '已通过并生效', cancel: '已取消申请' }[this.action])
         }

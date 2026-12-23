@@ -507,6 +507,11 @@ public class GovernanceApprovalService {
             throw new IllegalArgumentException("请先完成资源首次发布，再创建并行版本草稿");
         if (publishMode != null && !Set.of(GovernanceAction.UPDATE, GovernanceAction.RESTORE).contains(action))
             throw new IllegalArgumentException("并行版本草稿只支持配置编辑");
+        if ("NEW_FIXED".equals(publishMode) && !importing) {
+            requireExistingLatest(resource);
+            if (draft.getTargetVersionId() != null || draft.getExpectedTargetSnapshotId() != null || "REUSE".equals(restoreMode))
+                throw new IllegalArgumentException("新增独立版本不能指定覆盖目标");
+        }
         if ("OVERWRITE".equals(publishMode)) {
             GovernedResourceVersion target = versionHead(resourceType, draft.getResourceId(), draft.getTargetVersionId());
             if (!ResourceVersionLines.published(target)) throw new IllegalArgumentException("只能覆盖已发布的业务版本");
@@ -737,7 +742,7 @@ public class GovernanceApprovalService {
         requireStatus(request, GovernanceRequestStatus.EDITING);
         if (!type.equals(request.getResourceType()) || !id.equals(request.getResourceId())
                 || !Set.of("UPDATE", "RESTORE").contains(request.getAction()) || "REUSE".equals(request.getRestoreMode())
-                || "NEW_FIXED".equals(request.getPublishMode()))
+                || "NEW_FIXED".equals(request.getPublishMode()) && !"RESTORE".equals(request.getAction()))
             throw new IllegalArgumentException("请选择当前资源可编辑的配置草稿");
         if (!hasText(digest) || !digest.equals(request.getSnapshotDigest()))
             throw new GovernanceStateException("GOVERNANCE_DRAFT_CHANGED", "草稿已被修改，请刷新后重新保存");
@@ -1080,7 +1085,9 @@ public class GovernanceApprovalService {
                 : nextBusinessVersion(request.getResourceType(), request.getResourceId(), resource);
         boolean keepLatest = resource != null && ("NEW_FIXED".equals(request.getPublishMode())
                 || reusedVersion != null && businessVersion != defaultVersionNo(resource));
-        ResourceSnapshot previousLatest = keepLatest ? requireAdapter(request.getResourceType()).loadEffective(request.getResourceId()) : null;
+        // 计价独立版本只登记审批快照，不能先写生产账单再回退。
+        boolean billingSnapshotOnly = keepLatest && GovernanceResourceTypes.BILLING_POLICY.equals(request.getResourceType());
+        ResourceSnapshot previousLatest = keepLatest && !billingSnapshotOnly ? requireAdapter(request.getResourceType()).loadEffective(request.getResourceId()) : null;
         AppliedResource applied;
         try {
             applied = requireAdapter(
@@ -1123,7 +1130,7 @@ public class GovernanceApprovalService {
         }
 
         // 审批申请保留提交内容；生效版本必须使用目标环境实际落库的字段及父子 ID。
-        ResourceSnapshot effectiveSnapshot = requireAdapter(request.getResourceType()).loadApplied(applied);
+        ResourceSnapshot effectiveSnapshot = billingSnapshotOnly ? snapshot : requireAdapter(request.getResourceType()).loadApplied(applied);
         GovernedResourceVersion version = new GovernedResourceVersion();
         version.setGovernedResourceId(resource.getId());
         version.setResourceType(request.getResourceType());
@@ -1145,7 +1152,7 @@ public class GovernanceApprovalService {
         persistVersion(version);
 
         if (keepLatest) {
-            requireAdapter(request.getResourceType()).restoreLatest(appliedResourceId, previousLatest, actor);
+            if (!billingSnapshotOnly) requireAdapter(request.getResourceType()).restoreLatest(appliedResourceId, previousLatest, actor);
         } else {
             resource.setEffectiveVersionId(version.getId());
             resource.setEffectiveVersionNo(businessVersion);
@@ -2267,7 +2274,11 @@ public class GovernanceApprovalService {
                                     GovernedResource resource) {
         if (request.getPublishMode() != null) {
             if (resource == null || "DELETED".equals(resource.getEffectiveStatus())) return true;
-            if ("NEW".equals(request.getPublishMode()) || "NEW_FIXED".equals(request.getPublishMode())) return false;
+            if ("NEW".equals(request.getPublishMode())) return false;
+            if ("NEW_FIXED".equals(request.getPublishMode())) {
+                // 审批期间允许另一版本成为最新版，但不允许悄悄将已下线的资源重新上线。
+                return resource.getEffectiveVersionId() == null || "DISABLED".equals(resource.getEffectiveStatus());
+            }
             try {
                 if ("SET_LATEST".equals(request.getPublishMode())) {
                     var head = versionHead(request.getResourceType(), request.getResourceId(), request.getSourceVersionId());
@@ -2434,22 +2445,32 @@ public class GovernanceApprovalService {
         if (!"SET_LATEST".equals(request.getPublishMode()) && matchesProduction(request, candidate, resource)) throw noProductionChange();
     }
 
+    private void requireExistingLatest(GovernedResource resource) {
+        if (resource == null || !ResourceVersionLines.canPublishIndependent(resource.getResourceType())
+                || resource.getEffectiveVersionId() == null || !ResourceVersionLines.published(findVersion(resource.getEffectiveVersionId())))
+            throw new IllegalArgumentException("没有可保留的生产最新版，请勾选设为最新版");
+    }
+
     /** 只在送审事务中确定目标。业务版本锚点不可代替用户看到的当前修订。 */
     private void selectPublishTarget(GovernanceApprovalRequest request, GovernanceSubmitRequest submit, GovernedResource resource) {
-        if (!Set.of("MODEL", "EXPERIMENT").contains(request.getResourceType())
+        boolean detail = Set.of("MODEL", "EXPERIMENT").contains(request.getResourceType());
+        if (!ResourceVersionLines.canPublishIndependent(request.getResourceType())
                 || !Set.of("UPDATE", "RESTORE").contains(request.getAction()) || resource == null
                 || resource.getEffectiveVersionId() == null || "DELETED".equals(resource.getEffectiveStatus())
-                || "REUSE".equals(request.getRestoreMode()) || "NEW_FIXED".equals(request.getPublishMode())
+                || "REUSE".equals(request.getRestoreMode())
+                || "NEW_FIXED".equals(request.getPublishMode()) && !"RESTORE".equals(request.getAction())
+                || !detail && "OVERWRITE".equals(request.getPublishMode())
                 || !hasText(submit.getExpectedSnapshotDigest()))
             throw new IllegalArgumentException("仅已发布资源的可编辑配置草稿可选择发布方式");
-        if ("OVERWRITE".equals(submit.getPublishMode())) {
+        if (detail && "OVERWRITE".equals(submit.getPublishMode())) {
             var head = versionHead(request.getResourceType(), request.getResourceId(), submit.getTargetVersionId());
             if (!ResourceVersionLines.published(head) || !head.getId().equals(submit.getExpectedTargetSnapshotId()))
                 throw new GovernanceStateException("VERSION_TARGET_CHANGED", "覆盖目标已变化，请重新选择版本");
             request.setBaseVersionId(head.getId());
             request.setBaseVersionNo(head.getDisplayVersion());
-        } else if ("NEW".equals(submit.getPublishMode()) && submit.getTargetVersionId() == null
-                && submit.getExpectedTargetSnapshotId() == null) {
+        } else if (("NEW".equals(submit.getPublishMode()) || "NEW_FIXED".equals(submit.getPublishMode()))
+                && submit.getTargetVersionId() == null && submit.getExpectedTargetSnapshotId() == null) {
+            if ("NEW_FIXED".equals(submit.getPublishMode())) requireExistingLatest(resource);
             request.setBaseVersionId(resource.getEffectiveVersionId());
             request.setBaseVersionNo(resource.getEffectiveVersionNo());
         } else throw new IllegalArgumentException("发布方式或覆盖目标无效");

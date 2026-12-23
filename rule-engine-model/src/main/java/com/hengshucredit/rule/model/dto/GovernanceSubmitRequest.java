@@ -7,7 +7,7 @@ import lombok.Data;
 public class GovernanceSubmitRequest {
     /** 上次读取的草稿摘要，提供后必须与当前快照一致。 */
     private String expectedSnapshotDigest;
-    /** 详情页发布时独立选择 NEW 或 OVERWRITE。 */
+    /** 新增版本时 NEW 更新最新版，NEW_FIXED 保留原最新版。OVERWRITE 覆盖指定版本。 */
     private String publishMode;
     /** 覆盖的业务版本锚点及用户确认的当前修订。 */
     private Long targetVersionId;

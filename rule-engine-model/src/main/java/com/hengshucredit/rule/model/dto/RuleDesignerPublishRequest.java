@@ -2,7 +2,7 @@ package com.hengshucredit.rule.model.dto;
 import lombok.Data;
 /**
  * 设计器送审请求。revisionId 与 lockVersion 取自最近读到的草稿。
- * 新增发布只传 NEW，覆盖发布还需从同一行发布版本数据中取出绑定主键和代次。
+ * 新增发布使用 NEW 或 NEW_FIXED，覆盖发布还需从同一行发布版本数据中取出绑定主键和代次。
  */
 @Data
 public class RuleDesignerPublishRequest {
@@ -10,7 +10,7 @@ public class RuleDesignerPublishRequest {
     private Long revisionId;
     /** 重新读取草稿后取得的乐观锁版本。 */
     private Integer lockVersion;
-    /** NEW 新增业务版本，OVERWRITE 覆盖所选业务版本。 */
+    /** NEW 新增并设为最新版，NEW_FIXED 新增并保留原最新版，OVERWRITE 覆盖所选业务版本。 */
     private String publishMode;
     /** OVERWRITE 使用 published-versions 返回的 bindingId。行 id 指向历史快照。 */
     private Long targetVersionId;

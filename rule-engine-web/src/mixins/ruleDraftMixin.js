@@ -1171,6 +1171,7 @@ export default {
           const choice = await this.requestDesignerChoice('publish', {
             warnings,
             publishMode: saved.revision.publishMode || 'NEW',
+            fixedOnly: saved.revision.publishMode === 'NEW_FIXED',
             targetVersionId: saved.revision.targetVersionId ? String(saved.revision.targetVersionId) : '',
           })
           if (choice.action !== 'publish' || !this.isCurrentViewAction(action)) return false

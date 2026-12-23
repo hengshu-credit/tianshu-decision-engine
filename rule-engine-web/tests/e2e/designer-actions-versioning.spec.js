@@ -483,6 +483,37 @@ test('一键美化后直线、混向折线及弧线标签落在实际 SVG 路径
   harness.assertClean()
 })
 
+for (const mode of ['NEW', 'NEW_FIXED']) test(`规则新增发布 ${mode}，取消后重开默认设为最新版`, async ({ page }) => {
+  const data = fixtures(109)
+  const harness = await installDistRoutes(page, { apiData: data.apiData })
+  await page.goto('http://tianshu.local/index.html#/designer/script/109?projectId=1')
+  const bar = page.locator('main .rule-designer-actions')
+  await expect(bar.locator('[data-action="save"]')).toBeEnabled()
+  await editScript(page, 'return 17;')
+  await bar.locator('[data-action="save"]').click()
+  await expect(page).toHaveURL(/sourceId=9001/)
+  const dialog = page.getByRole('dialog', { name: '发布规则', exact: true })
+  const check = dialog.getByRole('checkbox', { name: '设为最新版' })
+  for (const retry of [false, true]) {
+    await bar.locator('[data-action="publish"]').click()
+    await expect(check).toBeChecked()
+    if (!retry || mode === 'NEW_FIXED') {
+      await dialog.getByText('设为最新版', { exact: true }).click()
+      await expect(check).not.toBeChecked()
+      await expect(dialog).toContainText('保留原最新版')
+    }
+    if (!retry) {
+      await dialog.locator('[data-action="cancel-choice"]').click()
+      await expect(dialog).toBeHidden()
+      expect(data.published).toHaveLength(0)
+    }
+  }
+  await dialog.locator('[data-action="confirm-publish"]').click()
+  await expect.poll(() => data.published.length).toBe(1)
+  expect(data.published[0]).toEqual({ revisionId: '9001', lockVersion: 1, publishMode: mode, comment: '' })
+  harness.assertClean()
+})
+
 test('草稿新增与覆盖、取消切版、保存并切换、发布绑定请求', async ({ page }) => {
   const data = fixtures(109)
   const harness = await installDistRoutes(page, { apiData: data.apiData })

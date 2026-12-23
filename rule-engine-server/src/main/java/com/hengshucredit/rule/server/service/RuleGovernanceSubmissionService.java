@@ -40,14 +40,15 @@ public class RuleGovernanceSubmissionService {
      * targetGeneration 保护将被覆盖的正式版本。预检和版本图校验通过后才建单。
      *
      * @param definitionId 规则定义主键
-     * @param request NEW 不指定目标，OVERWRITE 使用版本列表中的绑定 ID 和代次
+     * @param request NEW 和 NEW_FIXED 不指定目标，OVERWRITE 使用版本列表中的绑定 ID 和代次
      * @return 送审修订，含关联审批单 ID
      * @throws IllegalStateException 草稿或目标代次已变化时要求调用方重新读取
      */
     @Transactional
     public RuleRevision submitDesigner(Long definitionId, RuleDesignerPublishRequest request) {
         if (request == null || request.getRevisionId() == null || request.getLockVersion() == null
-                || !("NEW".equals(request.getPublishMode()) || "OVERWRITE".equals(request.getPublishMode())))
+                || !("NEW".equals(request.getPublishMode()) || "NEW_FIXED".equals(request.getPublishMode())
+                || "OVERWRITE".equals(request.getPublishMode())))
             throw new IllegalArgumentException("请选择有效草稿和发布方式");
         lifecycleService.lockDefinition(definitionId);
         RuleRevision revision = lifecycleService.requireEditableDraft(definitionId, request.getRevisionId());
@@ -61,7 +62,8 @@ public class RuleGovernanceSubmissionService {
             throw new IllegalArgumentException("新增版本不能指定覆盖目标");
         }
         boolean reserved = revision.getTargetVersionId() != null && Long.valueOf(0).equals(revision.getTargetGeneration());
-        if (reserved && "OVERWRITE".equals(request.getPublishMode()))
+        if (reserved && !java.util.Objects.equals(revision.getPublishMode(), request.getPublishMode())
+                && !"NEW".equals(request.getPublishMode()))
             throw new IllegalArgumentException("此迁移草稿已被固定引用，请发布到导入时预留的版本");
         if (!reserved && !("NEW_FIXED".equals(revision.getPublishMode()) && "NEW".equals(request.getPublishMode()))) {
             revision.setPublishMode(request.getPublishMode());

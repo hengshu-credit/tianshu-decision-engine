@@ -39,6 +39,59 @@ public class GovernanceApprovalServiceTest {
         return service;
     }
 
+    @Test public void submitIndependentVersionPreservesProductionAcrossVersionedConfigurationTypes() {
+        for (var type : List.of("PROJECT", "VARIABLE", "DATA_OBJECT", "RULE", "MODEL", "EXPERIMENT", "FUNCTION",
+                "LIST_LIBRARY", "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FIELD_VALIDATION", "BILLING_CONFIG")) {
+            var service = modelVersions();
+            service.resource.setResourceType(type);
+            service.oldVersion.setResourceType(type);
+            service.latestVersion.setResourceType(type);
+            var draft = service.createRestoreDraft(type, 7L, 1L, "NEW", "owner");
+            var submit = new GovernanceSubmitRequest();
+            submit.setExpectedSnapshotDigest(draft.getSnapshotDigest());
+            submit.setPublishMode("NEW_FIXED");
+            var request = service.submit(draft.getId(), submit, "owner");
+            Assert.assertEquals(type, "NEW_FIXED", request.getPublishMode());
+            Assert.assertEquals(type, "PENDING", request.getStatus());
+            service.approve(request.getId(), new GovernanceReviewRequest(), "reviewer");
+            Assert.assertEquals(type, "APPROVED", request.getStatus());
+            Assert.assertEquals(type, Integer.valueOf(4), service.versions.get(0).getDisplayVersion());
+            Assert.assertEquals(type, Long.valueOf(3), service.resource.getEffectiveVersionId());
+            Assert.assertEquals(type, Integer.valueOf(3), service.resource.getEffectiveVersionNo());
+        }
+    }
+
+    @Test public void independentBillingApprovalKeepsEffectiveConfigurationAndRecordsSubmittedContent() {
+        var service = modelVersions();
+        service.resource.setResourceType("BILLING_POLICY");
+        service.oldVersion.setResourceType("BILLING_POLICY");
+        service.latestVersion.setResourceType("BILLING_POLICY");
+        var draft = service.createRestoreDraft("BILLING_POLICY", 7L, 1L, "NEW", "owner");
+        var submit = new GovernanceSubmitRequest();
+        submit.setExpectedSnapshotDigest(draft.getSnapshotDigest());
+        submit.setPublishMode("NEW_FIXED");
+        service.submit(draft.getId(), submit, "owner");
+        service.approve(draft.getId(), new GovernanceReviewRequest(), "reviewer");
+        Assert.assertEquals(Long.valueOf(3), service.resource.getEffectiveVersionId());
+        Assert.assertEquals(service.oldVersion.getSnapshotJson(), service.versions.get(0).getSnapshotJson());
+        Assert.assertEquals(Integer.valueOf(4), service.versions.get(0).getDisplayVersion());
+    }
+
+    @Test public void independentVersionRequiresProductionAndCannotTargetOverwrite() {
+        var service = modelVersions();
+        var draft = service.createRestoreDraft("MODEL", 7L, 1L, "NEW", "owner");
+        var submit = new GovernanceSubmitRequest();
+        submit.setPublishMode("NEW_FIXED");
+        submit.setExpectedSnapshotDigest(draft.getSnapshotDigest());
+        submit.setTargetVersionId(1L);
+        Assert.assertThrows(IllegalArgumentException.class, () -> service.submit(draft.getId(), submit, "owner"));
+        submit.setTargetVersionId(null);
+        service.latestVersion.setEffectiveStatus("DISABLED");
+        Assert.assertThrows(IllegalArgumentException.class, () -> service.submit(draft.getId(), submit, "owner"));
+        Assert.assertEquals("EDITING", service.request.getStatus());
+        Assert.assertTrue(service.versions.isEmpty());
+    }
+
     @Test public void selectingLatestMovesOnlyProductionAfterApproval() {
         var service = modelVersions();
         List<Integer> refreshed = new ArrayList<>();

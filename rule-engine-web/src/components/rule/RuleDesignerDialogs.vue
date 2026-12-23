@@ -5,12 +5,14 @@
         <p>当前配置已提交发布审批，审批通过后才会生效。已有生效版本保持不变。</p>
       </template>
       <template v-else-if="choice.kind === 'publish'">
-        <p>发布前测试可选，审批通过后才会更新生效版本。</p>
+        <p>发布前测试可选，审批通过后才会发布。</p>
         <el-alert v-for="(warning, index) in choice.warnings || []" :key="index" type="warning" :title="warning.message" :closable="false" show-icon />
         <el-radio-group v-model="publishMode" aria-label="发布方式">
           <el-radio value="NEW">新增正式版本</el-radio>
-          <el-radio value="OVERWRITE" :disabled="!choice.versions.length">覆盖已有版本</el-radio>
+          <el-radio value="OVERWRITE" :disabled="!choice.versions.length || choice.fixedOnly">覆盖已有版本</el-radio>
         </el-radio-group>
+        <latest-version-checkbox v-if="publishMode === 'NEW'" v-model="setLatest"
+          :required="!hasLatest && !choice.fixedOnly" :disabled="choice.fixedOnly" />
         <el-select v-if="publishMode === 'OVERWRITE'" v-model="targetVersionId" placeholder="选择覆盖版本" aria-label="覆盖版本">
           <el-option v-for="version in choice.versions" :key="String(version.bindingId)" :value="String(version.bindingId)" :label="`版本 v${version.version}`" />
         </el-select>
@@ -36,7 +38,7 @@
       <template v-else>
         <el-button data-action="cancel-choice" @click="resolve({ action: 'cancel' })">取消</el-button>
         <el-button v-if="choice?.kind === 'switch'" data-action="discard-switch" @click="resolve({ action: 'discard' })">不保存直接切换</el-button>
-        <el-button v-if="choice?.kind === 'publish'" type="primary" data-action="confirm-publish" :disabled="publishMode === 'OVERWRITE' && !targetVersionId" @click="resolve({ action: 'publish', publishMode, targetVersionId, comment })">提交发布审批</el-button>
+        <el-button v-if="choice?.kind === 'publish'" type="primary" data-action="confirm-publish" :disabled="publishMode === 'OVERWRITE' && !targetVersionId" @click="confirmPublish">提交发布审批</el-button>
         <el-button v-else type="primary" data-action="confirm-save" :disabled="!!choice?.drafts && saveMode === 'OVERWRITE' && !draftId" @click="resolve({ action: 'save', saveMode, ...(choice.drafts && { draftId }) })">{{ choice?.kind === 'switch' ? '保存并切换' : '保存草稿' }}</el-button>
       </template>
     </template>
@@ -44,16 +46,25 @@
 </template>
 
 <script>
+import LatestVersionCheckbox from '@/components/common/LatestVersionCheckbox.vue'
+import { newVersionMode } from '@/utils/versionPublication'
 /**
  * 承接 ruleDraftMixin.requestDesignerChoice，选择通过 resolve 事件返回。
  * saveMode 决定草稿如何保存，publishMode 决定审批后如何更新正式版本，两项独立选择。
  */
 export default {
   name: 'RuleDesignerDialogs',
+  components: { LatestVersionCheckbox },
   props: { choice: { type: Object, default: null } },
   emits: ['resolve'],
-  data: () => ({ draftId: '', saveMode: 'NEW', publishMode: 'NEW', targetVersionId: '', comment: '' }),
-  computed: { title() { return this.choice?.title || (this.choice?.kind === 'submitted' ? '已提交发布审批' : this.choice?.kind === 'publish' ? '发布规则' : this.choice?.kind === 'switch' ? '切换版本' : '保存草稿') } },
+  data: () => ({ setLatest: true, draftId: '', saveMode: 'NEW', publishMode: 'NEW', targetVersionId: '', comment: '' }),
+  computed: {
+    hasLatest() {
+      const versions = this.choice?.versions || []
+      return versions.some(row => row.latest) || versions.length > 0 && !versions.some(row => 'latest' in row)
+    },
+    title() { return this.choice?.title || (this.choice?.kind === 'submitted' ? '已提交发布审批' : this.choice?.kind === 'publish' ? '发布规则' : this.choice?.kind === 'switch' ? '切换版本' : '保存草稿') },
+  },
   watch: {
     choice: {
       immediate: true,
@@ -61,13 +72,19 @@ export default {
       handler(choice) {
         this.draftId = choice?.draftId || ''
         this.saveMode = choice?.canOverwrite && (!choice.drafts || this.draftId) ? 'OVERWRITE' : 'NEW'
-        this.publishMode = choice?.publishMode || 'NEW'
+        this.setLatest = choice?.publishMode !== 'NEW_FIXED' && !choice?.fixedOnly
+        this.publishMode = choice?.publishMode === 'OVERWRITE' ? 'OVERWRITE' : 'NEW'
         this.targetVersionId = choice?.targetVersionId || ''
         this.comment = choice?.comment || ''
       },
     },
   },
   methods: {
+    confirmPublish() {
+      const overwrite = this.publishMode === 'OVERWRITE'
+      this.resolve({ action: 'publish', publishMode: overwrite ? 'OVERWRITE' : newVersionMode(this.setLatest),
+        targetVersionId: overwrite ? this.targetVersionId : '', comment: this.comment })
+    },
     resolve(choice) { if (this.choice) this.$emit('resolve', choice) },
     /** 关闭按钮也须返回 cancel，释放正在等待用户选择的调用方，再完成弹窗关闭。 */
     cancel(done) { this.resolve({ action: 'cancel' }); done() },

@@ -61,6 +61,7 @@ import { listWorkspaceDrafts, listGovernanceRequests, submitGovernanceRequest, s
 import { billingRequestAllowed } from '@/security/billingPermissions'
 import { hasPermission } from '@/security/permissionState'
 import { resourceActionPermission, resourceViewPermission } from '@/security/pickerAccess'
+import { publicationConfirmation, submissionArgs } from '@/utils/versionPublication'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { routeProjectId, routeSupportsProjectContext } from '@/utils/projectContext'
@@ -218,10 +219,11 @@ export default {
       const context = this.contextKey
       this.busy = true
       try {
-        const names = drafts.map(row => `「${this.title(row)}」（${this.actionLabel(row.action)}）`).join('\n')
-        await this.$confirm(`将 ${drafts.length} 份草稿提交审批？审批通过后才会生效。\n${names}`, '批量提交审批', { customClass: 'batch-draft-confirm' })
+        const choice = publicationConfirmation(`将 ${drafts.length} 份草稿提交审批？审批通过后才会发布。`, drafts,
+          row => `「${this.title(row)}」（${this.actionLabel(row.action)}）`)
+        await this.$confirm(choice.message, '批量提交审批', { customClass: 'batch-draft-confirm' })
         if (this.contextKey !== context || !this.visible) return
-        const failures = await submitGovernanceDrafts(drafts)
+        const failures = await submitGovernanceDrafts(drafts, choice.options)
         if (this.contextKey !== context || !this.visible) return
         const submitted = drafts.length - failures.length
         if (failures.length) {
@@ -240,8 +242,9 @@ export default {
       if (this.busy || !this.canPublish(row)) return
       this.busy = true
       try {
-        await this.$confirm(`${this.submitLabel(row)}「${this.title(row)}」？审批通过后才会生效。`, '提交发布审批')
-        await submitGovernanceRequest(row.id, '提交发布审批', row.snapshotDigest)
+        const choice = publicationConfirmation(`${this.submitLabel(row)}「${this.title(row)}」？审批通过后才会发布。`, [row])
+        await this.$confirm(choice.message, '提交发布审批')
+        await submitGovernanceRequest(...submissionArgs(row, '提交发布审批', choice.options(row)))
         this.lastSubmitted = row
         this.$message.success('已提交审批'); await this.load()
       } catch (error) { if (error !== 'cancel' && error !== 'close' && !error?.requestErrorNotified) this.$message.error(error.message || '提交失败') }

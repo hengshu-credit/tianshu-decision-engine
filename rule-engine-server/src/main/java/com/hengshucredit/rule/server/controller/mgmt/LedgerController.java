@@ -165,7 +165,7 @@ public class LedgerController {
      * @return 新生成的发布修订信息
      */
     @PostMapping("/articles/{id}/publish") @RequirePermission("ledger:edit")
-    public ApiResponse<?> publish(@PathVariable long id,@RequestBody LedgerRequests.Publish request) { return ApiResponse.ok(articles.publish(id,request.version())); }
+    public ApiResponse<?> publish(@PathVariable long id,@RequestBody LedgerRequests.PublishArticle request) { return ApiResponse.ok(articles.publish(id, request.version(), !Boolean.FALSE.equals(request.setLatest()))); }
     /**
      * 丢弃指定版本的草稿，保留已发布历史。需 {@code ledger:edit} 权限。
      *

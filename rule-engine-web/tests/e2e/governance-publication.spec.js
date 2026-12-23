@@ -71,6 +71,45 @@ test('新建多个草稿后批量提交，失败项可单独重试，重开自�
   assertClean()
 })
 
+test('混合批量发布按每份草稿选择是否设为最新版，首次发布不允许取消', async ({ page }) => {
+  const data = createManagementApiData()
+  const drafts = [1, 2, 3].map(id => ({
+    id, status: 'EDITING', resourceId: id, resourceType: 'PROJECT', action: id === 3 ? 'CREATE' : 'UPDATE',
+    baseVersionId: id === 3 ? null : id + 100, snapshotDigest: 'digest-' + id,
+    draftSnapshotJson: JSON.stringify({ projectName: '批量项目' + id }),
+  }))
+  const writes = []
+  data.set('/api/rule/governance/workspaces', ({ url }) => {
+    const records = drafts.filter(row => row.status === url.searchParams.get('status'))
+    return { records, total: records.length }
+  })
+  for (const draft of drafts) data.set('POST /api/rule/governance/requests/' + draft.id + '/submit', ({ request }) => {
+    writes.push(request.postDataJSON())
+    draft.status = 'PENDING'
+    return draft
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData: data })
+  await page.goto('http://tianshu.local/index.html#/project')
+  await page.getByRole('button', { name: '草稿与审批', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '草稿与审批' })
+  await drawer.locator('thead .el-checkbox').click()
+  await drawer.getByRole('button', { name: /批量提交审批/ }).click()
+  const dialog = page.getByRole('dialog', { name: '批量提交审批' })
+  const choices = dialog.getByRole('checkbox', { name: '设为最新版' })
+  await expect(choices).toHaveCount(2)
+  await expect(choices.first()).toBeChecked()
+  await expect(choices.last()).toBeChecked()
+  await dialog.getByText('设为最新版', { exact: true }).last().click()
+  await expect(choices.first()).toBeChecked()
+  await expect(choices.last()).not.toBeChecked()
+  await dialog.getByRole('button', { name: '确定', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(3)
+  expect(writes.map(row => [row.expectedSnapshotDigest, row.publishMode])).toEqual([
+    ['digest-1', undefined], ['digest-2', 'NEW_FIXED'], ['digest-3', undefined],
+  ])
+  assertClean()
+})
+
 test('发布只在保存了可提交草稿后出现，审批中及没有变更时隐藏', async ({ page }) => {
   const data = createManagementApiData()
   let phase = 'APPROVED', draft, preflightValid = false
@@ -81,11 +120,12 @@ test('发布只在保存了可提交草稿后出现，审批中及没有变更�
     expect(payload.resourceType).toBe('PROJECT')
     expect(String(payload.resourceId)).toBe('1')
     phase = 'EDITING'
-    draft = { ...payload, id: 991, status: phase, draftSnapshotJson: payload.snapshotJson, snapshotDigest: 'saved-project' }
+    draft = { ...payload, id: 991, baseVersionId: 9, status: phase, draftSnapshotJson: payload.snapshotJson, snapshotDigest: 'saved-project' }
     return draft
   })
   data.set('POST /api/rule/governance/requests/991/submit', ({ request }) => {
     expect(request.postDataJSON().expectedSnapshotDigest).toBe('saved-project')
+    expect(request.postDataJSON().publishMode).toBe('NEW_FIXED')
     phase = 'PENDING'
     return { ...draft, status: phase }
   })
@@ -117,7 +157,13 @@ test('发布只在保存了可提交草稿后出现，审批中及没有变更�
   await preflight.getByRole('button', { name: '关闭', exact: true }).click()
   preflightValid = true
   await row.getByRole('button', { name: '发布', exact: true }).click()
-  await page.getByRole('dialog', { name: '提交发布审批', exact: true }).getByRole('button', { name: '确定', exact: true }).click()
+  const confirm = page.getByRole('dialog', { name: '提交发布审批', exact: true })
+  const latest = confirm.getByRole('checkbox', { name: '设为最新版' })
+  await expect(latest).toBeChecked()
+  await confirm.getByText('设为最新版', { exact: true }).click()
+  await expect(latest).not.toBeChecked()
+  await expect(confirm).toContainText('保留原最新版')
+  await confirm.getByRole('button', { name: '确定', exact: true }).click()
   await expect(row.locator('.governance-resource-status')).toHaveText('已发布·审批中')
   await expect(row.getByRole('button', { name: '发布', exact: true })).toHaveCount(0)
   assertClean()

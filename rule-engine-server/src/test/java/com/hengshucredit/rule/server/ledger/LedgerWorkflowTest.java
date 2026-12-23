@@ -227,6 +227,24 @@ public class LedgerWorkflowTest {
     private LedgerQueryService.Filter filter(List<Long> ids) { return new LedgerQueryService.Filter(null,null,ids,null,null,null,null); }
     private byte[] png() throws Exception { var image = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB); image.setRGB(2,3,0xffa12345); var output = new ByteArrayOutputStream(); javax.imageio.ImageIO.write(image, "png", output); return output.toByteArray(); }
 
+    @Test public void independentPublicationPreservesDefaultReadingAndAllocatesTheNextUnusedNumber() {
+        var initial = draft(content("初版", "保留此正文"));
+        long id = number(initial.get("id"));
+        assertThrows(IllegalArgumentException.class, () -> articles.publish(id, number(initial.get("version")), false));
+        var first = publish(initial);
+        var secondDraft = articles.save(id, new LedgerRequests.SaveDraft(number(articles.edit(id).get("version")), content("独立版", "单独查看")));
+        var second = articles.publish(id, number(secondDraft.get("version")), false);
+        assertEquals(2, number(second.get("versionNo")));
+        assertEquals(number(first.get("id")), number(articles.workspace(id).get("latestVersionId")));
+        var editor = articles.edit(id);
+        assertEquals("保留此正文", ((LedgerContent) editor.get("content")).getBody());
+        assertEquals(3, number(editor.get("nextVersionNo")));
+        var third = publish(articles.save(id, new LedgerRequests.SaveDraft(number(editor.get("version")), content("第三版", "新的正文"))));
+        assertEquals(3, number(third.get("versionNo")));
+        assertEquals(number(third.get("id")), number(articles.workspace(id).get("latestVersionId")));
+        assertEquals(3, queries.timeline(filter(List.of()), 1, 20).getTotal());
+    }
+
     @Test public void publishedSnapshotsSurviveDraftEditsAndEveryPublicationAppearsInTimeline() {
         var firstDraft = draft(content("初始调整", "初始正文")); long article = number(firstDraft.get("id"));
         var first = publish(firstDraft);

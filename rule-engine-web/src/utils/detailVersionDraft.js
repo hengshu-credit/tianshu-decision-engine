@@ -4,7 +4,7 @@ import { saveGovernanceDraft } from '@/api/governance'
 // 首次发布及已预留固定版本的迁移申请沿用原发布流程。
 export function canChoosePublishTarget(draft, selected) {
   return !!(selected || draft?.baseVersionId) && ['UPDATE', 'RESTORE'].includes(draft?.action)
-    && draft.restoreMode !== 'REUSE' && draft.publishMode !== 'NEW_FIXED'
+    && draft.restoreMode !== 'REUSE' && (draft.publishMode !== 'NEW_FIXED' || draft.action === 'RESTORE')
 }
 
 // 来源与保存目标独立。跨草稿复制时由服务端核对双方的身份和摘要并携带来源凭据。

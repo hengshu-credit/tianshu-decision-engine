@@ -75,11 +75,11 @@ function postSubmission(id, comment, expectedSnapshotDigest, config, options) {
   return request.post(`/rule/governance/requests/${id}/submit`, { ...options, comment, ...(expectedSnapshotDigest ? { expectedSnapshotDigest } : {}) }, config)
 }
 
-export async function submitGovernanceDrafts(drafts) {
+export async function submitGovernanceDrafts(drafts, optionsFor) {
   const failures = []
   for (const draft of drafts) {
     try {
-      await postSubmission(draft.id, '提交发布审批', draft.snapshotDigest, { ...publicationRequest, inlineError: true })
+      await postSubmission(draft.id, '提交发布审批', draft.snapshotDigest, { ...publicationRequest, inlineError: true }, optionsFor?.(draft))
     } catch (error) {
       failures.push({ draft, reason: error.message || '提交失败' })
     }

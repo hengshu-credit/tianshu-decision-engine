@@ -443,8 +443,12 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
      * @return 实际写入的主键、版本及生效状态
      */
     @Override public AppliedResource apply(ApprovalApplyContext context) {
-        check(!context.isolatedPublication()&&!context.reuseVersion()&&!context.draftWrite(),"计价配置须审批发布为新版本");
+        check(!context.reuseVersion()&&!context.draftWrite(),"计价配置须审批发布为新版本");
         JSONObject d=JSON.parseObject(context.snapshot().snapshotJson());
+        if (context.isolatedPublication()) {
+            check(context.requestId()!=null && context.resourceId()!=null && context.resourceId().equals(d.getLong("id"))
+                    && !"FUND".equals(d.getString("kind")), "只有既有计价配置可审批发布独立版本");
+        }
         if (!"PLAN".equals(d.getString("kind")) && d.getLong("authId") != null)
             ProductAccess.lock(jdbc,d.getLongValue("authId"));
         verify(d,context.action());
@@ -476,6 +480,8 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
                     && Objects.equals(old.get("target_key"),target),"不得修改已生效配置的类型、归属或绑定对象");
         }
         if ("PLAN".equals(kind) && id != null && !Objects.equals(id,d.getLong("id"))) bindings.validatePlan(id,d);
+        // 完成权限、身份和依赖核对后，仅由治理层保存配置快照。余额、授权和计费缓存保持原状。
+        if (context.isolatedPublication()) return new AppliedResource(id, context.nextVersionNo(), "ACTIVE", null);
         d.remove("id");
         d.remove("version");
         String json=CanonicalJson.write(d);

@@ -44,7 +44,7 @@ public class GovernanceApprovalRequest implements AccountOwnedRecord {
     private Long sourceVersionId;
     /** 历史恢复方式，NEW=生成新的业务版本，REUSE=复用来源业务版本号。 */
     private String restoreMode;
-    /** 发布方式，NEW 新建、OVERWRITE 覆盖、SET_LATEST 切换生产指向。 */
+    /** 发布方式，NEW 新建并切换、NEW_FIXED 新建并保留原指向、OVERWRITE 覆盖、SET_LATEST 切换生产指向。 */
     private String publishMode;
     /** 覆盖发布时选择的目标治理版本主键。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
