@@ -19,6 +19,8 @@ Docker 部署时，默认配置保留 CPU 模式。配置 NVIDIA 容器运行环
 
 全量构建沿用二进制安装和离线恢复。默认 PyPI 上的 `pure-sasl 0.6.2` 和 `autograd-gamma 0.5.0` 缺少 Python 3 Wheel，运行时核对固定发行归档的 SHA-256 后，仅取指定的纯 Python 模块和许可证生成可复现 Wheel，不执行源包构建脚本。使用企业源或离线部署时，请预先提供兼容的 Wheel。GPU 使用 `torch-scatter` 时需要另行登记匹配 PyTorch 和 CUDA 的原生 Wheel。
 
+Linux 的单进程地址空间上限包括 PyTorch 动态库和 CUDA 驱动映射。可独立配置 HSCredit 全量 CPU 环境的 `PYTHON_RUNTIME_HSCREDIT_CPU_WORKER_MEMORY_BYTES` 和 GPU 基座的 `PYTHON_RUNTIME_GPU_WORKER_MEMORY_BYTES`。两者仅在高于进程池默认值且模型未明确设置 `memoryLimitBytes` 时生效。线上池和预览池均按实际配置预留，容量不足时拒绝加载。请按模型实测调整，避免将地址空间大小当作实际占用的物理内存或显存。
+
 ## 环境和离线恢复
 
 在 Runtime 安装目录运行运维命令。镜像内解释器为 `/opt/supervisor/bin/python`。本地开发可用 `uv run --locked python`。环境制品默认写在 `$PYTHON_STATE_DIR/environments`，`--state` 可显式选择共享目录。环境版本 ID 与环境内容摘要是两个独立字段，构建结果会返回两者。

@@ -214,6 +214,15 @@ def secure(management=True):
     return decorate
 
 
+def worker_memory(setting):
+    """读取部署方给特定环境设置的单进程额度，空值或零沿用进程池默认值。"""
+    key = f"PYTHON_RUNTIME_{setting}_WORKER_MEMORY_BYTES"
+    value = int(os.getenv(key) or 0)
+    if not 0 <= value <= 1 << 50:
+        raise ValueError(f"{key} 单进程内存配置超出范围")
+    return value
+
+
 class Service(rpc.PythonRuntimeServicer):
     """向 Java 管理端和执行端提供异步 Python Runtime 服务。环境构建和版本记录由部署共享，线上与预览进程池独立调度。
     每个 RPC 从上下文读取凭据，按请求期限处理调用。服务停止时应等待 close 完成资源回收。
@@ -275,9 +284,9 @@ class Service(rpc.PythonRuntimeServicer):
         self.root, self.local = root, local
         self.envs, self.supervisor = envs, supervisor
         self.preview = preview_supervisor(supervisor)
-        self.torch_pyg_worker_memory = int(os.getenv("PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES") or 0)
-        if not 0 <= self.torch_pyg_worker_memory <= 1 << 50:
-            raise ValueError("Torch / PyG CPU 单进程内存配置超出范围")
+        self.torch_pyg_worker_memory = worker_memory("TORCH_PYG_CPU")
+        self.hscredit_cpu_worker_memory = worker_memory("HSCREDIT_CPU")
+        self.gpu_worker_memory = worker_memory("GPU")
         self.journal = journal if journal is not None else LifecycleJournal(root, local)
         self.journal_reads = asyncio.Semaphore(2)
         self.supervisor.journal = self.preview.journal = self.journal
@@ -295,6 +304,16 @@ class Service(rpc.PythonRuntimeServicer):
         self.recovery = None
         self.building = None
         self.worker_revision = worker_revision(Path(__file__).parent)
+
+    def environment_memory(self, env):
+        """依据冻结的运行设备和依赖选择额度，环境改名或克隆不影响调度。"""
+        if env.get("profile") == "gpu":
+            return self.gpu_worker_memory
+        if env.get("profile") == "torch-pyg-cpu":
+            return self.torch_pyg_worker_memory
+        if any(req.lower().startswith("hscredit[all]") for req in env.get("requirements", [])):
+            return self.hscredit_cpu_worker_memory
+        return 0
 
     def record_path(self, key):
         """校验项目、模型和执行摘要后定位冻结记录。路径无效时抛出 ValueError，此步骤不检查记录是否存在。
@@ -538,11 +557,18 @@ class Service(rpc.PythonRuntimeServicer):
         result = profiles()
         with self.job_state_lock():
             path = self.jobs / (self.builtin_id() + ".json")
-            if path.exists():
-                job = json.loads(path.read_bytes())
-                if job["state"] != "READY":
-                    result[0]["hscreditState"] = job["state"]
+            state = json.loads(path.read_bytes())["state"] if path.exists() else None
+        # 人工补建使用独立任务号。保留原失败回执，避免继续提示已补齐的环境初始化失败。
+        if state in ("PENDING", "RUNNING") or (state == "FAILED" and not self.has_hscredit(self.envs.catalog("0"))):
+            result[0]["hscreditState"] = state
         return result
+
+    @staticmethod
+    def has_hscredit(catalog):
+        """识别与全局内置构建相同的 CPU 环境，项目环境和带额外依赖的副本不算。"""
+        return any(row.get("projectId") is None and row["name"] == HSCREDIT_NAME and row["profile"] == "cpu"
+                   and len(row["requirements"]) == 1 and row["requirements"][0].startswith("hscredit[all]==")
+                   for row in catalog)
 
     def builtin_id(self):
         """同一共享目录和基座只登记一次初始构建，重启不升级、不同副本不重复下载。"""
@@ -555,9 +581,7 @@ class Service(rpc.PythonRuntimeServicer):
             if not any(row["name"] in (LIGHT_NAME, "标准库 CPU") and not row["requirements"]
                        and row["profile"] in ("cpu", "custom") for row in catalog):
                 self.envs.build("0", LIGHT_NAME, [], profile="cpu")
-            if any(row["name"] == HSCREDIT_NAME and row["profile"] == "cpu"
-                   and len(row["requirements"]) == 1 and row["requirements"][0].startswith("hscredit[all]==")
-                   for row in catalog):
+            if self.has_hscredit(catalog):
                 return
             self._enqueue_build("0", builtin=True, name=HSCREDIT_NAME, requirements=["hscredit[all]"], profile="cpu")
 
@@ -942,10 +966,10 @@ class Service(rpc.PythonRuntimeServicer):
             checked = {**source, "contractDigest": frozen["contractDigest"]} if frozen is not None else source
             pool = self.preview if preview else self.supervisor
             options = {**checked, "workers": 1} if preview else checked
-            # Linux 的地址空间限额也包含 libtorch 映射。部署默认值只参与进程调度，不改写冻结执行身份。
-            if (env.get("profile") == "torch-pyg-cpu" and "memoryLimitBytes" not in options
-                    and self.torch_pyg_worker_memory > pool.default_memory):
-                options = {**options, "memoryLimitBytes": self.torch_pyg_worker_memory}
+            # Linux 地址空间还包含 libtorch 和 CUDA 映射。部署默认值不改写模型明示的限额或冻结身份。
+            memory = self.environment_memory(env)
+            if "memoryLimitBytes" not in options and memory > pool.default_memory:
+                options = {**options, "memoryLimitBytes": memory}
             report = await pool.prepare(key, executable, self.store.trees / tree["treeDigest"], options,
                                         disposable=True, gpu=env.get("profile") == "gpu")
             result = {**source, **report, **tree, "sourceControls": {**source, "environmentVersionId": env_id},

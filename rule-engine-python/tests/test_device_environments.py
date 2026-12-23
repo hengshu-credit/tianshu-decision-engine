@@ -10,10 +10,12 @@ from tianshu_runtime.artifacts import ArtifactStore, hashed
 from tianshu_runtime.environments import Environments
 from tianshu_runtime.package_versions import package_versions
 from tianshu_runtime.server import HSCREDIT_NAME, LIGHT_NAME, Service
-from tianshu_runtime.supervisor import Supervisor
+from tianshu_runtime.supervisor import RuntimeFailure, Supervisor
 
 
 def test_initial_environments_are_idempotent_and_freeze_latest_stable(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHON_RUNTIME_HSCREDIT_CPU_WORKER_MEMORY_BYTES", str(2 << 30))
+    monkeypatch.setenv("PYTHON_RUNTIME_GPU_WORKER_MEMORY_BYTES", str(8 << 30))
     envs = Environments(tmp_path / "env", "3.12.12")
     old = envs.build(0, "已有环境", [], profile="custom")
     for name, version in (("torch", "2.8.0+cpu"), ("pure_sasl", "0.6.2"), ("autograd_gamma", "0.5.0"),
@@ -36,6 +38,9 @@ def test_initial_environments_are_idempotent_and_freeze_latest_stable(tmp_path, 
             assert set(catalog) == {LIGHT_NAME, HSCREDIT_NAME, "已有环境"}
             assert catalog[LIGHT_NAME]["dependencies"] == ["tianshu-model==" + envs.sdk["version"]]
             full = catalog[HSCREDIT_NAME]
+            assert svc.environment_memory(full) == 2 << 30
+            assert svc.environment_memory({**full, "profile": "gpu"}) == 8 << 30
+            assert svc.environment_memory(catalog[LIGHT_NAME]) == 0
             assert full["requirements"] == ["hscredit[all]==1.10"]
             assert {"hscredit==1.10", "torch==2.8.0+cpu"}.issubset(full["dependencies"])
             assert envs.verify(0, full["id"])["inventoryVerified"]
@@ -85,8 +90,37 @@ def test_gpu_rechecked_on_build_and_restore_and_never_silently_downgraded(tmp_pa
         envs.resolve(0, gpu["id"])
 
 
+def test_manual_global_rebuild_clears_only_the_failure_hint(tmp_path, monkeypatch):
+    envs = Environments(tmp_path / "env", "3.12.12")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+
+    async def exercise():
+        svc = Service(tmp_path, tmp_path / "node", tmp_path / "exchange", envs, Supervisor(), "m"*32, "x"*32)
+        try:
+            svc.init_environments()
+            await svc.run_job()
+            path = svc.jobs / (svc.builtin_id() + ".json")
+            original = path.read_bytes()
+            assert json.loads(original)["state"] == "FAILED"
+            assert svc.device_profiles()[0]["hscreditState"] == "FAILED"
+            for name, version in (("torch", "2.8.0+cpu"), ("pure_sasl", "0.6.2"),
+                                  ("autograd_gamma", "0.5.0"), ("hscredit", "1.0")):
+                envs.register_wheel(0, private_wheel(tmp_path, version, name, name))
+            envs.build(17, HSCREDIT_NAME, ["hscredit[all]"])
+            assert svc.device_profiles()[0]["hscreditState"] == "FAILED"
+            envs.build(0, HSCREDIT_NAME, ["hscredit[all]"])
+            assert "hscreditState" not in svc.device_profiles()[0]
+            assert path.read_bytes() == original
+        finally:
+            await svc.close()
+
+    asyncio.run(exercise())
+
+
 def test_worker_device_comes_from_frozen_environment_for_preview_and_online(tmp_path, monkeypatch):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3")
+    monkeypatch.setenv("PYTHON_RUNTIME_GPU_WORKER_MEMORY_BYTES", str(8 << 30))
+    monkeypatch.setenv("PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES", str(8 << 30))
     monkeypatch.setattr(devices, "gpu_error", lambda: "")
     envs = Environments(tmp_path / "env", "3.12.12")
     store = ArtifactStore(tmp_path / "node", tmp_path / "exchange", lambda _: None)
@@ -99,17 +133,26 @@ def predict(data):
     (store.inbox / digest).write_bytes(source)
 
     async def exercise():
-        svc = Service(tmp_path, tmp_path / "node", tmp_path / "exchange", envs, Supervisor(), "m"*32, "x"*32, store)
+        sup = Supervisor(worker_memory_bytes=512 << 20, memory_budget_bytes=9 << 30, max_project_workers=4)
+        svc = Service(tmp_path, tmp_path / "node", tmp_path / "exchange", envs, sup, "m"*32, "x"*32, store)
         try:
             for profile, visible, device in [("cpu", "-1", "cpu"), ("gpu", "3", "cuda")]:
                 env = envs.build(0, "测试", [], profile=profile)
                 config = {"entrypoint": {"kind": "FUNCTION", "target": "algorithm:predict", "inputMode": "PAYLOAD"},
                           "gpu": profile != "gpu"}
-                key, _ = await svc.load("1", "11", env["id"], "algorithm.py", digest, config)
+                key, report = await svc.load("1", "11", env["id"], "algorithm.py", digest, config)
+                assert "memoryLimitBytes" not in report["sourceControls"]
                 await svc.restore(key, preview=True)
                 for pool in (svc.supervisor, svc.preview):
+                    assert pool.pools[key].memory == (8 << 30 if profile == "gpu" else 512 << 20)
                     result = await pool.infer(key, "device-" + profile, "1", b"{}", 3000)
                     assert json.loads(result) == {"device": device, "visible": visible}
+            sup.set_required({key})
+            with pytest.raises(RuntimeFailure, match="budget"):
+                await svc.load("1", "12", env["id"], "algorithm.py", digest, config)
+            explicit, _ = await svc.load("1", "12", env["id"], "algorithm.py", digest,
+                                         {**config, "memoryLimitBytes": 512 << 20})
+            assert sup.pools[explicit].memory == 512 << 20
         finally:
             await svc.close()
 
