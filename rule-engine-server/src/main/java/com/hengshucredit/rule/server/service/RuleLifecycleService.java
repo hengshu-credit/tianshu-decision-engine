@@ -1398,6 +1398,8 @@ public class RuleLifecycleService {
                 .eq(RuleRevision::getState, expected)
                 .eq(RuleRevision::getLockVersion, lockVersion)
                 .set(RuleRevision::getState, target)
+                .set("PUBLISHED".equals(target), RuleRevision::getOfflineBy, null)
+                .set("PUBLISHED".equals(target), RuleRevision::getOfflineTime, null)
                 .set(RuleRevision::getLockVersion, lockVersion + 1)
                 .set(RuleRevision::getUpdateBy, actor())
                 .set(RuleRevision::getUpdateTime, LocalDateTime.now()));
@@ -1462,6 +1464,58 @@ public class RuleLifecycleService {
         version.setPublishBy(actor);
         version.setPublishTime(LocalDateTime.now());
         com.hengshucredit.rule.model.entity.RuleVersionBinding binding = versionBindingService.activate(revision, version);
+        writePublication(definition, revision, artifact, projection, binding, actor, false);
+    }
+
+    /** 复查指定生产版本的调用图及契约，固定引用仍解析原绑定。 */
+    public void checkLatestSelection(Long definitionId, Integer businessVersion) {
+        var binding = versionBindingService.requireBusinessVersion(definitionId, businessVersion);
+        var target = versionBindingService.resolveSnapshot(definitionId, binding.getId());
+        RuleRevision revision = getRevision(definitionId, target.getRevisionId());
+        if (!("PUBLISHED".equals(revision.getState()) || "OFFLINE".equals(revision.getState()))
+                || target.getArtifactId() == null || !target.getArtifactId().equals(revision.getArtifactId()))
+            throw new IllegalStateException("目标规则版本没有可核验的发布制品");
+        var candidate = new RuleRevision();
+        candidate.setDefinitionId(definitionId);
+        candidate.setModelJson(revision.getModelJson());
+        candidate.setInputSchemaJson(revision.getInputSchemaJson());
+        candidate.setOutputSchemaJson(revision.getOutputSchemaJson());
+        candidate.setPublishMode("SET_LATEST");
+        publicationValidator.validateVersionGraph(candidate);
+    }
+
+    /** 在治理事务内更新当前运行制品及 SDK 推送，不为固定绑定生成新代次。 */
+    @Transactional
+    public void refreshLatest(Long definitionId, Integer businessVersion, String actor, boolean switching) {
+        lockDefinition(definitionId);
+        var binding = versionBindingService.requireBusinessVersion(definitionId, businessVersion);
+        var target = versionBindingService.resolveSnapshot(definitionId, binding.getId());
+        RuleRevision revision = getRevision(definitionId, target.getRevisionId());
+        RuleRevision previous = findPublishedRevision(definitionId);
+        if (previous == null || !switching && !Objects.equals(previous.getId(), revision.getId()))
+            throw new IllegalStateException("规则生产版本已变化，请重新检查");
+        if (switching && !Objects.equals(previous.getId(), revision.getId())) {
+            transition(previous, RuleRevisionState.PUBLISHED, RuleRevisionState.OFFLINE, "AUTO_OFFLINE", "切换生产最新版");
+            if ("OFFLINE".equals(revision.getState())) {
+                if (!compareAndSetState(revision, "OFFLINE", "PUBLISHED"))
+                    throw new IllegalStateException("目标修订已被其他会话修改");
+                revision.setState("PUBLISHED");
+                revision.setOfflineBy(null);
+                revision.setOfflineTime(null);
+                insertEvent(event(revision, "SET_LATEST", "OFFLINE", "PUBLISHED", "切换生产最新版"));
+            }
+        }
+        RuleDefinition definition = loadDefinition(definitionId);
+        DecisionArtifact artifact = artifactService.rebuildPublished(revision.getId(), actor);
+        var prepared = scriptPreparationService.prepareForActivation(artifact, definitionId, definition.getProjectId());
+        var projection = new DecisionArtifactService.RuntimeProjection(prepared.getModelJson(), prepared.getCompiledScript(),
+                prepared.getOpenApiConfigJson(), revision.getInputSchemaJson(), revision.getOutputSchemaJson());
+        writePublication(definition, revision, artifact, projection, binding, actor, true);
+    }
+
+    private void writePublication(RuleDefinition definition, RuleRevision revision, DecisionArtifact artifact,
+            DecisionArtifactService.RuntimeProjection projection, com.hengshucredit.rule.model.entity.RuleVersionBinding binding,
+            String actor, boolean refresh) {
         String projectCode = definition.getProjectCode();
         if ((projectCode == null || projectCode.isBlank()) && definition.getProjectId() != null) {
             RuleProject project = projectService.getById(definition.getProjectId());
@@ -1470,7 +1524,7 @@ public class RuleLifecycleService {
         RulePublished published = publishedMapper.selectOne(new LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getDefinitionId, definition.getId()).last("LIMIT 1"));
         boolean insert = published == null;
-        boolean latest = insert || (!"NEW_FIXED".equals(revision.getPublishMode()) && (!"OVERWRITE".equals(revision.getPublishMode())
+        boolean latest = refresh || insert || (!"NEW_FIXED".equals(revision.getPublishMode()) && (!"OVERWRITE".equals(revision.getPublishMode())
                 || Objects.equals(published.getVersion(), binding.getVersionNo())));
         if (insert) published = new RulePublished();
         if (latest) {

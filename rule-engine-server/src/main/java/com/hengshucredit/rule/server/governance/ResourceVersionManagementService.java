@@ -60,6 +60,7 @@ public class ResourceVersionManagementService {
         Map<String, Object> result = new LinkedHashMap<>();
         Long latestId = history.stream().filter(ResourceVersionLines::published)
                 .filter(version -> Objects.equals(version.getId(), resource.getEffectiveVersionId())).map(GovernedResourceVersion::getId).findFirst().orElse(null);
+        result.put("canSelectLatest", latestId != null && ResourceVersionLines.canSelectLatest(type));
         result.put("latestVersionId", latestId); result.put("versions", heads);
         result.put("history", history.stream().map(GovernanceVersionView::from).toList());
         result.put("drafts", drafts.stream().map(GovernanceRequestView::from).toList());
@@ -100,6 +101,9 @@ public class ResourceVersionManagementService {
     public GovernanceRequestView create(String type, Long id, GovernanceDraftRequest draft, String actor) {
         access.requireResource(type, "edit");
         var resource = bootstrap.ensure(type, id);
+        if (draft.getSourceDraftId() != null || draft.getTargetDraftId() != null) {
+            return GovernanceRequestView.from(approvals.copyDetailDraft(resource, draft, actor));
+        }
         Long sourceId = draft.getSourceVersionId() == null ? resource.getEffectiveVersionId() : draft.getSourceVersionId();
         var source = versions.selectById(sourceId);
         if (source == null || !type.equals(source.getResourceType()) || !id.equals(source.getResourceId()))

@@ -29,6 +29,30 @@ public class RulePublicationValidatorTest {
         history.get(1L).setModelJson("{\"type\":\"rule-call\",\"ruleId\":20,\"versionMode\":\"FIXED\",\"versionBindingId\":2}");
         validator.validateGraph(candidate, List.of(a,b1,b2), history);
     }
+    @Test public void overwrittenLowVersionUsesActualProductionPointerForCycleCheck() {
+        var bindings = List.of(binding(1, 10, 1), binding(2, 20, 1), binding(3, 20, 2));
+        var history = Map.of(1L, snapshot(1, "{\"type\":\"rule-call\",\"ruleId\":20}"),
+                2L, snapshot(2, "{}"), 3L, snapshot(3, "{}"));
+        var candidate = new RuleRevision();
+        candidate.setDefinitionId(20L);
+        candidate.setTargetVersionId(2L);
+        candidate.setPublishMode("OVERWRITE");
+        candidate.setModelJson("{\"type\":\"rule-call\",\"ruleId\":10}");
+        var validator = new RulePublicationValidator();
+        assertTrue(validator.validateGraph(candidate, bindings, history).isEmpty());
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(new com.baomidou.mybatisplus.core.MybatisConfiguration(), "version-test"),
+                RulePublished.class);
+        var current = new RulePublished();
+        current.setDefinitionId(20L);
+        current.setVersion(1);
+        var mapper = com.hengshucredit.rule.server.mapper.RulePublishedMapper.class;
+        org.springframework.test.util.ReflectionTestUtils.setField(validator, "published",
+                java.lang.reflect.Proxy.newProxyInstance(mapper.getClassLoader(), new Class<?>[]{mapper},
+                        (proxy, method, args) -> List.of(current)));
+        assertThrows(IllegalStateException.class, () -> validator.validateGraph(candidate, bindings, history));
+    }
+
     private static RuleVersionBinding binding(long id,long definition,int version) {
         RuleVersionBinding b=new RuleVersionBinding(); b.setId(id);b.setDefinitionId(definition);b.setVersionNo(version);b.setStatus(1);b.setSnapshotId(id);return b;
     }

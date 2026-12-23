@@ -19,6 +19,31 @@ import static org.junit.Assert.assertTrue;
 
 public class L1MemoryCacheTest {
     @Test
+    public void selectedLowerBusinessVersionCanReplaceProductionButStaleBindingsCannot() {
+        var cache = new L1MemoryCache(4);
+        var high = rule("risk", 4);
+        high.setDefinitionId(7L);
+        cache.put(high);
+        var low = rule("risk", 2);
+        low.setDefinitionId(7L);
+        low.setBindingGeneration(3L);
+        cache.put(low);
+        assertEquals(4, cache.get("risk").getVersion());
+        low.setProductionSelection(true);
+        cache.refreshPublished("risk", 7L, () -> low);
+        assertEquals(2, cache.getById(7L, null).getVersion());
+        var stale = rule("risk", 2);
+        stale.setDefinitionId(7L);
+        stale.setBindingGeneration(2L);
+        stale.setProductionSelection(true);
+        cache.put(stale);
+        assertEquals(Long.valueOf(3), cache.get("risk").getBindingGeneration());
+        cache.put(high);
+        cache.replaceSnapshot(java.util.List.of(low));
+        assertEquals(2, cache.get("risk").getVersion());
+    }
+
+    @Test
     public void snapshotPreparesOnlyRetainedChangedPublications() {
         var prepared = new AtomicInteger();
         var cache = new L1MemoryCache(2, rule -> prepared.incrementAndGet());

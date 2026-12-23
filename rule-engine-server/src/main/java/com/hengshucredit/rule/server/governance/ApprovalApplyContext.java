@@ -59,7 +59,7 @@ public record ApprovalApplyContext(Long requestId,
      *
      * @return 仅恢复投影或按复用、覆盖策略恢复历史版本时为 true
      */
-    public boolean reuseVersion() { return "PROJECTION_RESTORE".equals(action) || "RESTORE".equals(action) && ("REUSE".equals(restoreMode) || "OVERWRITE".equals(restoreMode)); }
+    public boolean reuseVersion() { return selectingLatest() || "PROJECTION_RESTORE".equals(action) || "RESTORE".equals(action) && ("REUSE".equals(restoreMode) || "OVERWRITE".equals(restoreMode)); }
 
     /**
      * 判断是否只恢复生效投影，供适配器跳过发布副作用。
@@ -67,6 +67,9 @@ public record ApprovalApplyContext(Long requestId,
      * @return 动作为 PROJECTION_RESTORE 时为 true
      */
     public boolean projectionOnly() { return "PROJECTION_RESTORE".equals(action); }
+
+    /** 切换已有业务版本，保留版本和修订身份，同时通知运行时刷新。 */
+    public boolean selectingLatest() { return "SET_LATEST".equals(action); }
 
     /**
      * 区分工作区写入与正式审批生效。

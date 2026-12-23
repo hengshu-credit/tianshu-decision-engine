@@ -17,6 +17,13 @@ public final class ResourceVersionLines {
      */
     private ResourceVersionLines() { }
 
+    /** 仅配置型资源可以切换，计费流水、批量操作和独立环境仍走各自的发布流程。 */
+    public static boolean canSelectLatest(String type) {
+        return java.util.Set.of("PROJECT", "VARIABLE", "DATA_OBJECT", "MODEL", "RULE", "EXPERIMENT", "FUNCTION",
+                "LIST_LIBRARY", "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FIELD_VALIDATION",
+                "BILLING_CONFIG").contains(type);
+    }
+
     /**
      * 按业务版本分组，每组仅保留修订序号最大的记录。
      *

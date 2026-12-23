@@ -14,7 +14,7 @@
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
-        <detail-version-select v-if="form.id" resource-type="EXPERIMENT" :resource-id="form.id"
+        <detail-version-select ref="versionSelect" v-if="form.id" resource-type="EXPERIMENT" :resource-id="form.id"
           :selected="detailVersion" :draft-id="workspaceDraft?.id" :dirty="detailVersion ? versionChanged : configurationHasUnsavedChanges"
           :disabled="actionBusy" @change="selectDetailVersion" />
         <rule-designer-action-bar v-if="!versionLocked" label="分流实验操作" :permissions="actionPermissions"
@@ -808,7 +808,7 @@ import { experimentTestLocation } from './experimentTestLocation'
 import { hasPermission } from '@/security/permissionState'
 import { getWorkspaceDraft, preflightGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
-import { saveDetailVersion, savedDetailVersion } from '@/utils/detailVersionDraft'
+import { canChoosePublishTarget, saveDetailVersion, savedDetailVersion } from '@/utils/detailVersionDraft'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
@@ -1602,8 +1602,17 @@ export default {
         this.saving = true
         const baseline = this.versionFingerprint()
         try {
-          const { data } = await saveDetailVersion('EXPERIMENT', this.form.id, this.detailVersion, this.experimentPayload(), '修改分流实验版本')
-          this.detailVersion = { ...savedDetailVersion(this.detailVersion, data), baseline }
+          const choice = await this.$refs.versionSelect.chooseSave()
+          if (!choice) return false
+          const { data } = await saveDetailVersion('EXPERIMENT', this.form.id, this.detailVersion, this.experimentPayload(), '修改分流实验版本', choice)
+          this.detailVersion = { ...savedDetailVersion(this.detailVersion, data, choice), baseline }
+          if (String(data.id) === String(this.workspaceDraft?.id)) {
+            this.workspaceDraft = data
+            const snapshot = parseMetadataResponse(data.draftSnapshotJson)
+            this.workspaceForm = this.experimentForm(snapshot, this.form.id)
+            this.inputValidationConfigMap = this.parseInputValidationConfig(snapshot.inputValidationConfig)
+            this.markConfigurationSaved()
+          }
           this.$message.success('分流实验已保存到草稿')
           return true
         } catch (error) {
@@ -1645,13 +1654,17 @@ export default {
         const { data } = await preflightGovernanceRequest(draft.id)
         if (data?.valid !== true) throw new Error(data?.errors?.map(issue => issue.message).join('；') || '实验发布前检查未通过')
         if (changed()) throw new Error('配置已变化，请保存后重新发布')
-        await this.$confirm('提交实验“' + this.form.experimentName + '”的已保存草稿？审批通过后才会生效。', '提交发布审批', {
+        const selectable = canChoosePublishTarget(draft, this.detailVersion)
+        const choice = selectable ? await this.$refs.versionSelect.choosePublish(draft, data.warnings) : {}
+        if (!choice) return
+        if (!selectable) await this.$confirm('提交实验“' + this.form.experimentName + '”的已保存草稿？审批通过后才会生效。', '提交发布审批', {
           confirmButtonText: '提交审批', cancelButtonText: '取消',
         })
         if (changed() || current() !== draft) throw new Error('草稿已变化，请重新检查后发布')
-        await submitGovernanceRequest(draft.id, '提交分流实验发布审批', draft.snapshotDigest)
-        if (this.detailVersion) this.detailVersion = null
-        else this.submitted = true
+        if (selectable) await submitGovernanceRequest(draft.id, choice.comment || '提交分流实验发布审批', draft.snapshotDigest, choice.options)
+        else await submitGovernanceRequest(draft.id, '提交分流实验发布审批', draft.snapshotDigest)
+        if (!this.detailVersion || String(this.workspaceDraft?.id) === String(draft.id)) this.submitted = true
+        this.detailVersion = null
         this.$message.success('分流实验已提交发布审批')
       } catch (error) {
         if (error !== 'cancel' && error !== 'close' && !error.requestErrorNotified) this.$message.error(error.message || '提交发布审批失败')

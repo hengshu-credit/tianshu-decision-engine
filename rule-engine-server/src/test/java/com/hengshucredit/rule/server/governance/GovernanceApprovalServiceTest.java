@@ -8,6 +8,7 @@ import com.hengshucredit.rule.model.entity.GovernanceApprovalRequest;
 import com.hengshucredit.rule.model.entity.GovernedResource;
 import com.hengshucredit.rule.model.entity.GovernedResourceVersion;
 import com.hengshucredit.rule.server.mapper.GovernanceApprovalRequestMapper;
+import com.hengshucredit.rule.server.governance.GovernanceApprovalService.GovernanceStateException;
 import org.junit.Assert;
 import org.junit.Test;
 import org.springframework.dao.DuplicateKeyException;
@@ -18,6 +19,95 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GovernanceApprovalServiceTest {
+    private TestService modelVersions() {
+        var service = new TestService();
+        service.resource.setId(5L);
+        service.resource.setResourceType("MODEL");
+        service.resource.setResourceId(7L);
+        service.resource.setEffectiveStatus("ACTIVE");
+        service.resource.setEffectiveVersionId(3L);
+        service.resource.setEffectiveVersionNo(3);
+        for (var version : List.of(service.oldVersion, service.latestVersion)) {
+            int number = version == service.oldVersion ? 1 : 3;
+            version.setId((long) number);
+            version.setResourceType("MODEL");
+            version.setResourceId(7L);
+            version.setVersionNo(number);
+            version.setEffectiveStatus("ACTIVE");
+            version.setSnapshotJson("{\"id\":7,\"name\":\"v" + number + "\"}");
+        }
+        return service;
+    }
+
+    @Test public void selectingLatestMovesOnlyProductionAfterApproval() {
+        var service = modelVersions();
+        List<Integer> refreshed = new ArrayList<>();
+        ReflectionTestUtils.setField(service, "latestDependencies", new LatestDependencyService() {
+            @Override public void refresh(GovernedResource resource, String actor, boolean switching) {
+                Assert.assertTrue(switching);
+                refreshed.add(resource.getEffectiveVersionNo());
+            }
+        });
+        var request = service.submitLatest("MODEL", 7L, 1L, 3L, "owner");
+        Assert.assertEquals("PENDING", request.getStatus());
+        Assert.assertEquals("SET_LATEST", request.getPublishMode());
+        Assert.assertEquals(service.oldVersion.getSnapshotJson(), request.getSubmittedSnapshotJson());
+        Assert.assertEquals(Long.valueOf(3), service.resource.getEffectiveVersionId());
+        Assert.assertTrue(refreshed.isEmpty());
+        service.approve(request.getId(), new GovernanceReviewRequest(), "reviewer");
+        Assert.assertEquals(Long.valueOf(1), service.resource.getEffectiveVersionId());
+        Assert.assertEquals(List.of(1), refreshed);
+        Assert.assertTrue(service.versions.isEmpty());
+        Assert.assertEquals("APPROVED", request.getStatus());
+    }
+
+    @Test public void staleLatestOrReplacedHeadCannotBeSelected() {
+        var service = modelVersions();
+        Assert.assertThrows(GovernanceStateException.class, () -> service.submitLatest("MODEL", 7L, 1L, 2L, "owner"));
+        var request = service.submitLatest("MODEL", 7L, 1L, 3L, "owner");
+        service.oldVersion.setDeleted(true);
+        Assert.assertEquals("CONFLICT", service.approve(request.getId(), new GovernanceReviewRequest(), "reviewer").getStatus());
+        Assert.assertEquals(Long.valueOf(3), service.resource.getEffectiveVersionId());
+        Assert.assertTrue(service.versions.isEmpty());
+    }
+
+    @Test public void submitChoosesTargetIndependentlyAndRejectsStaleDigestAndSnapshot() {
+        var service = modelVersions();
+        var request = service.createRestoreDraft("MODEL", 7L, 1L, "NEW", "owner");
+        service.saveDraftSnapshot(request.getId(), "{\"id\":7,\"name\":\"edited\"}", "owner");
+        var submit = new GovernanceSubmitRequest();
+        submit.setPublishMode("OVERWRITE");
+        submit.setTargetVersionId(1L);
+        submit.setExpectedTargetSnapshotId(3L);
+        submit.setExpectedSnapshotDigest("stale");
+        Assert.assertThrows(GovernanceStateException.class, () -> service.submit(request.getId(), submit, "owner"));
+        submit.setExpectedSnapshotDigest(service.request.getSnapshotDigest());
+        Assert.assertThrows(GovernanceStateException.class, () -> service.submit(request.getId(), submit, "owner"));
+        submit.setExpectedTargetSnapshotId(1L);
+        service.submit(request.getId(), submit, "owner");
+        Assert.assertEquals(Long.valueOf(1), service.request.getBaseVersionId());
+        service.approve(request.getId(), new GovernanceReviewRequest(), "reviewer");
+        Assert.assertEquals(Integer.valueOf(1), service.versions.get(0).getDisplayVersion());
+        Assert.assertEquals(Long.valueOf(3), service.resource.getEffectiveVersionId());
+    }
+
+    @Test public void overwriteEditingDraftRequiresOwnerResourceAndExpectedDigest() {
+        var service = modelVersions();
+        var request = service.createRestoreDraft("MODEL", 7L, 1L, "NEW", "owner");
+        var copy = new GovernanceDraftRequest();
+        copy.setTargetDraftId(request.getId());
+        copy.setSourceVersionId(3L);
+        copy.setSnapshotJson("{\"id\":7,\"name\":\"edited\"}");
+        Assert.assertThrows(GovernanceStateException.class, () -> service.copyDetailDraft(service.resource, copy, "owner"));
+        copy.setExpectedSnapshotDigest(request.getSnapshotDigest());
+        Assert.assertThrows(GovernanceStateException.class, () -> service.copyDetailDraft(service.resource, copy, "other"));
+        var result = service.copyDetailDraft(service.resource, copy, "owner");
+        Assert.assertEquals(request.getId(), result.getId());
+        Assert.assertEquals(Long.valueOf(3), result.getSourceVersionId());
+        Assert.assertEquals(copy.getSnapshotJson(), result.getDraftSnapshotJson());
+        Assert.assertEquals(1, service.insertRequestCalls);
+    }
+
     @Test public void unchangedSaveSubmitAndApprovalKeepProductionVersion() {
         TestService service = new TestService();
         service.resource.setId(5L);

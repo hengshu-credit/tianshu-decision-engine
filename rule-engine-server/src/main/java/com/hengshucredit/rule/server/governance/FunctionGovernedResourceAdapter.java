@@ -202,7 +202,7 @@ public class FunctionGovernedResourceAdapter
                 context.nextVersionNo(), context.action(), normalized,
                 context.actor(), context.sourceVersionId()));
         if (!context.isolatedPublication()) functionPushService.push(message);
-        if (functionService != null) {
+        if (functionService != null && !context.selectingLatest()) {
             int number = functionService.recordAppliedVersion(applied.resourceId(), context.reuseVersion() ? context.nextVersionNo() : null,
                     "审批 " + context.requestId(), context.actor());
             return new AppliedResource(applied.resourceId(), number, applied.effectiveStatus(), applied.artifactId());

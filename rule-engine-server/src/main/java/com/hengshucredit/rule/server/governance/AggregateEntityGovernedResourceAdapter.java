@@ -131,7 +131,7 @@ public abstract class AggregateEntityGovernedResourceAdapter<T>
             Map<String, Object> aggregate = CanonicalJson.readMap(context.snapshot().snapshotJson());
             applied = applyAggregateWithResult(context, applied, aggregate);
         }
-        if (context.draftWrite() || context.projectionOnly()) return applied;
+        if (context.draftWrite() || context.projectionOnly() || context.selectingLatest()) return applied;
         return afterAggregateApplied(context, applied);
     }
 

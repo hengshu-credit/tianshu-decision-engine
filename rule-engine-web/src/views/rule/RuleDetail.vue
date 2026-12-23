@@ -1583,7 +1583,7 @@ export default {
     },
     versionEditHint() {
       if (!this.canEditDraft) return this.lifecycleRevision.state === 'REVIEW' ? '评审中，暂不可修改' : '当前账号无编辑权限'
-      return this.selectedDraft ? '修改保存到此草稿' : '保存时生成新草稿'
+      return '保存时可选择已有草稿或新建草稿'
     },
     selectedDesignerLocation() {
       if (this.detailVersion) return this.designerLocation(this.detailVersion.group, this.detailVersion.row.id)
@@ -2073,19 +2073,27 @@ export default {
       const revisions = Array.isArray(revisionData)
         ? revisionData.filter(Boolean)
         : []
+      const published = revisions.filter(row => row.state === 'PUBLISHED')
+      let online = published[0]
+      if (published.length > 1) {
+        // 覆盖非生产版本也会留下 PUBLISHED 修订，不能用修订序号推断生产指针。
+        const versions = this.unwrapData(await api.listPublishedVersions(definitionId, false))
+        if (!this.isCurrentDetailLoad(requestId, definitionId)) return
+        const latest = versions?.find(row => row.latest)
+        online = published.find(row => String(row.id) === String(latest?.revisionId))
+      }
       this.revisions = revisions
       this.activeRevision =
         revisions.find((item) => item.state === 'DRAFT') ||
         revisions.find((item) => item.state === 'REVIEW') ||
         revisions.find((item) => item.state === 'APPROVED') ||
-        revisions.find((item) => item.state === 'PUBLISHED') ||
+        online ||
         revisions.find((item) => item.state === 'OFFLINE') ||
         revisions[0] ||
         {}
       this.lifecycleRevisionId = this.activeRevision.id || null
       this.fieldViewMode = this.activeRevision.id && this.activeRevision.state !== 'DRAFT' ? 'revision' : 'workspace'
-      this.publishedRevision =
-        revisions.find((item) => item.state === 'PUBLISHED') || {}
+      this.publishedRevision = online || {}
       this.lifecycleEvents = this.unwrapData(timelineResponse) || []
       this.preflightReport = null
       this.activateDraftRevision(this.activeRevision, false)
@@ -2221,10 +2229,19 @@ export default {
       try {
         if (action === 'preflight') await this.runPreflight()
         else if (action === 'submit') {
-          const response = await api.submitRuleRevision(this.rule.id, revisionId, payload)
-          const approvalRequestId = response && response.data
-            ? response.data.governanceRequestId
-            : null
+          let approvalRequestId
+          if (this.detailVersion || this.rule.publishedVersion && this.publishedRevision.id) {
+            if (this.workspaceChanged) { this.$message.warning('请先保存当前配置，再提交发布审批'); return }
+            const choice = await this.$refs.versionSelect.choosePublish(revision, this.preflightReport?.warnings, payload.comment)
+            if (!choice || this.lifecycleRevision !== revision || this.workspaceChanged) return
+            const { data } = await api.publishDesignerDraft(this.rule.id, {
+              revisionId: String(revisionId), lockVersion: revision.lockVersion, ...choice.options, comment: choice.comment,
+            })
+            approvalRequestId = data?.approvalRequestId || data?.revision?.governanceRequestId
+          } else {
+            const response = await api.submitRuleRevision(this.rule.id, revisionId, payload)
+            approvalRequestId = response?.data?.governanceRequestId
+          }
           if (approvalRequestId) {
             this.$message.success('已提交统一审批')
             this.$router.push(`/approval/${approvalRequestId}`)
@@ -2813,8 +2830,10 @@ export default {
       this.openApiSaving = true
       try {
         const openApiConfigJson = JSON.stringify(contract)
-        const draft = this.selectedDraft || this.activeRevision
-        const saved = this.detailVersion && !this.selectedDraft
+        const choice = this.detailVersion ? await this.$refs.versionSelect.chooseSave() : null
+        if (this.detailVersion && !choice) return
+        const draft = this.detailVersion ? choice.target : this.activeRevision
+        const saved = !draft
           ? await api.createDraftFromSource(this.rule.id, {
             sourceType: this.detailVersion.group, sourceId: this.detailVersion.row.id,
             openApiConfigJson, updateOpenApiConfig: true,
@@ -2827,8 +2846,16 @@ export default {
         if (this.detailVersion) {
           const revision = saveResult.revision
           if (!revision?.id || revision.state !== 'DRAFT' || String(revision.definitionId) !== String(this.rule.id)
-            || (this.selectedDraft && String(this.selectedDraft.id) !== String(revision.id))) {
+            || (draft && String(draft.id) !== String(revision.id))
+            || (!draft && this.revisions.some(row => String(row.id) === String(revision.id)))) {
             throw new Error('保存返回的修订与当前规则不一致')
+          }
+          if (String(revision.id) === String(this.activeRevision.id)) {
+            this.detailVersion = null
+            this.workspaceBeforeVersion = null
+            await this.load()
+            this.showDraftDiagnostics(saveResult.issues, saveResult.compileSuccess)
+            return
           }
           this.revisions = [revision, ...this.revisions.filter(item => String(item.id) !== String(revision.id))]
           this.lifecycleRevisionId = revision.id

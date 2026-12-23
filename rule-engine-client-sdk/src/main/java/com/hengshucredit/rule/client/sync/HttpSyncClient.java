@@ -614,6 +614,7 @@ public class HttpSyncClient {
         rule.setDefinitionId(obj.getLong("definitionId"));
         rule.setVersionBindingId(obj.getLong("versionBindingId"));
         rule.setBindingGeneration(obj.getLong("bindingGeneration"));
+        rule.setProductionSelection(true);
         rule.setImported(obj.getBooleanValue("imported"));
         JSONObject bindings = obj.getJSONObject("importBindings");
         if (bindings != null) {

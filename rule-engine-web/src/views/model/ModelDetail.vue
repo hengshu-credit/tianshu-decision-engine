@@ -14,7 +14,7 @@
         <h2 style="margin: 0">{{ model.modelName || '模型详情' }}</h2>
       </div>
       <div class="uiue-detail-header__actions model-detail-actions">
-        <detail-version-select v-if="model.id" resource-type="MODEL" :resource-id="model.id"
+        <detail-version-select ref="versionSelect" v-if="model.id" resource-type="MODEL" :resource-id="model.id"
           :selected="detailVersion" :draft-id="workspaceDraft?.id" :dirty="detailVersion ? versionChanged : configurationHasUnsavedChanges"
           :disabled="versionSwitchBusy" @change="selectDetailVersion" />
         <template v-if="!versionLocked">
@@ -925,7 +925,7 @@ import { getWorkspaceDraft, submitGovernanceRequest } from '@/api/governance'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { getResourceVersions } from '@/api/resourceVersions'
-import { saveDetailVersion, savedDetailVersion } from '@/utils/detailVersionDraft'
+import { canChoosePublishTarget, saveDetailVersion, savedDetailVersion } from '@/utils/detailVersionDraft'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
 import { versionDisplayLabel } from '@/utils/versionRestore'
 import ResourcePicker from '@/components/common/ResourcePicker.vue'
@@ -1391,9 +1391,13 @@ export default {
     },
     async ensurePythonVersionDraft(saveFields = false) {
       if (!this.canEditPython || !this.detailVersion) throw new Error('当前版本无法编辑')
-      if (saveFields && this.versionFieldsChanged) {
-        await this.saveSelectedModel(true)
-        if (this.versionFieldsChanged) throw new Error('字段保存失败，文件修改已保留')
+      if (saveFields) {
+        const choice = await this.$refs.versionSelect.chooseSave()
+        if (!choice) return null
+        const sameDraft = this.currentModelDraft && String(choice.target?.id) === String(this.currentModelDraft.id)
+        if (this.versionFieldsChanged || (!sameDraft && (this.currentModelDraft || choice.target))) {
+          if (!await this.saveSelectedModel(true, choice)) return null
+        }
       }
       if (this.currentModelDraft) return this.currentModelDraft
       const selected = this.detailVersion
@@ -1635,8 +1639,8 @@ export default {
     modelFingerprint(model) {
       return JSON.stringify(model, (key, value) => ['_editing', '_saving', '_origin'].includes(key) ? undefined : value)
     },
-    applyModelVersionDraft(draft) {
-      const selected = savedDetailVersion(this.detailVersion, draft)
+    applyModelVersionDraft(draft, choice) {
+      const selected = savedDetailVersion(this.detailVersion, draft, choice)
       const snapshot = parseMetadataResponse(draft.draftSnapshotJson)
       if (!snapshot || (snapshot.id != null && String(snapshot.id) !== String(this.model.id))) {
         throw new Error('未能核对保存后的模型内容')
@@ -1644,23 +1648,32 @@ export default {
       snapshot.id = this.model.id
       this.normalizeModelFields(snapshot)
       this.detailVersion = { ...selected, snapshot, baseline: this.modelFingerprint(snapshot) }
+      if (String(draft.id) === String(this.workspaceDraft?.id)) {
+        this.workspaceDraft = draft
+        this.workspaceModel = parseMetadataResponse(draft.draftSnapshotJson)
+        this.normalizeModelFields(this.workspaceModel)
+        this.markConfigurationSaved()
+      }
       this.normalizeFieldPages()
     },
-    async saveSelectedModel(withFiles = false) {
+    async saveSelectedModel(withFiles = false, choice) {
       if (this.versionLocked || this.modelSaving || this.modelPublishing) return
-      if (!this.versionFieldsChanged) { this.$message.info('模型字段未修改，无需保存'); return }
+      if (!withFiles && !this.versionFieldsChanged) { this.$message.info('模型字段未修改，无需保存'); return }
       if (this.versionFilesDirty && !withFiles) { this.$message.warning('请点击顶部保存，一并保存模型字段和文件'); return }
       this.modelSaving = true
       try {
+        choice ||= await this.$refs.versionSelect.chooseSave()
+        if (!choice) return false
         const snapshot = parseMetadataResponse(this.modelFingerprint(this.model))
         for (const row of [...(snapshot.inputFields || []), ...(snapshot.outputFields || [])]) {
           for (const key of ['sourceOperand', 'defaultOperand', 'targetOperand', 'transformOperand']) {
             if (row[key] && typeof row[key] === 'object') row[key] = JSON.stringify(row[key])
           }
         }
-        const { data } = await saveDetailVersion('MODEL', this.model.id, this.detailVersion, snapshot, '修改模型版本字段')
-        this.applyModelVersionDraft(data)
-        this.$message.success('模型字段已保存到草稿')
+        const { data } = await saveDetailVersion('MODEL', this.model.id, this.detailVersion, snapshot, '修改模型版本字段', choice)
+        this.applyModelVersionDraft(data, choice)
+        if (!withFiles) this.$message.success('模型字段已保存到草稿')
+        return true
       } catch (error) {
         if (!isRequestErrorNotified(error)) this.$message.error(error.message || '保存模型版本失败')
       } finally { this.modelSaving = false }
@@ -1698,10 +1711,15 @@ export default {
         const response = this.detailVersion ? { data: this.currentModelDraft } : await api.publishModel(this.model.id, '提交模型发布审批')
         const draft = response?.data
         if (draft?.id && draft.status === 'EDITING') {
-          await submitGovernanceRequest(draft.id, '提交模型发布审批', draft.snapshotDigest)
+          const selectable = canChoosePublishTarget(draft, this.detailVersion)
+          const choice = selectable ? await this.$refs.versionSelect.choosePublish(draft) : {}
+          if (!choice) return
+          if (this.detailVersion && (this.versionFieldsChanged || draft !== this.currentModelDraft)) throw new Error('草稿已变化，请保存后重新发布')
+          await submitGovernanceRequest(draft.id, choice.comment || '提交模型发布审批', draft.snapshotDigest, choice.options)
           this.$message.success('模型已提交发布审批')
           if (this.detailVersion) {
             this.detailVersion = null
+            if (String(this.workspaceDraft?.id) === String(draft.id)) await this.load()
             this.normalizeFieldPages()
           } else await this.load()
         } else {

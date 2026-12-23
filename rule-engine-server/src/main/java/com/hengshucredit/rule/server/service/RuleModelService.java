@@ -1581,6 +1581,22 @@ public class RuleModelService {
         if (modelReload != null) modelReload.afterPublication(model.getId(), newVersion);
     }
 
+    /** 切换既有模型时核对文件、执行快照和运行环境，按实际内部版本刷新缓存。 */
+    public void selectPublishedVersion(Long id, Integer businessVersion) {
+        RuleModel model = modelMapper.selectById(id);
+        if (model == null || model.getPublishedVersion() == null || !businessVersion.equals(model.getBusinessVersion())
+                || !model.getPublishedVersion().equals(model.getCurrentVersion()))
+            throw new IllegalArgumentException("模型生产版本与目标文件快照不一致");
+        var source = getVersionWithContent(id, model.getPublishedVersion());
+        if (!businessVersion.equals(source.getDisplayVersion())) throw new IllegalArgumentException("模型业务版本与执行快照不匹配");
+        modelVersionTests.executableModel(source);
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat())) {
+            com.hengshucredit.rule.server.governance.PythonModelRollouts.requireReadyDecision(model);
+            pythonEnvironments.requirePublication(model);
+        }
+        if (modelReload != null) modelReload.afterPublication(id, model.getPublishedVersion());
+    }
+
     /**
      * 拒绝未提供影响分析确认令牌的下线请求，调用方应先核对引用影响。
      *

@@ -554,7 +554,7 @@ export default {
         if (this.ensureDraft && this.revision && this.draft?.snapshotDigest !== this.revision) throw new Error('当前草稿已变化，请核对后再保存')
         // 同时修改字段时，先按旧摘要保存字段，再用返回的新摘要保存同一份草稿的文件。
         const draft = this.ensureDraft ? await this.ensureDraft(true) : this.draft
-        if (identity !== this.identity) return false
+        if (!draft || identity !== this.identity) return false
         if (this.ensureDraft) this.revision = draft.snapshotDigest
         const { data } = await savePythonModelFiles(this.modelId, draft.id, {
           expectedSnapshotDigest: this.revision, expectedFileTreeDigest: this.revisionTree, operationId: this.operation,

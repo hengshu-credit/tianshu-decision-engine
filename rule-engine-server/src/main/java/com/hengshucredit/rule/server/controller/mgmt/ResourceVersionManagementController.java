@@ -14,7 +14,15 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/rule/resource-versions/{type}/{id}")
 public class ResourceVersionManagementController {
     @Resource private ResourceVersionManagementService service;
+    @Resource private GovernanceApprovalService approvals;
     @Resource private ConsoleOperatorResolver operators;
+
+    /** 仅接受已发布版本主键和用户所见的生产基准，切换内容完全从服务端读取。 */
+    @PostMapping("/{versionId}/latest") @RequirePermission("approval:submit")
+    public ApiResponse<GovernanceRequestView> selectLatest(@PathVariable String type, @PathVariable Long id,
+            @PathVariable Long versionId, @RequestParam Long expectedLatestId) {
+        return ApiResponse.ok(GovernanceRequestView.from(approvals.submitLatest(type, id, versionId, expectedLatestId, operators.resolve())));
+    }
 
     /**
      * 汇总资源的版本与当前操作人的草稿信息。

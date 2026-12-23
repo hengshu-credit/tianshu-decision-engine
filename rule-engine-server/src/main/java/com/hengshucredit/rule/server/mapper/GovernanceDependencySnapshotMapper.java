@@ -46,4 +46,17 @@ public interface GovernanceDependencySnapshotMapper
             ORDER BY r.request_no LIMIT 5
             """)
     java.util.List<String> activeConsumers(@Param("type") String type, @Param("id") Long id);
+
+    /** 反查生产指针正在使用且跟随最新版的消费方。草稿、旧修订及固定引用不参与联动。 */
+    @Select("""
+            SELECT g.* FROM governed_resource g
+            WHERE g.effective_status IN ('ACTIVE','ENABLED','PUBLISHED','1')
+              AND g.effective_version_id IN (
+                SELECT d.version_id FROM governance_dependency_snapshot d
+                WHERE d.target_resource_type = #{type} AND d.target_resource_id = #{id}
+                  AND d.version_selection_json IS NULL AND d.version_id IS NOT NULL)
+            ORDER BY g.id FOR UPDATE
+            """)
+    java.util.List<com.hengshucredit.rule.model.entity.GovernedResource> latestConsumers(
+            @Param("type") String type, @Param("id") Long id);
 }

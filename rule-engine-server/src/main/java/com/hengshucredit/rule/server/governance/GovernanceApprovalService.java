@@ -70,6 +70,7 @@ public class GovernanceApprovalService {
     private GovernanceResourceBootstrapService bootstrapService;
     @Autowired(required = false)
     private GovernanceImpactService impactService;
+    @jakarta.annotation.Resource private LatestDependencyService latestDependencies;
     @Autowired(required = false)
     private RuleDraftDeletionService ruleDraftDeletionService;
     @Autowired(required = false)
@@ -464,11 +465,11 @@ public class GovernanceApprovalService {
      * @param actor 当前操作人标识
      * @param importing 是否由批量导入触发
      * @param ruleDrafts 同一事务中可作为临时上游的规则草稿主键
-     * @param openingFileEditor 是否只为打开文件编辑器而允许初始内容与生产一致
+     * @param allowSameContent 为文件编辑、草稿复制或生产指针切换保留相同内容，发布时仍需复核
      * @return 编辑中的申请，导入内容无变化时返回 null
      */
     private GovernanceApprovalRequest createDraft(GovernanceDraftRequest draft, String actor, boolean importing,
-                                                   Set<Long> ruleDrafts, boolean openingFileEditor) {
+                                                   Set<Long> ruleDrafts, boolean allowSameContent) {
         if (draft == null) {
             throw new IllegalArgumentException("审批草稿不能为空");
         }
@@ -643,7 +644,7 @@ public class GovernanceApprovalService {
         request.setApplicant(applicant);
         // Explicit historical reuse opens an editable workspace for the selected business line.
         if (!"REUSE".equals(request.getRestoreMode()) || Objects.equals(request.getSourceVersionId(), resource.getEffectiveVersionId())) {
-            if (!openingFileEditor && matchesProduction(request, normalized, resource)) {
+            if (!allowSameContent && matchesProduction(request, normalized, resource)) {
                 if (importing) return null;
                 throw noProductionChange();
             }
@@ -660,22 +661,107 @@ public class GovernanceApprovalService {
         return request;
     }
 
-    /**
-     * 按预期摘要保存本人草稿。变更后使旧预检失效并重新登记依赖，过期编辑不得覆盖新内容。
-     *
-     * @param requestId 审批申请主键
-     * @param draft 申请动作、资源身份与待保存配置
-     * @param actor 当前操作人标识
-     * @return 本次操作后的审批申请记录
-     */
+    /** 申请只移动生产指向。复用送审和审批复核，既不改写旧修订，也不分配新版本号。 */
+    @Transactional
+    public GovernanceApprovalRequest submitLatest(String resourceType, Long id, Long versionId, Long expectedLatestId, String actor) {
+        String type = normalizeType(resourceType);
+        if (!ResourceVersionLines.canSelectLatest(type)) throw new IllegalArgumentException("该资源不支持切换生产版本");
+        requireResourcePermission(type, "edit");
+        lockRule(type, id);
+        var resource = findResource(type, id);
+        if (resource == null || expectedLatestId == null || !expectedLatestId.equals(resource.getEffectiveVersionId())
+                || !ResourceVersionLines.published(findVersion(expectedLatestId)))
+            throw new GovernanceStateException("VERSION_TARGET_CHANGED", "当前生产版本已变化，请刷新后重试");
+        var source = requireRestoreVersion(type, id, versionId);
+        if (expectedLatestId.equals(versionId) || !versionId.equals(versionHead(type, id, versionId).getId()))
+            throw new IllegalArgumentException("请选择其他已发布业务版本的当前修订");
+        var draft = new GovernanceDraftRequest();
+        draft.setResourceType(type);
+        draft.setResourceId(id);
+        draft.setProjectId(resource.getProjectId());
+        draft.setAction("RESTORE");
+        draft.setRestoreMode("NEW");
+        draft.setPublishMode("NEW");
+        draft.setSourceVersionId(versionId);
+        draft.setEffectiveStatus(source.getEffectiveStatus());
+        draft.setSnapshotJson(source.getSnapshotJson());
+        draft.setSecretPayloadCiphertext(source.getSecretPayloadCiphertext());
+        draft.setSecretDigest(source.getSecretDigest());
+        draft.setChangeSummary("切换最新版 v" + resource.getEffectiveVersionNo() + " → v" + source.getDisplayVersion());
+        var request = requireMutableRequest(createDraft(draft, actor, false, Set.of(), true).getId());
+        request.setPublishMode("SET_LATEST");
+        persistRequest(request);
+        var submit = new GovernanceSubmitRequest();
+        submit.setComment(draft.getChangeSummary());
+        submit.setExpectedSnapshotDigest(request.getSnapshotDigest());
+        return submit(request.getId(), submit, actor);
+    }
+
+    /** 在同一资源锁内复制所选版本或本人草稿，目标由申请 ID 和摘要共同限定。 */
+    @Transactional
+    public GovernanceApprovalRequest copyDetailDraft(GovernedResource resource, GovernanceDraftRequest draft, String actor) {
+        String type = resource.getResourceType();
+        Long id = resource.getResourceId();
+        if (!Set.of("MODEL", "EXPERIMENT").contains(type) || resource.getEffectiveVersionId() == null)
+            throw new IllegalArgumentException("仅已发布的模型和分流实验支持复制版本草稿");
+        requireResourcePermission(type, "edit");
+        if (draft.getSourceDraftId() != null) {
+            var source = editableDetailDraft(type, id, draft.getSourceDraftId(), draft.getSourceDraftDigest(), actor);
+            draft.setSourceVersionId(source.getSourceVersionId() == null ? source.getBaseVersionId() : source.getSourceVersionId());
+            draft.setSecretPayloadCiphertext(source.getSecretPayloadCiphertext());
+            draft.setSecretDigest(source.getSecretDigest());
+        } else {
+            var source = requireRestoreVersion(type, id, draft.getSourceVersionId());
+            draft.setSecretPayloadCiphertext(source.getSecretPayloadCiphertext());
+            draft.setSecretDigest(source.getSecretDigest());
+        }
+        if (!hasText(draft.getSnapshotJson())) throw new IllegalArgumentException("待保存内容不能为空");
+        if (draft.getTargetDraftId() != null) {
+            var target = editableDetailDraft(type, id, draft.getTargetDraftId(), draft.getExpectedSnapshotDigest(), actor);
+            return saveDraft(target.getId(), draft, actor, true);
+        }
+        draft.setResourceType(type);
+        draft.setResourceId(id);
+        draft.setProjectId(resource.getProjectId());
+        draft.setAction("RESTORE");
+        draft.setRestoreMode("NEW");
+        draft.setPublishMode("NEW");
+        draft.setTargetVersionId(null);
+        draft.setExpectedTargetSnapshotId(null);
+        return createDraft(draft, actor, false, Set.of(), true);
+    }
+
+    private GovernanceApprovalRequest editableDetailDraft(String type, Long id, Long draftId, String digest, String actor) {
+        var request = requireMutableRequest(draftId);
+        requireApplicant(request, actor);
+        requireStatus(request, GovernanceRequestStatus.EDITING);
+        if (!type.equals(request.getResourceType()) || !id.equals(request.getResourceId())
+                || !Set.of("UPDATE", "RESTORE").contains(request.getAction()) || "REUSE".equals(request.getRestoreMode())
+                || "NEW_FIXED".equals(request.getPublishMode()))
+            throw new IllegalArgumentException("请选择当前资源可编辑的配置草稿");
+        if (!hasText(digest) || !digest.equals(request.getSnapshotDigest()))
+            throw new GovernanceStateException("GOVERNANCE_DRAFT_CHANGED", "草稿已被修改，请刷新后重新保存");
+        return request;
+    }
+
+    /** 按预期摘要保存本人草稿，变更后重新登记依赖。 */
     @Transactional
     public GovernanceApprovalRequest saveDraft(Long requestId,
                                                GovernanceDraftRequest draft,
                                                String actor) {
+        return saveDraft(requestId, draft, actor, false);
+    }
+
+    private GovernanceApprovalRequest saveDraft(Long requestId, GovernanceDraftRequest draft, String actor, boolean copying) {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
         requireStatus(request, GovernanceRequestStatus.EDITING);
         requireApplicant(request, actor);
         requireRequestAction(request, draftPermission(request.getAction()));
+        if (copying) {
+            request.setSourceVersionId(draft.getSourceVersionId());
+            request.setSecretPayloadCiphertext(draft.getSecretPayloadCiphertext());
+            request.setSecretDigest(draft.getSecretDigest());
+        }
         String snapshotJson = draft.getSnapshotJson();
         if (draft.getExpectedSnapshotDigest() != null && !Objects.equals(draft.getExpectedSnapshotDigest(), request.getSnapshotDigest()))
             throw new GovernanceStateException("GOVERNANCE_DRAFT_CHANGED", "草稿已被修改，请刷新后重新保存");
@@ -692,7 +778,7 @@ public class GovernanceApprovalService {
                         firstNotBlank(draft.getSecretDigest(),
                                 request.getSecretDigest())));
         if (consoleResources != null) request.setProjectId(consoleResources.draftProject(request.getResourceType(), request.getResourceId(), normalized.snapshotJson(), draftPermission(request.getAction())));
-        if (unchangedDraft(request, normalized, draft.getChangeSummary())) return request;
+        if (!copying && unchangedDraft(request, normalized, draft.getChangeSummary())) return request;
         normalized = saveWorkspace(request, normalized, actor);
         request.setDraftSnapshotJson(normalized.snapshotJson());
         request.setSnapshotDigest(
@@ -821,7 +907,9 @@ public class GovernanceApprovalService {
             normalized = saveWorkspace(request, normalized, actor);
         }
         requireModelFileChange(request, normalized);
-        requireProductionChange(request, normalized, findResource(request.getResourceType(), request.getResourceId()));
+        var resource = findResource(request.getResourceType(), request.getResourceId());
+        if (submit != null && submit.getPublishMode() != null) selectPublishTarget(request, submit, resource);
+        requireProductionChange(request, normalized, resource);
         GovernancePreflightReport report = reviewed == null ? evaluate(request, normalized) : evaluate(request, normalized, reviewed);
         if (!report.valid()) {
             throw new GovernanceStateException(
@@ -970,6 +1058,20 @@ public class GovernanceApprovalService {
             }
             return request;
         }
+        if ("SET_LATEST".equals(request.getPublishMode())) {
+            var source = requireRestoreVersion(request.getResourceType(), request.getResourceId(), request.getSourceVersionId());
+            AppliedResource selected = requireAdapter(request.getResourceType()).apply(new ApprovalApplyContext(
+                    requestId, request.getResourceId(), source.getDisplayVersion(), "SET_LATEST",
+                    ResourceVersionLines.snapshot(source), actor, source.getId()));
+            if (!request.getResourceId().equals(requireAppliedResourceId(selected)))
+                throw new IllegalStateException("切换结果与目标资源不一致");
+            resource.setEffectiveVersionId(source.getId());
+            resource.setEffectiveVersionNo(source.getDisplayVersion());
+            resource.setEffectiveStatus(source.getEffectiveStatus());
+            persistResource(resource);
+            latestDependencies.refresh(resource, actor, true);
+            return completeApproval(request, review, actor, source, selected, appliedConsumer);
+        }
         GovernedResourceVersion reusedVersion = "OVERWRITE".equals(request.getPublishMode())
                 ? versionHead(request.getResourceType(), request.getResourceId(), request.getTargetVersionId()) : "REUSE".equals(request.getRestoreMode())
                 ? requireRestoreVersion(request.getResourceType(), request.getResourceId(), request.getSourceVersionId()) : null;
@@ -1051,7 +1153,14 @@ public class GovernanceApprovalService {
             persistResource(resource);
         }
         bindDependencyVersion(requestId, version.getId());
+        if (!keepLatest && latestDependencies != null && ResourceVersionLines.published(version)
+                && request.getBaseVersionId() != null && ResourceVersionLines.canSelectLatest(request.getResourceType()))
+            latestDependencies.refresh(resource, actor, false);
+        return completeApproval(request, review, actor, version, applied, appliedConsumer);
+    }
 
+    private GovernanceApprovalRequest completeApproval(GovernanceApprovalRequest request, GovernanceReviewRequest review,
+            String actor, GovernedResourceVersion version, AppliedResource applied, java.util.function.Consumer<AppliedResource> appliedConsumer) {
         String fromStatus = request.getStatus();
         request.setStatus(GovernanceRequestStatus.APPROVED.name());
         request.setActiveResourceKey(null);
@@ -1064,7 +1173,8 @@ public class GovernanceApprovalService {
         details.put("versionId", version.getId());
         details.put("versionNo", version.getDisplayVersion());
         details.put("revisionNo", version.getVersionNo());
-        details.put("sourceVersionId", version.getSourceVersionId());
+        details.put("sourceVersionId", request.getSourceVersionId());
+        details.put("publishMode", request.getPublishMode());
         details.put("restoreMode", request.getRestoreMode());
         details.put("restoredVersionId", request.getSourceVersionId());
         details.put("artifactId", applied.artifactId());
@@ -1878,6 +1988,9 @@ public class GovernanceApprovalService {
                     "RESTORE".equals(request.getAction()) ? "UPDATE" : request.getAction(),
                     snapshot));
         }
+        if ("SET_LATEST".equals(request.getPublishMode())) {
+            latestDependencies.validateSelection(request, snapshot);
+        }
         return requireDependencyService().preflight(
                 request.getResourceType(), request.getResourceId(),
                 GovernanceAction.DELETE == normalizeAction(request.getAction())
@@ -2104,7 +2217,8 @@ public class GovernanceApprovalService {
             String actor,
             String comment,
             String terminalStatus) {
-        if (request == null || request.getPublishMode() != null && !"RULE".equals(request.getResourceType())) {
+        if (request == null || "SET_LATEST".equals(request.getPublishMode())
+                || request.getPublishMode() != null && !"RULE".equals(request.getResourceType())) {
             return;
         }
         if (isCreateRequest(request)) {
@@ -2155,6 +2269,11 @@ public class GovernanceApprovalService {
             if (resource == null || "DELETED".equals(resource.getEffectiveStatus())) return true;
             if ("NEW".equals(request.getPublishMode()) || "NEW_FIXED".equals(request.getPublishMode())) return false;
             try {
+                if ("SET_LATEST".equals(request.getPublishMode())) {
+                    var head = versionHead(request.getResourceType(), request.getResourceId(), request.getSourceVersionId());
+                    return !Objects.equals(request.getBaseVersionId(), resource.getEffectiveVersionId())
+                            || !ResourceVersionLines.published(head) || !head.getId().equals(request.getSourceVersionId());
+                }
                 return !Objects.equals(request.getExpectedTargetSnapshotId(),
                         versionHead(request.getResourceType(), request.getResourceId(), request.getTargetVersionId()).getId());
             } catch (IllegalArgumentException deleted) { return true; }
@@ -2312,7 +2431,31 @@ public class GovernanceApprovalService {
      * @param resource 受治理的资源记录
      */
     private void requireProductionChange(GovernanceApprovalRequest request, ResourceSnapshot candidate, GovernedResource resource) {
-        if (matchesProduction(request, candidate, resource)) throw noProductionChange();
+        if (!"SET_LATEST".equals(request.getPublishMode()) && matchesProduction(request, candidate, resource)) throw noProductionChange();
+    }
+
+    /** 只在送审事务中确定目标。业务版本锚点不可代替用户看到的当前修订。 */
+    private void selectPublishTarget(GovernanceApprovalRequest request, GovernanceSubmitRequest submit, GovernedResource resource) {
+        if (!Set.of("MODEL", "EXPERIMENT").contains(request.getResourceType())
+                || !Set.of("UPDATE", "RESTORE").contains(request.getAction()) || resource == null
+                || resource.getEffectiveVersionId() == null || "DELETED".equals(resource.getEffectiveStatus())
+                || "REUSE".equals(request.getRestoreMode()) || "NEW_FIXED".equals(request.getPublishMode())
+                || !hasText(submit.getExpectedSnapshotDigest()))
+            throw new IllegalArgumentException("仅已发布资源的可编辑配置草稿可选择发布方式");
+        if ("OVERWRITE".equals(submit.getPublishMode())) {
+            var head = versionHead(request.getResourceType(), request.getResourceId(), submit.getTargetVersionId());
+            if (!ResourceVersionLines.published(head) || !head.getId().equals(submit.getExpectedTargetSnapshotId()))
+                throw new GovernanceStateException("VERSION_TARGET_CHANGED", "覆盖目标已变化，请重新选择版本");
+            request.setBaseVersionId(head.getId());
+            request.setBaseVersionNo(head.getDisplayVersion());
+        } else if ("NEW".equals(submit.getPublishMode()) && submit.getTargetVersionId() == null
+                && submit.getExpectedTargetSnapshotId() == null) {
+            request.setBaseVersionId(resource.getEffectiveVersionId());
+            request.setBaseVersionNo(resource.getEffectiveVersionNo());
+        } else throw new IllegalArgumentException("发布方式或覆盖目标无效");
+        request.setPublishMode(submit.getPublishMode());
+        request.setTargetVersionId(submit.getTargetVersionId());
+        request.setExpectedTargetSnapshotId(submit.getExpectedTargetSnapshotId());
     }
 
     /**

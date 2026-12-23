@@ -33,6 +33,11 @@ public class GovernanceDraftRequest {
     private Long targetVersionId;
     /** 读取目标业务版本时看到的快照主键，供并发覆盖校验。 */
     private Long expectedTargetSnapshotId;
+    /** 另存或复制时由服务端核对来源草稿及所见摘要。 */
+    private Long sourceDraftId;
+    private String sourceDraftDigest;
+    /** 覆盖本人编辑中草稿时选定的申请主键。 */
+    private Long targetDraftId;
     /** 上次读取的草稿摘要，防止覆盖他人修改。 */
     private String expectedSnapshotDigest;
 }

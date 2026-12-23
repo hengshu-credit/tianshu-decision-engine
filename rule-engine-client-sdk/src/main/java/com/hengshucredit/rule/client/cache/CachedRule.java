@@ -19,6 +19,8 @@ public class CachedRule {
     private Long versionBindingId;
     private Long bindingGeneration;
     private boolean fixedVersion;
+    /** 来自服务端的当前生产选择，允许显式切换到较小的业务版本号。 */
+    private boolean productionSelection;
     private boolean imported;
     private java.util.Map<String, Long> importBindings;
     /** 规则所属项目编码 */

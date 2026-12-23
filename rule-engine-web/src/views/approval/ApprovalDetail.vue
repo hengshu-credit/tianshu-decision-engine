@@ -686,7 +686,9 @@ export default {
         {
           label: '生效条件',
           value: ['PENDING', 'EDITING'].includes(status) ? '审批通过后生效' : this.statusLabel(status),
-          detail: this.request?.publishMode === 'OVERWRITE'
+          detail: this.request?.publishMode === 'SET_LATEST'
+            ? '审批通过后切换生产最新版并更新下游引用，固定版本和历史修订保留'
+            : this.request?.publishMode === 'OVERWRITE'
             ? `审批通过后覆盖指定业务版本（目标记录 #${this.request.expectedTargetSnapshotId}），历史修订保留；覆盖旧版不会倒退最新版`
             : this.request?.publishMode === 'NEW' ? '审批通过后新增业务版本；其他版本的草稿和审批继续保留'
             : '审批通过后按所选发布方式生效，历史快照和变更记录保留',

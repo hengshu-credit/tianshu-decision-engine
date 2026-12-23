@@ -109,7 +109,9 @@ public class ModelGovernedResourceAdapter
             // Copy inside the database instead of duplicating large base64 model files in governance JSON.
             modelMapper.restoreVersionContent(context.resourceId(), fileVersionId);
         }
-        return super.apply(context);
+        var applied = super.apply(context);
+        if (context.selectingLatest()) modelService.selectPublishedVersion(context.resourceId(), context.nextVersionNo());
+        return applied;
     }
 
     /**

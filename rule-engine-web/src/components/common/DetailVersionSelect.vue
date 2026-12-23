@@ -6,10 +6,12 @@
       :disabled="disabled || switching" :loading="loading" :allow-delete="false"
       @visible-change="load" @change="choose"
     />
+    <rule-designer-dialogs :choice="choice" @resolve="resolveChoice" />
   </div>
 </template>
 
 <script>
+import RuleDesignerDialogs from '@/components/rule/RuleDesignerDialogs.vue'
 import RuleDesignerVersionSelect from '@/components/rule/RuleDesignerVersionSelect.vue'
 import { listPublishedVersions, getVersionById } from '@/api/definition'
 import { getResourceVersions } from '@/api/resourceVersions'
@@ -27,7 +29,7 @@ const revisionOption = row => ({
 
 export default {
   name: 'DetailVersionSelect',
-  components: { RuleDesignerVersionSelect },
+  components: { RuleDesignerVersionSelect, RuleDesignerDialogs },
   props: {
     resourceType: { type: String, required: true },
     resourceId: { type: [String, Number], required: true },
@@ -39,7 +41,7 @@ export default {
     dirty: Boolean,
   },
   emits: ['change'],
-  data: () => ({ catalog: {}, loading: false, switching: false, sequence: 0 }),
+  data: () => ({ choice: null, catalog: {}, loading: false, switching: false, sequence: 0 }),
   computed: {
     isRule() { return this.resourceType === 'RULE' },
     label() { return { MODEL: '模型版本', RULE: '规则版本', EXPERIMENT: '实验版本' }[this.resourceType] },
@@ -81,11 +83,78 @@ export default {
       return rows
     },
   },
-  watch: { identity: 'reset' },
+  watch: {
+    identity: 'reset',
+    selected(item) {
+      if (this.isRule || item?.group !== 'REVISION' || !item.editable) return
+      const others = (this.catalog.drafts || []).filter(row => String(row.id) !== String(item.row.id))
+      this.catalog.drafts = [item.row, ...others]
+    },
+  },
   deactivated() { this.reset() },
-  beforeUnmount() { this.sequence++ },
+  beforeUnmount() { this.reset() },
   methods: {
-    reset() { this.sequence++; this.catalog = {}; this.loading = false; this.switching = false },
+    ask(choice) {
+      this.resolveChoice()
+      this.choice = choice
+      return new Promise(resolve => { this.pendingChoice = resolve })
+    },
+    resolveChoice(result = { action: 'cancel' }) {
+      this.pendingChoice?.(result)
+      this.pendingChoice = null
+      this.choice = null
+    },
+    async chooseSave() {
+      const selected = this.selected
+      const current = selected.group === 'REVISION' ? selected.row : null
+      const owners = this.catalog.actorNames || [this.catalog.actor]
+      const drafts = this.isRule
+        ? this.revisions.filter(row => row.state === 'DRAFT' && row.lockVersion != null)
+        : (this.catalog.drafts || []).filter(row => row.status === 'EDITING' && row.snapshotDigest
+          && row.applicant && owners.includes(row.applicant) && ['UPDATE', 'RESTORE'].includes(row.action)
+          && row.restoreMode !== 'REUSE' && row.publishMode !== 'NEW_FIXED')
+      // 当前草稿可能刚创建或刚保存过，必须使用保存响应中的新摘要和锁版本。
+      const targets = drafts.filter(row => String(row.id) !== String(current?.id))
+      if (current) targets.unshift(current)
+      const result = await this.ask({
+        kind: 'save', canOverwrite: !!targets.length, draftId: current ? String(current.id) : '',
+        drafts: targets.map(row => ({ id: row.id, label: (this.isRule ? '草稿 · ' + row.revisionNo : '草稿 #' + row.id)
+          + (String(row.id) === String(current?.id) ? '（当前）' : '') + withTime(row.updateTime) })),
+      })
+      if (result.action !== 'save' || selected !== this.selected) return null
+      if (result.saveMode === 'NEW') return { mode: 'NEW' }
+      const target = targets.find(row => String(row.id) === result.draftId)
+      if (!target) throw new Error('请选择要覆盖的草稿')
+      return { mode: 'OVERWRITE', target }
+    },
+    async choosePublish(draft, warnings = [], comment = '') {
+      const identity = this.identity
+      const { data } = this.isRule ? await listPublishedVersions(this.resourceId, false)
+        : await getResourceVersions(this.resourceType, this.resourceId)
+      if (identity !== this.identity) return null
+      const versions = this.isRule
+        ? (data || []).filter(row => row.bindingId && row.generation != null && row.available !== false)
+        : (data?.versions || []).filter(row => row.versionId && !row.deleted
+          && ['ACTIVE', 'ENABLED', 'PUBLISHED', '1'].includes(String(row.status))).map(row => ({ ...row, bindingId: row.versionId }))
+      const prior = versions.find(row => String(row.bindingId) === String(draft.targetVersionId)
+        && (!this.isRule || String(row.generation) === String(draft.targetGeneration)))
+      const result = await this.ask({
+        kind: 'publish', title: '发布' + this.label.slice(0, -2), versions, warnings, comment,
+        publishMode: draft.publishMode === 'OVERWRITE' && prior ? 'OVERWRITE' : 'NEW',
+        targetVersionId: prior ? String(prior.bindingId) : '',
+      })
+      if (result.action !== 'publish' || identity !== this.identity) return null
+      const options = { publishMode: result.publishMode }
+      if (result.publishMode === 'OVERWRITE') {
+        const target = versions.find(row => String(row.bindingId) === result.targetVersionId)
+        if (!target) throw new Error('请选择要覆盖的已发布版本')
+        options.targetVersionId = String(target.bindingId)
+        if (this.isRule) options.targetGeneration = target.generation
+        else options.expectedTargetSnapshotId = String(target.versionId)
+      }
+      return { options, comment: result.comment }
+    },
+    reset() { this.resolveChoice(); this.sequence++; this.catalog = {}; this.loading = false; this.switching = false },
     async load(open) {
       if (!open || this.loading || this.switching || this.disabled) return
       const sequence = ++this.sequence

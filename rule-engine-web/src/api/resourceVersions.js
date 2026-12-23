@@ -11,6 +11,11 @@ export async function createVersionDraft(type, id, data) {
   notifyDraftChange()
   return response
 }
+export async function submitLatestVersion(type, id, versionId, expectedLatestId) {
+  const response = await request.post(`${path(type, id)}/${versionId}/latest`, undefined, { ...metadataResponse, params: { expectedLatestId } })
+  notifyDraftChange()
+  return response
+}
 export async function deleteResourceVersion(type, id, versionId, expectedSnapshotId) {
   const response = await request.delete(`${path(type, id)}/${versionId}`, { params: { expectedSnapshotId } })
   notifyDraftChange()

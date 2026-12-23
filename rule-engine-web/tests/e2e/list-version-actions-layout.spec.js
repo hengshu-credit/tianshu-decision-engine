@@ -20,12 +20,17 @@ for (const [type, route, api, makeVersion] of [
       return { id: String(version), versionNo: version, revisionNo: 1, snapshotJson: JSON.stringify(snapshot), changeSummary: '修订说明 ' + version, createBy: 'admin', createTime: `2026-12-18 12:0${version}:00` }
     })
     data.set(`/api/rule/resource-versions/${type}/${row.id}`, {
-      latestVersionId: '2',
+      latestVersionId: '2', canSelectLatest: true,
       versions: history.map(item => ({ versionId: item.id, version: item.versionNo, revision: item.revisionNo, latest: item.id === '2', changeSummary: item.changeSummary, createBy: item.createBy, createTime: item.createTime })),
       history,
       drafts: [],
     })
     data.set(`/api/rule/resource-versions/${type}/${row.id}/events`, [])
+    const switches = []
+    data.set(`POST /api/rule/resource-versions/${type}/${row.id}/1/latest`, ({ url }) => {
+      switches.push(url.searchParams.get('expectedLatestId'))
+      return { status: 'PENDING', publishMode: 'SET_LATEST' }
+    })
     const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: data })
     await page.goto(`${origin}/#/${route}`)
     await page.getByRole('button', { name: '版本', exact: true }).first().click()
@@ -42,6 +47,20 @@ for (const [type, route, api, makeVersion] of [
     await expect(dialog.locator('.json-version-diff')).toHaveCount(0)
     await dialog.getByRole('button', { name: '查看原始 JSON（完整配置）' }).click()
     await expect(dialog.locator('.json-version-diff:visible')).toBeVisible()
+    const select = dialog.locator('.uiue-filter-toolbar .el-select').first()
+    const switchLatest = dialog.getByRole('button', { name: '设为最新版' })
+    await expect(switchLatest).toHaveCount(0)
+    await select.click()
+    await page.getByRole('option', { name: 'v1', exact: true }).click()
+    await switchLatest.click()
+    const confirm = page.locator('.el-message-box')
+    await expect(confirm).toContainText('固定版本不变')
+    await confirm.getByRole('button', { name: '取消' }).click()
+    expect(switches).toHaveLength(0)
+    await switchLatest.click()
+    await confirm.getByRole('button', { name: '确定' }).click()
+    await expect.poll(() => switches).toEqual(['2'])
+    await expect(page.getByText('已提交最新版切换审批，当前生产版本保持不变')).toBeVisible()
     harness.assertClean()
   })
 }

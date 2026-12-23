@@ -19,9 +19,12 @@
       <template v-else>
         <p>{{ choice.kind === 'switch' ? '当前配置有未保存修改，请选择保存后切换或直接放弃修改。' : '请选择如何保存当前配置。' }}</p>
         <el-radio-group v-model="saveMode" aria-label="草稿保存方式">
-          <el-radio v-if="choice.canOverwrite" value="OVERWRITE">覆盖当前草稿</el-radio>
+          <el-radio v-if="choice.canOverwrite" value="OVERWRITE">{{ choice.drafts ? '覆盖已有草稿' : '覆盖当前草稿' }}</el-radio>
           <el-radio value="NEW">{{ choice.canOverwrite ? '另存为新草稿' : '新增草稿' }}</el-radio>
         </el-radio-group>
+        <el-select v-if="choice.drafts && saveMode === 'OVERWRITE'" v-model="draftId" placeholder="选择要覆盖的草稿" aria-label="覆盖草稿">
+          <el-option v-for="draft in choice.drafts" :key="String(draft.id)" :value="String(draft.id)" :label="draft.label" />
+        </el-select>
         <p v-if="!choice.canOverwrite">将创建独立草稿，保留原版本。</p>
       </template>
     </template>
@@ -34,7 +37,7 @@
         <el-button data-action="cancel-choice" @click="resolve({ action: 'cancel' })">取消</el-button>
         <el-button v-if="choice?.kind === 'switch'" data-action="discard-switch" @click="resolve({ action: 'discard' })">不保存直接切换</el-button>
         <el-button v-if="choice?.kind === 'publish'" type="primary" data-action="confirm-publish" :disabled="publishMode === 'OVERWRITE' && !targetVersionId" @click="resolve({ action: 'publish', publishMode, targetVersionId, comment })">提交发布审批</el-button>
-        <el-button v-else type="primary" data-action="confirm-save" @click="resolve({ action: 'save', saveMode })">{{ choice?.kind === 'switch' ? '保存并切换' : '保存草稿' }}</el-button>
+        <el-button v-else type="primary" data-action="confirm-save" :disabled="!!choice?.drafts && saveMode === 'OVERWRITE' && !draftId" @click="resolve({ action: 'save', saveMode, ...(choice.drafts && { draftId }) })">{{ choice?.kind === 'switch' ? '保存并切换' : '保存草稿' }}</el-button>
       </template>
     </template>
   </el-dialog>
@@ -49,13 +52,19 @@ export default {
   name: 'RuleDesignerDialogs',
   props: { choice: { type: Object, default: null } },
   emits: ['resolve'],
-  data: () => ({ saveMode: 'NEW', publishMode: 'NEW', targetVersionId: '', comment: '' }),
-  computed: { title() { return this.choice?.kind === 'submitted' ? '已提交发布审批' : this.choice?.kind === 'publish' ? '发布规则' : this.choice?.kind === 'switch' ? '切换版本' : '保存草稿' } },
+  data: () => ({ draftId: '', saveMode: 'NEW', publishMode: 'NEW', targetVersionId: '', comment: '' }),
+  computed: { title() { return this.choice?.title || (this.choice?.kind === 'submitted' ? '已提交发布审批' : this.choice?.kind === 'publish' ? '发布规则' : this.choice?.kind === 'switch' ? '切换版本' : '保存草稿') } },
   watch: {
     choice: {
       immediate: true,
       /** 每次打开按当前草稿重置默认选择和说明，避免沿用上次操作的覆盖目标。 */
-      handler(choice) { this.saveMode = choice?.canOverwrite ? 'OVERWRITE' : 'NEW'; this.publishMode = choice?.publishMode || 'NEW'; this.targetVersionId = choice?.targetVersionId || ''; this.comment = '' },
+      handler(choice) {
+        this.draftId = choice?.draftId || ''
+        this.saveMode = choice?.canOverwrite && (!choice.drafts || this.draftId) ? 'OVERWRITE' : 'NEW'
+        this.publishMode = choice?.publishMode || 'NEW'
+        this.targetVersionId = choice?.targetVersionId || ''
+        this.comment = choice?.comment || ''
+      },
     },
   },
   methods: {

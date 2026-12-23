@@ -18,12 +18,13 @@
           <div class="version-actions uiue-action-group">
             <el-button :disabled="busy || editing" @click="refreshVersions">刷新</el-button>
             <el-button v-if="canExport" :disabled="!snapshot || !!currentDraft || editing || busy || selectedVersionDeleted" @click="exportVersion">迁移此版本</el-button>
+            <el-button v-if="canSelectLatest" type="primary" plain :disabled="editing || loading || busy" @click="selectLatest">设为最新版</el-button>
             <el-button v-if="billing && canEdit && currentVersion && !selectedVersionDeleted && String(currentVersion.id) !== String(workspace.latestVersionId)" type="primary" :disabled="loading || busy" @click="restoreBilling">恢复为新版本</el-button>
             <el-button v-if="canEdit && !billing" type="primary" :disabled="loading || !snapshot || busy || editing || selectedVersionDeleted || !!currentDraft && !editableDraft" @click="edit">{{ editableDraft ? '编辑草稿' : '基于此版本编辑' }}</el-button>
           </div>
         </div>
         <p v-if="billing" class="version-help">恢复只生成配置草稿，审批通过后创建新版本。余额、已用额度和历史账单保持不变。</p>
-        <p v-else class="version-help">{{ provider?.help || '草稿与生产并存。新增发布形成新版本；覆盖只更新指定版本，历史修订和变更记录保留。覆盖旧版本不会切换当前最新版。' }}</p>
+        <p v-else class="version-help">{{ provider?.help || '新增发布默认成为最新版。覆盖只更新指定版本，历史修订和变更记录保留。切换最新版须审批，跟随最新版的引用将同步更新，固定版本不变。' }}</p>
         <template v-if="editing">
           <el-form label-width="100px" class="version-edit-form">
             <el-form-item label="变更说明"><el-input v-model="changeSummary" maxlength="500" placeholder="说明本次修改及原因" /></el-form-item>
@@ -91,7 +92,7 @@
 <script>
 import ResourceWorkspaceDrawer from './ResourceWorkspaceDrawer.vue'
 import { resourceCodeIssue } from '@/utils/reservedContentCode'
-import { getResourceVersions, getResourceVersionEvents, getVersionDeletionImpact, createVersionDraft, deleteResourceVersion } from '@/api/resourceVersions'
+import { getResourceVersions, getResourceVersionEvents, getVersionDeletionImpact, createVersionDraft, deleteResourceVersion, submitLatestVersion } from '@/api/resourceVersions'
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import { restoreGovernanceVersion, saveGovernanceDraft, submitGovernanceRequest, cancelGovernanceRequest } from '@/api/governance'
 import { exportResourceTransfer } from '@/api/transfer'
@@ -149,7 +150,12 @@ export default {
       const heads = new Map((this.workspace.versions || []).map(row => [String(row.versionId), row]))
       return (this.workspace.history || []).map(row => ({ ...row, head: heads.get(String(row.id)) || null }))
     },
-    writableVersions() { return this.activeVersions.filter(row => !row.status || row.status === 'ACTIVE') },
+    writableVersions() { return this.activeVersions.filter(row => !row.status || ['ACTIVE', 'ENABLED', 'PUBLISHED', '1'].includes(String(row.status))) },
+    canSelectLatest() {
+      return this.canSubmit && this.workspace.canSelectLatest && this.workspace.latestVersionId && this.currentVersion
+        && String(this.currentVersion.id) !== String(this.workspace.latestVersionId)
+        && this.writableVersions.some(head => String(head.versionId) === String(this.currentVersion.id))
+    },
     currentDraft() { return this.selected.startsWith('d:') ? (this.workspace.drafts || []).find(row => String(row.id) === this.selected.slice(2)) : null },
     editableDraft() { return this.currentDraft?.status === 'EDITING' && (this.provider ? this.workspace.actorUserId != null && String(this.currentDraft.actorUserId) === String(this.workspace.actorUserId) : (this.workspace.actorNames || [this.workspace.actor]).includes(this.currentDraft.applicant)) },
     currentVersion() { if (this.selected !== 'LATEST' && !this.selected.startsWith('r:')) return null; const id = this.selected === 'LATEST' ? this.workspace.latestVersionId : this.selected.slice(2); return (this.workspace.history || []).find(row => String(row.id) === String(id)) },
@@ -243,6 +249,14 @@ export default {
         this.selected = 'd:' + response.data.id; this.editing = false; await this.load()
         if (context === this.contextGeneration) { this.$message.success('草稿已保存，生产版本保持生效'); this.$emit('changed') }
       } catch (error) { if (context === this.contextGeneration) this.showError(error, '保存失败') } finally { if (context === this.contextGeneration) this.busy = false }
+    },
+    async selectLatest() {
+      if (!this.canSelectLatest) return
+      const { resourceType, resourceId, currentVersion: version } = this
+      const expected = this.workspace.latestVersionId
+      await this.mutate(() => submitLatestVersion(resourceType, resourceId, version.id, expected),
+        `将 v${version.versionNo} 设为最新版？系统会校验上下游依赖。审批通过后，跟随最新版的引用将切换到此版本，固定版本不变。`,
+        '已提交最新版切换审批，当前生产版本保持不变')
     },
     async publish() { const draft = this.currentDraft; if (!draft) return; await this.mutate(() => submitGovernanceRequest(draft.id, draft.changeSummary || '提交版本发布', draft.snapshotDigest), '提交此草稿的发布审批？', '已提交发布审批') },
     review() { if (this.busy || !this.currentDraft) return; const id = this.currentDraft.id; this.visible = false; this.$router.push('/approval/' + id) },

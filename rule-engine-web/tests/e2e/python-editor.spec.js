@@ -126,6 +126,7 @@ test('详情切换 Python 文件版本后直接编辑，保存到独立草稿，
   await expect(editor).toContainText('version edit')
   await editor.click()
   await page.keyboard.press('Control+s')
+  await page.locator('[data-action="confirm-save"]').click()
   await expect(files).toContainText('草稿 #123')
   await expect(editor).toContainText('version edit')
   expect(created).toBe(1)

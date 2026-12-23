@@ -15,6 +15,7 @@ import java.util.*;
 @Service
 public class RulePublicationValidator {
     @Resource private RuleVersionBindingMapper bindings;
+    @Resource private com.hengshucredit.rule.server.mapper.RulePublishedMapper published;
     @Resource private RuleDefinitionVersionMapper snapshots;
     @Resource private RuleRevisionMapper revisions;
     @Resource private RuleRegressionEvidenceService regressionEvidence;
@@ -61,11 +62,12 @@ public class RulePublicationValidator {
         List<RuleVersionBinding> active = bindings.selectList(new LambdaQueryWrapper<RuleVersionBinding>()
                 .eq(RuleVersionBinding::getStatus, 1).orderByAsc(RuleVersionBinding::getId).last("FOR UPDATE"));
         Map<Long, RuleDefinitionVersion> history = loadSnapshots(active, true);
-        Set<Long> affected = validateGraph(candidate, active, history);
+        var latest = productionBindings(active);
+        Set<Long> affected = validateGraph(candidate, active, history, latest);
         if (!affected.isEmpty()) {
             RuleVersionBinding prior = "OVERWRITE".equals(candidate.getPublishMode())
                     ? active.stream().filter(b -> Objects.equals(b.getId(), candidate.getTargetVersionId())).findFirst().orElse(null)
-                    : active.stream().filter(b -> b.getDefinitionId().equals(candidate.getDefinitionId())).max(Comparator.comparingInt(RuleVersionBinding::getVersionNo)).orElse(null);
+                    : latest.get(candidate.getDefinitionId());
             RuleDefinitionVersion old = prior == null ? null : history.get(prior.getSnapshotId());
             RuleRevision previous = old == null || old.getRevisionId() == null ? null : revisions.selectById(old.getRevisionId());
             if (previous == null || previous.getInputSchemaJson() == null || previous.getOutputSchemaJson() == null)
@@ -113,12 +115,33 @@ public class RulePublicationValidator {
      * @return 直接引用候选版本的规则主键集合
      */
     Set<Long> validateGraph(RuleRevision candidate, List<RuleVersionBinding> active, Map<Long, RuleDefinitionVersion> history) {
-        Map<Long, RuleVersionBinding> byId = new HashMap<>(), latest = new HashMap<>();
+        return validateGraph(candidate, active, history, productionBindings(active));
+    }
+
+    /** 显式生产指针优先。没有发布记录的旧数据才取有效业务版本号最大者。 */
+    private Map<Long, RuleVersionBinding> productionBindings(List<RuleVersionBinding> active) {
+        Map<Long, Integer> selected = new HashMap<>();
+        if (published != null && !active.isEmpty()) {
+            for (var row : published.selectList(new LambdaQueryWrapper<RulePublished>()
+                    .select(RulePublished::getDefinitionId, RulePublished::getVersion).eq(RulePublished::getStatus, 1)))
+                selected.put(row.getDefinitionId(), row.getVersion());
+        }
+        Map<Long, RuleVersionBinding> result = new HashMap<>();
+        for (var binding : active) {
+            Integer version = selected.get(binding.getDefinitionId());
+            if (version == null || Objects.equals(version, binding.getVersionNo()))
+                result.merge(binding.getDefinitionId(), binding, (a, b) -> a.getVersionNo() > b.getVersionNo() ? a : b);
+        }
+        return result;
+    }
+
+    private Set<Long> validateGraph(RuleRevision candidate, List<RuleVersionBinding> active,
+            Map<Long, RuleDefinitionVersion> history, Map<Long, RuleVersionBinding> latest) {
+        Map<Long, RuleVersionBinding> byId = new HashMap<>();
         Map<String, String> models = new LinkedHashMap<>();
         Map<String, Long> definitions = new HashMap<>();
         for (RuleVersionBinding binding : active) {
             byId.put(binding.getId(), binding);
-            latest.merge(binding.getDefinitionId(), binding, (a,b) -> a.getVersionNo() > b.getVersionNo() ? a : b);
             RuleDefinitionVersion snapshot = history.get(binding.getSnapshotId());
             if (snapshot != null) { models.put(binding.getId().toString(), snapshot.getModelJson()); definitions.put(binding.getId().toString(), binding.getDefinitionId()); }
         }
@@ -138,7 +161,8 @@ public class RulePublicationValidator {
                     RuleVersionBinding binding = byId.get(ref.getVersionBindingId());
                     if (binding == null || !binding.getDefinitionId().equals(ref.getRefId())) { edges.add("missing:fixed"); continue; }
                     target = binding.getId().toString();
-                } else if (candidate.getDefinitionId().equals(ref.getRefId()) && !"OVERWRITE".equals(candidate.getPublishMode())) {
+                } else if (candidate.getDefinitionId().equals(ref.getRefId()) && !"OVERWRITE".equals(candidate.getPublishMode())
+                        && !"NEW_FIXED".equals(candidate.getPublishMode())) {
                     target = candidateKey;
                 } else {
                     RuleVersionBinding binding = latest.get(ref.getRefId());

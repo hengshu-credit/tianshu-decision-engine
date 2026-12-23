@@ -67,12 +67,12 @@ export function preflightGovernanceRequest(id) {
   return request.post(`/rule/governance/requests/${id}/preflight`, undefined, publicationRequest)
 }
 
-export function submitGovernanceRequest(id, comment, expectedSnapshotDigest) {
-  return changed(postSubmission(id, comment, expectedSnapshotDigest, publicationRequest))
+export function submitGovernanceRequest(id, comment, expectedSnapshotDigest, options) {
+  return changed(postSubmission(id, comment, expectedSnapshotDigest, publicationRequest, options))
 }
 
-function postSubmission(id, comment, expectedSnapshotDigest, config) {
-  return request.post(`/rule/governance/requests/${id}/submit`, { comment, ...(expectedSnapshotDigest ? { expectedSnapshotDigest } : {}) }, config)
+function postSubmission(id, comment, expectedSnapshotDigest, config, options) {
+  return request.post(`/rule/governance/requests/${id}/submit`, { ...options, comment, ...(expectedSnapshotDigest ? { expectedSnapshotDigest } : {}) }, config)
 }
 
 export async function submitGovernanceDrafts(drafts) {

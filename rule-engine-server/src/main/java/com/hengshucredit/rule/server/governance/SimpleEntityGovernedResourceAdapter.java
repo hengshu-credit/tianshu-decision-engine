@@ -217,7 +217,7 @@ public class SimpleEntityGovernedResourceAdapter<T>
             case "DRAFT_CREATE", "DRAFT_UPDATE" -> "DRAFT";
             case "DELETE", "DRAFT_DELETE" -> "DELETED";
             case "DISABLE" -> "DISABLED";
-            case "CREATE", "ENABLE", "RESTORE" -> "ACTIVE";
+            case "CREATE", "ENABLE", "RESTORE", "SET_LATEST" -> "ACTIVE";
             default -> context.snapshot().effectiveStatus() == null
                     ? "ACTIVE" : context.snapshot().effectiveStatus();
         };
@@ -235,7 +235,7 @@ public class SimpleEntityGovernedResourceAdapter<T>
                         "非创建操作必须指定资源 ID");
             }
             idSetter.accept(entity, context.resourceId());
-            if (context.projectionOnly()) store.restore(entity); else store.update(entity);
+            if (context.projectionOnly() || context.selectingLatest()) store.restore(entity); else store.update(entity);
         }
         Long resourceId = idGetter.apply(entity);
         if (resourceId == null) {

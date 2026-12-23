@@ -44,11 +44,13 @@ public class GovernanceApprovalRequest implements AccountOwnedRecord {
     private Long sourceVersionId;
     /** 历史恢复方式，NEW=生成新的业务版本，REUSE=复用来源业务版本号。 */
     private String restoreMode;
-    /** 发布方式，NEW=新建业务版本，OVERWRITE=覆盖指定业务版本。 */
+    /** 发布方式，NEW 新建、OVERWRITE 覆盖、SET_LATEST 切换生产指向。 */
     private String publishMode;
     /** 覆盖发布时选择的目标治理版本主键。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long targetVersionId;
     /** 预期目标版本的快照标识，用于检测并发覆盖。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long expectedTargetSnapshotId;
     /** 可编辑草稿快照。 */
     private String draftSnapshotJson;

@@ -89,9 +89,21 @@ public class DecisionArtifactService {
     @Transactional
     public DecisionArtifact buildApprovedArtifact(Long revisionId, String actor,
             RulePreflightValidationService.Analysis prepared, boolean returnPackageBytes) {
+        return buildArtifact(revisionId, actor, prepared, returnPackageBytes, false);
+    }
+
+    /** 生产规则跟随上游时重新校验并生成独立运行制品，原审批修订、制品及固定绑定不变。 */
+    @Transactional
+    public DecisionArtifact rebuildPublished(Long revisionId, String actor) {
+        return buildArtifact(revisionId, actor, null, false, true);
+    }
+
+    private DecisionArtifact buildArtifact(Long revisionId, String actor, RulePreflightValidationService.Analysis prepared,
+            boolean returnPackageBytes, boolean refresh) {
         RuleRevision revision = loadRevision(revisionId);
         if (revision == null) throw new IllegalArgumentException("规则修订不存在");
-        if (!"REVIEW".equals(revision.getState()) && !"APPROVED".equals(revision.getState())) {
+        if (refresh ? !"PUBLISHED".equals(revision.getState())
+                : !"REVIEW".equals(revision.getState()) && !"APPROVED".equals(revision.getState())) {
             throw new IllegalStateException("仅 REVIEW 修订可生成审批制品");
         }
         RuleDefinition definition = loadDefinition(revision.getDefinitionId());
@@ -110,6 +122,9 @@ public class DecisionArtifactService {
         if (report.isBreakingChangeReasonRequired()) {
             throw new IllegalStateException("破坏性 Schema 变更必须填写原因");
         }
+        if (refresh && new RuleSchemaCompatibilityService().compare(revision.getInputSchemaJson(), revision.getOutputSchemaJson(),
+                report.getInputSchemaJson(), report.getOutputSchemaJson()).hasBreakingChanges())
+            throw new IllegalStateException("上游版本变化会破坏已发布规则的字段契约，请先调整下游规则");
         RuleFieldAnalyzer.ResolvedFields fields = analysis.fields();
         RuleDependencyClosureService.DependencyClosure closure = analysis.dependencies();
         if (closure.hasErrors()) {

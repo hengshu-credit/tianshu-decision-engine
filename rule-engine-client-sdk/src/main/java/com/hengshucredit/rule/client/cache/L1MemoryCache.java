@@ -350,6 +350,8 @@ public class L1MemoryCache {
      */
     private static boolean older(CachedRule incoming, CachedRule current) {
         if (incoming.getDefinitionId() == null || !java.util.Objects.equals(incoming.getDefinitionId(), current.getDefinitionId())) return false;
+        // 服务端生产指针可经审批回指较小业务号。无指针信息的增量写入及固定绑定仍需防止乱序回退。
+        if (!incoming.isFixedVersion() && incoming.isProductionSelection() && incoming.getVersion() != current.getVersion()) return false;
         return incoming.getVersion() < current.getVersion() || (incoming.getVersion() == current.getVersion()
                 && incoming.getBindingGeneration() != null && current.getBindingGeneration() != null
                 && incoming.getBindingGeneration() < current.getBindingGeneration());
