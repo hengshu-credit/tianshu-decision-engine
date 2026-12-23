@@ -63,6 +63,36 @@ async function openFiles(page, { readOnly = false, sources = {}, onRead, snippet
   return { files, editor, saved, reads, snippetWrites, assertClean }
 }
 
+test('未打开文件和关闭最后一个标签时，资源管理器占满文件区，长目录独立滚动', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const sources = Object.fromEntries(Array.from({ length: 80 }, (_, i) => ['models/score_' + i + '.py', 'pass']))
+  const { files, editor, assertClean } = await openFiles(page, { sources })
+  const layout = files.locator('.file-layout')
+  const sidebar = files.locator('.file-tree')
+  const bottomGap = () => sidebar.evaluate(el => el.parentElement.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom)
+  await expect(files.locator('.file-empty')).toBeVisible()
+  const initialHeight = (await layout.boundingBox()).height
+  expect(initialHeight).toBeGreaterThan(490)
+  await expect.poll(bottomGap).toBe(0)
+  await sidebar.getByText('models', { exact: true }).click()
+  const scroll = sidebar.locator('.tree-scroll')
+  await expect.poll(() => scroll.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  await scroll.hover()
+  await page.mouse.wheel(0, 600)
+  await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  expect((await layout.boundingBox()).height).toBe(initialHeight)
+  await sidebar.getByText('score_79.py', { exact: true }).click()
+  await expect(editor).toBeVisible()
+  await expect.poll(bottomGap).toBe(0)
+  await button(files, '关闭 models/score_79.py').click()
+  await expect(files.locator('.file-empty')).toBeVisible()
+  await expect.poll(bottomGap).toBe(0)
+  await page.setViewportSize({ width: 1920, height: 1200 })
+  await expect.poll(() => layout.evaluate(el => el.clientHeight)).toBeLessThan(initialHeight)
+  await expect.poll(bottomGap).toBe(0)
+  assertClean()
+})
+
 test('Python 模型先全屏再打开文件，编辑器填满工作区且切换后保留编辑', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify({
     schemaVersion: 1, colorScheme: 'DARK', accentPreset: 'MIDNIGHT_PURPLE',

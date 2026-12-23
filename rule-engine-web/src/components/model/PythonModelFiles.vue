@@ -610,14 +610,12 @@ button:not(:disabled):hover, button:focus-visible { background: var(--active-bg)
 .file-tree {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  max-height: 490px;
+  min-height: 156px;
+  contain: size;
   padding-block-end: 8px;
   border-inline-end: 1px solid var(--tianshu-border);
   background: var(--tianshu-bg-soft);
 }
-.python-files--fullscreen .file-tree,
-.file-layout:has(.package-editor) .file-tree { max-height: none; contain: size; }
 .explorer-title { padding: 10px 14px; font-weight: 600; font-size: 13px; color: var(--tianshu-text-secondary); }
 .file-tree .el-input { margin: 0 10px 8px; width: auto; }
 .tree-scroll { flex: 1; min-height: 70px; overflow: auto; }
