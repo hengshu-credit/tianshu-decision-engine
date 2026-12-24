@@ -14,6 +14,7 @@ import java.util.Map;
 @Service
 public class ExternalApiConsumerService {
     @Resource private RuleExternalApiConfigMapper apiConfigMapper;
+    @Resource @org.springframework.context.annotation.Lazy private ResourceVersionService versions;
     @Resource private ExternalApiInvokeService invokeService;
     @Resource private RuleVariableService variableService;
     @Resource private com.hengshucredit.rule.server.mapper.RuleExternalDatasourceMapper datasourceMapper;
@@ -66,7 +67,15 @@ public class ExternalApiConsumerService {
     public Map<String, Object> resolve(Long projectId, Long apiId, Map<String, Object> binding,
                                        Map<String, Object> values, VariableResolveOptions options, String sourceKey,
                                        Map<String, Object> sourceValues) {
-        return resolveSelected(projectId, apiId, null, binding, values, options, sourceKey);
+        RuleExternalApiConfig selected = null;
+        if (versions != null && FrozenExternalApiScope.forApi(apiId) == null && !options.isOfflineReplay() && !options.isSkipApiSources()) {
+            selected = versions.selectedSource(binding, "EXTERNAL_API", apiId, projectId, options, RuleExternalApiConfig.class);
+            if (selected != null) {
+                var live = apiConfigMapper.selectById(apiId);
+                if (live == null || !Integer.valueOf(1).equals(live.getStatus())) throw new IllegalArgumentException("外数接口已停用");
+            }
+        }
+        return resolveSelected(projectId, apiId, selected, binding, values, options, sourceKey);
     }
 
     /**
@@ -132,6 +141,8 @@ public class ExternalApiConsumerService {
         if (frozen != null || datasourceMapper != null) {
             datasource = frozen != null ? frozen.datasource(api.getDatasourceId())
                     : options.getInvocationCache().datasource(api.getDatasourceId(), datasourceMapper::selectById);
+            if (frozen == null && datasource != null && versions != null)
+                datasource = versions.apiDatasource(api, datasource, options);
             if (datasource == null || !Integer.valueOf(1).equals(datasource.getStatus()) || !"GLOBAL".equals(datasource.getScope())
                     && !java.util.Objects.equals(projectId, datasource.getProjectId())) throw new IllegalArgumentException("外数 API 不属于当前项目可用范围");
         }

@@ -104,7 +104,7 @@ public class FieldValidationEvaluator {
     private List<Long> parseIds(String json) {
         if (json == null || json.trim().isEmpty()) return Collections.emptyList();
         try {
-            List<Long> ids = JSON.parseArray(json, Long.class);
+            List<Long> ids = ValidationBindings.ids(json);
             return ids == null ? Collections.<Long>emptyList() : ids;
         } catch (RuntimeException ignored) {
             return Collections.emptyList();

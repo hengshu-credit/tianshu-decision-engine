@@ -155,6 +155,15 @@ public class RuleTestTargetResolver {
         }
         if (source.getLockVersion() != null)
             throw new RuleGovernanceException(409, "TEST_DRAFT_STATE_CHANGED", "草稿状态已变化，请重新选择测试来源", List.of());
+        if (refreshed == null && version != null && ("BUSINESS_VERSION".equals(source.getSourceType())
+                || "LATEST".equals(source.getSourceType())) && !Objects.equals(version.getArtifactId(), revision.getArtifactId())) {
+            refreshed = new RulePublished();
+            refreshed.setDefinitionId(definitionId);
+            refreshed.setRevisionId(revisionId);
+            refreshed.setArtifactId(version.getArtifactId());
+            refreshed.setArtifactDigest(version.getArtifactDigest());
+            refreshed.setVersion(RuleVersionBindingService.businessVersion(version));
+        }
         Long artifactId = refreshed == null ? revision.getArtifactId() : refreshed.getArtifactId();
         DecisionArtifact artifact = artifactId == null ? null : artifactMapper.selectById(artifactId);
         if (refreshed != null && (artifact == null || !Objects.equals(refreshed.getArtifactDigest(), artifact.getArtifactDigest())

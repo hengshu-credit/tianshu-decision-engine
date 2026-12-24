@@ -66,6 +66,12 @@ public class ListMatchMatrix {
      */
     public MatchResult matchDetailed(List<Long> listIds, List<Object> values, String combinationMode,
                                      String matchMode, List<String> itemTypes, LocalDateTime matchTime) {
+        return matchSelected(listIds, values, combinationMode, matchMode, itemTypes, matchTime, Map.of());
+    }
+
+    public MatchResult matchSelected(List<Long> listIds, List<Object> values, String combinationMode,
+            String matchMode, List<String> itemTypes, LocalDateTime matchTime,
+            Map<Long, com.hengshucredit.rule.model.entity.RuleListLibrary> versions) {
         validateCombinationMode(combinationMode);
         if (listIds == null || listIds.isEmpty() || values == null || values.isEmpty()) {
             return new MatchResult(false, List.of());
@@ -75,7 +81,8 @@ public class ListMatchMatrix {
         }
         Map<String, Boolean> cells;
         try {
-            cells = ruleListService.matchCells(listIds, values, itemTypes, matchMode, matchTime);
+            cells = versions.isEmpty() ? ruleListService.matchCells(listIds, values, itemTypes, matchMode, matchTime)
+                    : ruleListService.matchCells(listIds, values, itemTypes, matchMode, matchTime, versions);
         } catch (com.baomidou.mybatisplus.core.exceptions.MybatisPlusException uninitializedStore) {
             cells = new java.util.LinkedHashMap<>();
             for (Long listId : listIds) {

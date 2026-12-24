@@ -1167,11 +1167,12 @@
         <template v-if="!isObjectField && form.varSource === 'API'">
           <el-form-item label="接口配置">
             <resource-picker :value="form.apiConfigId" :resources="sourceCatalog.apiOptions" placeholder="选择接口" @update:value="changeVariableApi" />
+            <source-version-fields v-model="form.sourceVersions" type="EXTERNAL_API" :ids="[form.apiConfigId]" />
             <div class="field-help">
               选择 API 后，可覆盖已开放的调用入参，并选择要提取的结果字段。
             </div>
           </el-form-item>
-          <el-form-item class="api-source-form-item" label="API 取值配置"><api-source-binding :api-id="form.apiConfigId" v-model:value="form.apiRequestOverrides" :result-path="form.apiResultPath" :expected-type="form.varType" :vars="listReferenceOptions" :functions="listFunctionOptions" @select-path="form.apiResultPath = $event" /></el-form-item>
+          <el-form-item class="api-source-form-item" label="API 取值配置"><api-source-binding :source-versions="form.sourceVersions" :api-id="form.apiConfigId" v-model:value="form.apiRequestOverrides" :result-path="form.apiResultPath" :expected-type="form.varType" :vars="listReferenceOptions" :functions="listFunctionOptions" @select-path="form.apiResultPath = $event" /></el-form-item>
           <el-form-item label="异常策略">
             <el-select v-model="form.apiExceptionStrategy" style="width: 180px">
               <el-option label="抛出异常" value="ERROR" />
@@ -1193,6 +1194,7 @@
         <template v-if="!isObjectField && form.varSource === 'DB'">
           <el-form-item label="数据库源">
             <resource-picker v-model:value="form.dbDatasourceId" :resources="sourceCatalog.databaseOptions" category="database" placeholder="选择数据库" />
+            <source-version-fields v-model="form.sourceVersions" type="DATABASE" :ids="[form.dbDatasourceId]" />
           </el-form-item>
           <el-form-item label="查询 SQL">
             <monaco-editor
@@ -1245,6 +1247,7 @@
         <template v-if="!isObjectField && form.varSource === 'SFTP'">
           <el-form-item label="SFTP 数据源">
             <resource-picker v-model:value="form.sftpDatasourceId" :resources="engineSftpOptions" category="sftp" placeholder="选择 SFTP 数据源" />
+            <source-version-fields v-model="form.sourceVersions" type="SFTP" :ids="[form.sftpDatasourceId]" />
           </el-form-item>
           <p v-if="form.sftpDatasourceId === 'ENGINE'" class="field-help">使用当前执行项目中的路径，例如 u42/contracts/report.pdf。第三方上传完成后可将此路径作为进件字段返回。</p>
           <el-form-item label="远端文件路径">
@@ -1290,6 +1293,7 @@
         <template v-if="!isObjectField && form.varSource === 'LIST'">
           <el-form-item label="名单库（多选）">
             <resource-picker v-model:value="form.listIds" :resources="sourceCatalog.listOptions" category="list" multiple placeholder="选择一个或多个名单库" />
+            <source-version-fields v-model="form.sourceVersions" type="LIST_LIBRARY" :ids="form.listIds" :resources="sourceCatalog.listOptions" />
           </el-form-item>
           <el-form-item label="待匹配内容">
             <div
@@ -1604,6 +1608,7 @@
           <template v-if="objectForm.sourceType === 'API'">
             <el-form-item label="API 配置">
               <resource-picker :value="objectForm.apiConfigId" :resources="apiConfigOptions" placeholder="选择 API 配置" @update:value="changeObjectApi" />
+              <source-version-fields v-model="objectForm.sourceVersions" type="EXTERNAL_API" :ids="[objectForm.apiConfigId]" />
             </el-form-item>
             <el-form-item label="绑定方式">
               <el-radio-group v-model="objectForm.bindingMode">
@@ -1612,13 +1617,14 @@
               </el-radio-group>
             </el-form-item>
             <el-form-item class="api-source-form-item" label="API 取值配置">
-              <api-source-binding :api-id="objectForm.apiConfigId" v-model:value="objectForm.apiRequestOverrides" :result-path="objectForm.resultPath" :vars="listReferenceOptions" :functions="listFunctionOptions" @select-path="objectForm.resultPath = $event" />
+              <api-source-binding :source-versions="objectForm.sourceVersions" :api-id="objectForm.apiConfigId" v-model:value="objectForm.apiRequestOverrides" :result-path="objectForm.resultPath" :vars="listReferenceOptions" :functions="listFunctionOptions" @select-path="objectForm.resultPath = $event" />
               <div class="field-help">整体结果模式从结果路径绑定对象；字段模式下各字段路径相对于此结果填写。</div>
             </el-form-item>
           </template>
           <template v-if="objectForm.sourceType === 'DB'">
             <el-form-item label="数据库源">
               <resource-picker v-model:value="objectForm.dbDatasourceId" :resources="dbDatasourceOptions" category="database" placeholder="选择数据库源" />
+              <source-version-fields v-model="objectForm.sourceVersions" type="DATABASE" :ids="[objectForm.dbDatasourceId]" />
             </el-form-item>
             <el-form-item label="查询 SQL">
               <monaco-editor
@@ -2257,6 +2263,8 @@ import ExternalCallTrace from '@/components/common/ExternalCallTrace.vue'
 import ApiSourceBinding from '@/components/common/ApiSourceBinding.vue'
 import ProtocolPathPicker from '@/components/common/ProtocolPathPicker.vue'
 import ResourcePicker from '@/components/common/ResourcePicker.vue'
+import SourceVersionFields from '@/components/common/SourceVersionFields.vue'
+import { withSourceVersions } from '@/utils/sourceVersions'
 import DerivedVariableEditor from './components/DerivedVariableEditor.vue'
 import { createDerivedConfig, validateDerivedConfig, derivedCurrentInputs } from '@/utils/derivedVariable'
 import { validateReadOnlyQuery } from '@/utils/sqlQuery'
@@ -2709,7 +2717,7 @@ export default {
     GovernanceResourceStatus,
     ApiSourceBinding,
     ProtocolPathPicker,
-    ResourcePicker,
+    ResourcePicker, SourceVersionFields,
     ExternalCallTrace,
     DerivedVariableEditor,
     SqlParameterEditor,
@@ -3502,6 +3510,7 @@ export default {
     },
     applySourceConfigToForm() {
       const config = this.parseJsonSafe(this.form.sourceConfig, {})
+      this.form.sourceVersions = config.sourceVersions || []
       if (this.form.varSource === 'DERIVED') {
         this.form.derivedConfig = { ...createDerivedConfig(), ...config }
       } else if (this.form.varSource === 'API') {
@@ -3583,6 +3592,7 @@ export default {
         }
         payload.sourceConfig = JSON.stringify({
           apiConfigId: payload.apiConfigId,
+          ...withSourceVersions(payload.sourceVersions, 'EXTERNAL_API', [payload.apiConfigId]),
           requestOverrides: payload.apiRequestOverrides || {},
           resultPath: payload.apiResultPath || 'body',
           forceRefresh: payload.apiForceRefresh === true,
@@ -3608,6 +3618,7 @@ export default {
         if (sqlError) { this.$message.warning(sqlError); return null }
         payload.sourceConfig = JSON.stringify({
           dbDatasourceId: payload.dbDatasourceId,
+          ...withSourceVersions(payload.sourceVersions, 'DATABASE', [payload.dbDatasourceId]),
           sql: payload.dbSql,
           params,
           resultPath: payload.dbResultPath || '',
@@ -3634,6 +3645,7 @@ export default {
         }
         payload.sourceConfig = JSON.stringify({
           ...(payload.sftpDatasourceId === 'ENGINE' ? { engineSftp: true } : { sftpDatasourceId: payload.sftpDatasourceId }),
+          ...withSourceVersions(payload.sourceVersions, 'SFTP', [payload.sftpDatasourceId]),
           remotePath: selectedPath,
           outputFormat: payload.sftpOutputFormat || 'TEXT',
           charset: payload.sftpCharset || 'UTF-8',
@@ -3672,6 +3684,7 @@ export default {
         }
         payload.sourceConfig = JSON.stringify({
           listIds: payload.listIds.slice(),
+          ...withSourceVersions(payload.sourceVersions, 'LIST_LIBRARY', payload.listIds),
           queryOperands: payload.listQueryOperands.map(cloneOperand),
           combinationMode: payload.listCombinationMode || 'ANY_FIELD_ANY_LIST',
           matchMode: payload.listMatchMode || 'IN_LIST',
@@ -3697,6 +3710,7 @@ export default {
     },
     removeSourceFormFields(payload) {
       const sourceFormFields = [
+        'sourceVersions',
         'derivedConfig',
         'apiConfigId',
         'apiRequestOverrides',
@@ -4407,6 +4421,7 @@ export default {
         objectType: obj.objectType || 'INPUT',
         sourceType: obj.sourceType || 'MANUAL',
         sourceContent: obj.sourceContent || null,
+        sourceVersions: sourceConfig.sourceVersions || [],
         apiConfigId: sourceConfig.apiConfigId || '',
         dbDatasourceId: sourceConfig.dbDatasourceId || sourceConfig.datasourceId || '',
         bindingMode: sourceConfig.bindingMode || 'OBJECT',
@@ -4470,6 +4485,7 @@ export default {
           }
           sourceContent = JSON.stringify({
             apiConfigId: this.objectForm.apiConfigId,
+          ...withSourceVersions(this.objectForm.sourceVersions, 'EXTERNAL_API', [this.objectForm.apiConfigId]),
             requestOverrides: this.objectForm.apiRequestOverrides || {},
             bindingMode: this.objectForm.bindingMode || 'OBJECT',
             resultPath: this.objectForm.resultPath || 'body',
@@ -4492,6 +4508,7 @@ export default {
           if (parameterError) { this.$message.warning(parameterError); return }
           sourceContent = JSON.stringify({
             dbDatasourceId: this.objectForm.dbDatasourceId,
+          ...withSourceVersions(this.objectForm.sourceVersions, 'DATABASE', [this.objectForm.dbDatasourceId]),
             sql: this.objectForm.sql,
             params,
             bindingMode: this.objectForm.bindingMode || 'OBJECT',
@@ -4511,6 +4528,7 @@ export default {
               ? 0
               : this.objectForm.projectId,
           }
+          delete payload.sourceVersions
           const response = await createOrUpdateDataObject(payload)
           this.openApproval(response, '数据对象变更已送审')
           this.objectDialogVisible = false

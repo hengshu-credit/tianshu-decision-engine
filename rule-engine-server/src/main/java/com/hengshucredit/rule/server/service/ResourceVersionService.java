@@ -75,6 +75,9 @@ public class ResourceVersionService {
     public RequestContext.ResourceVersionScope bind(Long projectId, Map<String, Object> values, VariableResolveOptions options) {
         VariableResolveOptions executionOptions = options == null ? VariableResolveOptions.defaults() : options;
         return RuntimeContextBridge.currentContext().bindResourceVersions(call -> {
+            if (!executionOptions.isOfflineReplay())
+                com.hengshucredit.rule.server.governance.BusinessReferencePolicy.requireBusiness(
+                        call.refType(), call.versionSource(), call.refType() + "#" + call.refId());
             Set<String> resolving = activeVersions.get();
             if (!resolving.add(call.bindingKey())) throw new IllegalArgumentException("固定版本引用存在循环：" + call.bindingKey());
             try { return resolve(call, projectId, values, executionOptions); }
@@ -366,7 +369,8 @@ public class ResourceVersionService {
             result.put("displayVersion", version.getDisplayVersion());
             result.put("versionSource", call.versionSource()); result.put("payload", payload);
         } else if (call.refType().startsWith("MODEL")) {
-            RuleModelVersion version = readPublished(() -> modelVersionMapper.selectById(call.versionId()));
+            var original = readPublished(() -> modelVersionMapper.selectById(call.versionId()));
+            RuleModelVersion version = selectedGovernedVersion == null ? original : modelVersions.businessRuntime(original);
             RuleModel model = publishedModel(version);
             checkScope(model.getScope(), model.getProjectId(), projectId);
             if ("MODEL".equals(call.refType()) ? !call.refId().equals(version.getModelId())
@@ -409,7 +413,8 @@ public class ResourceVersionService {
      */
     private JSONObject stored(ResourceVersionCall call, Long projectId, VariableResolveOptions options) {
         var runtime = options == null ? null : options.getRuntimeSnapshot();
-        JSONObject stored = runtime == null || "BUSINESS_VERSION".equals(call.versionSource()) && !runtime.isImported()
+        boolean replay = options != null && options.isOfflineReplay();
+        JSONObject stored = runtime == null || "BUSINESS_VERSION".equals(call.versionSource()) && !runtime.isImported() && !replay
                 ? snapshot(call, projectId, options == null ? null : options.getBusinessVersionHeads()) : runtime.getResourceVersions().get(call.bindingKey());
         if (stored == null) throw new IllegalArgumentException("执行制品缺少指定资源版本：" + call.bindingKey());
         stored = JSON.parseObject(stored.toJSONString());
@@ -657,6 +662,42 @@ public class ResourceVersionService {
         GovernedResourceVersion head = ResourceVersionLines.head(versionHistory(type, id), anchor);
         validateBusinessHead(head);
         return head;
+    }
+
+    public RuleExternalDatasource apiDatasource(RuleExternalApiConfig api, RuleExternalDatasource live,
+            VariableResolveOptions options) {
+        if (live == null) throw new IllegalArgumentException("外数数据源不存在");
+        var config = com.hengshucredit.rule.server.governance.SourceVersions.apiConfig(api.getExecutionConfig());
+        var selected = selectedSource(config, "EXTERNAL_DATASOURCE", api.getDatasourceId(), live.getProjectId(),
+                options, RuleExternalDatasource.class);
+        if (selected == null) return live;
+        if (!Integer.valueOf(1).equals(live.getStatus()) || !Objects.equals(live.getScope(), selected.getScope())
+                || !Objects.equals(live.getProjectId(), selected.getProjectId()))
+            throw new IllegalArgumentException("外数数据源已停用或归属变化");
+        return selected;
+    }
+
+    /** 解析来源配置的业务号。请求内固定同一修订，凭据只在服务端按该修订恢复。 */
+    public <T> T selectedSource(Map<?, ?> config, String type, Long id, Long projectId,
+            VariableResolveOptions options, Class<T> entity) {
+        Long anchor = com.hengshucredit.rule.server.governance.SourceVersions.anchor(config, type, id);
+        if (anchor == null) return null;
+        var heads = options == null ? null : options.getBusinessVersionHeads();
+        String key = "SOURCE:" + type + ":" + id + ":" + anchor;
+        var head = heads == null ? configurationVersion(type, id, anchor)
+                : heads.computeIfAbsent(key, ignored -> configurationVersion(type, id, anchor));
+        var payload = JSON.parseObject(head.getSnapshotJson());
+        if (!"EXTERNAL_API".equals(type)) checkScope(payload.getString("scope"), payload.getLong("projectId"), projectId);
+        if (head.getSecretDigest() != null && !head.getSecretDigest().isBlank()) {
+            var full = readPublished(() -> versionMapper.selectById(head.getId()));
+            if (full == null || !Objects.equals(full.getSecretDigest(), head.getSecretDigest())
+                    || !Objects.equals(full.getSnapshotDigest(), head.getSnapshotDigest()))
+                throw new IllegalArgumentException("绑定来源的审批凭据不匹配");
+            payload = (JSONObject) JSON.toJSON(secretCodec.restore(com.hengshucredit.rule.server.governance.ResourceVersionLines.snapshot(full)));
+        }
+        if (!Integer.valueOf(1).equals(payload.getInteger("status")) || !id.equals(payload.getLong("id")))
+            throw new IllegalArgumentException("来源版本未启用或身份不匹配");
+        return payload.toJavaObject(entity);
     }
 
     /**

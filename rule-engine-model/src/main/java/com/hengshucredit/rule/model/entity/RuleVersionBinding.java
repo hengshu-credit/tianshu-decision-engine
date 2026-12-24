@@ -19,6 +19,10 @@ public class RuleVersionBinding {
     private Long generation;
     /** 业务版本当前指向的不可变规则版本快照标识。 */
     private Long snapshotId;
+    /** 当前依赖投影。原始发布快照仅用于审计、回放和恢复。 */
+    private Long runtimeArtifactId;
+    private String runtimeArtifactDigest;
+    private String runtimeCompiledScript;
     /** 业务版本状态，0=不可用，1=可用。 */
     private Integer status;
     /** 记录最后更新时间。 */

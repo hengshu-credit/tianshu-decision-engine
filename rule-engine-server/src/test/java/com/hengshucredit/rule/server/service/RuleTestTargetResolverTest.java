@@ -68,6 +68,35 @@ public class RuleTestTargetResolverTest {
         assertThrows(IllegalArgumentException.class, () -> fixture.resolver.resolve(101L, source, null, null, null));
     }
 
+    @Test public void businessProjectionSurvivesLatestSwitchWithoutChangingTheAuditSnapshot() {
+        Fixture fixture = new Fixture();
+        var original = fixture.version(81L, 201L, 601L, 1);
+        var previous = fixture.revisions.get(201L);
+        fixture.addFrozen(201L, 602L, "99");
+        fixture.revisions.put(201L, previous);
+        var binding = new RuleVersionBinding();
+        binding.setId(8L); binding.setSnapshotId(81L);
+        binding.setRuntimeArtifactId(602L); binding.setRuntimeCompiledScript("99");
+        binding.setRuntimeArtifactDigest(fixture.artifacts.get(602L).getArtifactDigest());
+        var active = new RulePublished(); active.setDefinitionId(101L); active.setVersion(1);
+        active.setRevisionId(201L); active.setArtifactId(602L); active.setArtifactDigest(binding.getRuntimeArtifactDigest());
+        ReflectionTestUtils.setField(fixture.resolver, "publishedMapper", Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{com.hengshucredit.rule.server.mapper.RulePublishedMapper.class}, (proxy, method, args) -> active));
+        ReflectionTestUtils.setField(fixture.resolver, "versionBindings", new RuleVersionBindingService() {
+            @Override public RuleVersionBinding requireBusinessVersion(Long id, Integer number) { return binding; }
+            @Override public RuleDefinitionVersion resolveSnapshot(Long id, Long selected) { return executionVersion(binding, original); }
+        });
+        var source = new RuleTestExecutionSource(); source.setSourceType("LATEST");
+        assertEquals("99", fixture.resolver.resolve(101L,source,null,null,null).compiledScript());
+        active.setVersion(2); active.setRevisionId(202L); active.setArtifactId(603L);
+        assertEquals("602", fixture.resolve("BUSINESS_VERSION",8L,null).identity().getArtifactId());
+        assertEquals("99", fixture.resolve("BUSINESS_VERSION",8L,null).compiledScript());
+        assertEquals("5", fixture.resolve("VERSION",81L,null).compiledScript());
+        assertEquals(Long.valueOf(601L), original.getArtifactId());
+        binding.setRuntimeArtifactDigest("mismatch");
+        assertThrows(IllegalArgumentException.class, () -> fixture.resolve("BUSINESS_VERSION",8L,null));
+    }
+
     @Test public void draftLockClaimCannotSilentlySwitchToFrozenExecutionAfterPublication() {
         Fixture fixture = new Fixture();
         RuleGovernanceException conflict = assertThrows(RuleGovernanceException.class,

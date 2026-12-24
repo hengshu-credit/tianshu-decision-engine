@@ -102,6 +102,7 @@ public class ExternalDatasourceController {
 
     @Resource
     private RuleExternalApiConfigService apiConfigService;
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.service.ResourceVersionService sourceVersions;
 
     @Resource
     private ExternalApiInvokeService externalApiInvokeService;
@@ -250,9 +251,14 @@ public class ExternalDatasourceController {
      * @return 字段绑定契约、可用响应字段和步骤标识，未启用或旧协议时返回错误
      */
     @GetMapping("/api-config/{id:\\d+}/binding-contract")
-    public ApiResponse<Map<String, Object>> bindingContract(@PathVariable Long id) {
+    public ApiResponse<Map<String, Object>> bindingContract(@PathVariable Long id,
+            @RequestParam(required = false) Long businessVersionId) {
         RuleExternalApiConfig api = apiConfigService.getById(id);
         if (api == null || !Integer.valueOf(1).equals(api.getStatus())) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "外数 API 不存在或未启用");
+        if (businessVersionId != null) {
+            var head = sourceVersions.configurationVersion("EXTERNAL_API", id, businessVersionId);
+            api = JSON.parseObject(head.getSnapshotJson(), RuleExternalApiConfig.class);
+        }
         var specification = com.hengshucredit.rule.server.service.ExternalApiRequestPlan.specification(api);
         if (specification == null) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.PARAMETER_INVALID, "外数 API 必须使用 V2 executionConfig");
         var fields = new java.util.ArrayList<>(com.hengshucredit.rule.server.service.ExternalApiRequestPlan.fields(specification));
@@ -274,6 +280,10 @@ public class ExternalDatasourceController {
                     return metadata;
                 }).toList());
         return ApiResponse.ok(result);
+    }
+
+    public ApiResponse<Map<String, Object>> bindingContract(Long id) {
+        return bindingContract(id, null);
     }
 
     /**

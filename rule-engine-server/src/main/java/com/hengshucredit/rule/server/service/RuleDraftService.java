@@ -227,6 +227,7 @@ public class RuleDraftService {
         }
         requireLocalNamespace(definition, revision);
         ResourceCodeValidation.requireValid(ResourceCodeValidation.designer(definition.getModelType(), request.getModelJson()));
+        com.hengshucredit.rule.server.governance.BusinessReferencePolicy.checkRule(request.getModelJson());
 
         List<RuleValidationIssue> issues = new ArrayList<>();
         addReferenceDiagnostics(definition, request.getModelJson(),

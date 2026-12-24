@@ -29,6 +29,40 @@ import java.util.Set;
 @Service
 public class ModelVersionTestService {
     @Resource private ModelFileStore modelFiles;
+    @Resource private com.hengshucredit.rule.server.mapper.RuleModelVersionMapper versionMapper;
+
+    /** 保留发布原件，对业务执行使用重新校验后的依赖包。 */
+    public RuleModelVersion businessRuntime(RuleModelVersion original) {
+        if (versionMapper == null || original == null || original.getId() == null) return original;
+        var projection = com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(
+                () -> versionMapper.runtime(original.getId(), original.getModelId()));
+        if (projection == null) return original;
+        var result = new RuleModelVersion();
+        org.springframework.beans.BeanUtils.copyProperties(original, result);
+        result.setExecutionSnapshotJson(projection.getExecutionSnapshotJson());
+        result.setExecutionSnapshotDigest(projection.getExecutionSnapshotDigest());
+        return result;
+    }
+
+    /** 使用当前的已审批依赖重建指定业务版本的运行包。字段、模型文件与环境来自该版本的发布原件。 */
+    public void refreshDependencies(Long modelId, Integer business, Integer number) {
+        if (number == null) throw new IllegalArgumentException("模型业务版本缺少已发布文件记录");
+        var original = com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(
+                () -> versionMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<RuleModelVersion>()
+                        .eq(RuleModelVersion::getModelId, modelId).eq(RuleModelVersion::getVersion, number).last("FOR UPDATE")));
+        if (original == null || !business.equals(original.getDisplayVersion()) || !Integer.valueOf(1).equals(original.getStatus()))
+            throw new IllegalArgumentException("模型业务版本与运行文件不一致");
+        var model = restoreModel(original, true);
+        if (original.getModelContent() != null) model.setModelContent(original.getModelContent());
+        String json = captureForStorage(model).snapshot();
+        var candidate = new RuleModelVersion();
+        org.springframework.beans.BeanUtils.copyProperties(original, candidate);
+        candidate.setExecutionSnapshotJson(json);
+        candidate.setExecutionSnapshotDigest(Sha256Digests.text(json));
+        load(candidate, true);
+        if (versionMapper.replaceRuntime(original.getId(), modelId, number, json, candidate.getExecutionSnapshotDigest()) != 1)
+            throw new IllegalStateException("模型版本已变化，请刷新后重新提交");
+    }
     @Resource private RuleDependencyClosureService dependencyClosure;
     @Resource private ArtifactRuntimeSnapshotService runtimeSnapshots;
     @Resource private ModelExternalBindings externalBindings;

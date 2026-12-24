@@ -1,3 +1,4 @@
+import { onTestFinished } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ExternalCallTrace from '@/components/common/ExternalCallTrace.vue'
 import PreviewCodeEditor from '@/components/common/PreviewCodeEditor.vue'
@@ -52,6 +53,7 @@ describe('ExternalCallTrace', () => {
       },
     })
 
+    onTestFinished(() => wrapper.unmount())
     expect(wrapper.findAll('.external-call-trace-index').map(item => item.text())).toEqual(['1', '2'])
     expect(wrapper.text()).toContain('引用类型VARIABLE')
     expect(wrapper.text()).toContain('引用 ID0')
@@ -62,6 +64,7 @@ describe('ExternalCallTrace', () => {
 
   test('无历史阶段链时显示可解释提示，可收起和展开', async () => {
     const wrapper = mount(ExternalCallTrace, { props: { steps: [] } })
+    onTestFinished(() => wrapper.unmount())
     expect(wrapper.find('.external-call-trace-empty').text()).toContain('历史记录未保存')
     await wrapper.setProps({ steps: [{ label: '请求入参', status: 'SUCCESS', input: { id: 1 } }] })
     await wrapper.find('.external-call-trace-toggle').trigger('click')

@@ -51,6 +51,7 @@ public class ModelExternalBindings {
     private final LocalModelBindingSignature signatures;
     private final RuleVariableService variables;
     @jakarta.annotation.Resource @Lazy private ResourceVersionService resourceVersions;
+    @jakarta.annotation.Resource @Lazy private EngineFieldValidationService fieldValidation;
 
     /**
      * 初始化模型外部绑定关系所需的协作组件。
@@ -230,7 +231,13 @@ public class ModelExternalBindings {
             owner = api.getDatasourceId() == null ? null : sources.selectById(api.getDatasourceId());
             require(owner != null && enabled(owner.getStatus()) && project == scope(owner), "所选接口的数据源已停用或归属不匹配");
         }
-        var sourceRevision = approved(SOURCE, owner.getId(), project, versionId(supplied, "datasourceVersionId"));
+        Long sourceId = versionId(supplied, "datasourceVersionId");
+        if (supplied == null) {
+            var config = com.hengshucredit.rule.server.governance.SourceVersions.apiConfig(api.getExecutionConfig());
+            Long anchor = com.hengshucredit.rule.server.governance.SourceVersions.anchor(config, SOURCE, owner.getId());
+            if (anchor != null) sourceId = resourceVersions.configurationVersion(SOURCE, owner.getId(), anchor).getId();
+        }
+        var sourceRevision = approved(SOURCE, owner.getId(), project, sourceId);
         var source = sourceRevision.payload().toJavaObject(RuleExternalDatasource.class);
         require(Objects.equals(api.getDatasourceId(), source.getId()) && scope(source) == project
                 && enabled(api.getStatus()) && enabled(source.getStatus()), "历史外数资源的状态或归属不匹配");
@@ -425,7 +432,8 @@ public class ModelExternalBindings {
      */
     private static boolean enabled(Integer status) { return Integer.valueOf(1).equals(status); }
 
-    private static Set<String> requestedPaths(RuleExternalApiConfig api, RuleExternalDatasource source) {
+    private Set<String> requestedPaths(RuleExternalApiConfig api, RuleExternalDatasource source) {
+        if (fieldValidation != null) fieldValidation.validateApiConfiguration(scope(source), api);
         require("HTTP".equalsIgnoreCase(source.getProtocol())
                 && (api.getRequestMode() == null || "SYNC".equalsIgnoreCase(api.getRequestMode()))
                 && api.getRequestObjectId() == null && api.getResponseObjectId() == null, "下游模型仅支持同步 HTTP 接口及独立字段映射");
@@ -445,7 +453,7 @@ public class ModelExternalBindings {
      * @param json JSON原文
      * @param requested 调用方指定的值
      */
-    private static void inspectConfig(String json, Set<String> requested) {
+    private void inspectConfig(String json, Set<String> requested) {
         if (json == null || json.isBlank()) return;
         String text = json.trim();
         if (text.startsWith("{") || text.startsWith("[")) inspect(JSON.parse(text), requested);
@@ -457,13 +465,14 @@ public class ModelExternalBindings {
      * @param node 当前处理的节点
      * @param requested 调用方指定的值
      */
-    private static void inspect(Object node, Set<String> requested) {
+    private void inspect(Object node, Set<String> requested) {
         if (node instanceof Collection<?> list) {
             list.forEach(value -> inspect(value, requested));
         } else if (node instanceof JSONObject obj) {
             String kind = obj.getString("kind");
             if ("LITERAL".equals(kind)) return;
-            require(OperandVersion.fixedVersionId(obj) == null, "模型外数配置不支持额外的固定资源版本依赖");
+            if (kind != null && OperandVersion.fixedVersionId(obj) != null)
+                require("BUSINESS_VERSION".equals(obj.getString("versionSource")), "模型外数引用仅支持指定业务版本");
             if ("REFERENCE".equals(kind) || "PATH".equals(kind) && obj.get("refId") != null) {
                 Long id = obj.getLong("refId");
                 String type = obj.getString("refType");
@@ -474,10 +483,15 @@ public class ModelExternalBindings {
             for (var entry : obj.entrySet()) {
                 String key = entry.getKey();
                 Object value = entry.getValue();
-                if (SAMPLE_KEYS.contains(key)) continue;
-                if ("steps".equals(key) || "validationRuleIds".equals(key)) {
+                if (SAMPLE_KEYS.contains(key) || com.hengshucredit.rule.server.governance.SourceVersions.KEY.equals(key)) continue;
+                if ("validationRuleIds".equals(key)) {
+                    if (!ValidationBindings.read(value).isEmpty())
+                        require(fieldValidation != null, "模型外数的输入校验规则不可验证");
+                    continue;
+                }
+                if ("steps".equals(key)) {
                     require(value == null || value instanceof Collection<?> values && values.isEmpty(),
-                            "模型仅支持同步接口自身的请求；多步调用和输入校验规则需独立冻结：" + key);
+                            "模型仅支持同步接口自身的请求；多步调用需独立校验：" + key);
                 }
                 require(!("apiConfigId".equals(key) || "authApiConfigId".equals(key)) || value == null, "模型外数包含未冻结的关联 API");
                 if ("authApiConfig".equals(key) && value instanceof String auth) inspectConfig(auth, requested);

@@ -489,6 +489,13 @@ public class GovernanceDependencyService {
                 type = "RULE"; ownerId = selection.refId(); versionId = version.getId();
                 number = com.hengshucredit.rule.server.service.RuleVersionBindingService.businessVersion(version);
                 digest = version.getArtifactDigest();
+            } else if (SourceVersions.supports(selection.refType()) && "BUSINESS_VERSION".equals(selection.versionSource())) {
+                type = selection.refType();
+                ownerId = selection.refId();
+                var selected = resourceVersions.configurationVersion(type, ownerId, selection.versionId());
+                versionId = selected.getId();
+                number = selected.getDisplayVersion();
+                digest = Sha256Digests.text(selected.getSnapshotDigest() + ":" + java.util.Objects.toString(selected.getSecretDigest(), ""));
             } else {
                 var stored = resourceVersions.snapshot(new com.hengshucredit.rule.core.engine.ResourceVersionCall(selection.refType(),
                         selection.refId(), selection.versionId(), "", List.of(), null, null,

@@ -91,6 +91,7 @@
                 style="width: 100%"
                 @change="onDatasourceChange"
               />
+              <source-version-fields v-model="datasourceVersions" type="EXTERNAL_DATASOURCE" :ids="[form.datasourceId]" />
             </el-form-item>
           </el-col>
           <el-col :lg="12" :md="24">
@@ -1225,6 +1226,7 @@ import { pageTabState } from '@/mixins/pageTabState'
 import ResourceTestCases from '@/components/common/ResourceTestCases.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
+import SourceVersionFields from '@/components/common/SourceVersionFields.vue'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
 import { getDatasource } from '@/api/datasource'
 import { hasPermission } from '@/security/permissionState'
@@ -1414,7 +1416,7 @@ export default {
   },
   name: 'ApiDetail',
   mixins: [pageTabState('activeConfigTab', vm => [...vm.configTabs.map(t => t.name), ...vm.executionTabs.concat(vm.executionPolicyTabs).map(t => 'execution.' + t.name), 'execution.steps']), configurationDraftMixin(vm => ({ form: vm.form, apiAuthConfig: vm.apiAuthConfig, scriptVariableRows: vm.scriptVariableRows, cacheKeyRows: vm.cacheKeyRows, successConditionRoot: vm.successConditionRoot, exceptionConditionRoot: vm.exceptionConditionRoot, retryConditionRoot: vm.retryConditionRoot, tokenFailureMode: vm.tokenFailureMode, tokenFailureConditionRoot: vm.tokenFailureConditionRoot, billingConfig: vm.billingConfig, payloadCapture: vm.payloadCapture })), workspaceTabTitleMixin(vm => vm.form.apiName)],
-  components: { ResourceTestCases, DismissibleGuidance, RemoteFilterSelect,
+  components: { ResourceTestCases, DismissibleGuidance, RemoteFilterSelect, SourceVersionFields,
     ProtocolPathPicker,
     ApiRequestSampleEditor,
     ConfigLayerGuide,
@@ -1465,6 +1467,15 @@ export default {
     previewAuthDescription() {
       const labels = { NONE: '当前接口无鉴权，预览不会附加 Token Header。', BASIC: '当前接口按 Basic 鉴权配置生成 Authorization，不使用预览 Token。', BEARER: '当前接口按 Bearer 鉴权配置生成 Authorization，不使用预览 Token。', API_KEY: '当前接口按 API Key 的名称、位置和值配置发送，不使用预览 Token。', CUSTOM: '当前接口按自定义鉴权脚本和参数处理，不使用预览 Token。' }
       return labels[this.effectivePreviewAuthMode] || '当前鉴权配置将决定请求头、Query 或脚本处理方式。'
+    },
+    datasourceVersions: {
+      get() { return parseExecution(this.form.executionConfig).sourceVersions || [] },
+      set(rows) {
+        const spec = JSON.parse(this.form.executionConfig)
+        if (rows.length) spec.sourceVersions = rows
+        else delete spec.sourceVersions
+        this.form.executionConfig = JSON.stringify(spec)
+      },
     },
     executionSamples() { return this.form.executionConfig ? JSON.parse(this.form.executionConfig).samples || [] : [] },
     isCreateMode() {
@@ -1887,6 +1898,7 @@ export default {
       this.loadSavedSample()
     },
     onDatasourceChange(datasourceId) {
+      if (this.form.executionConfig && this.datasourceVersions.length) this.datasourceVersions = []
       this.loadApiPickerOptions(this.resolveDatasourceProjectId(datasourceId))
     },
     onAuthModeChange(type) {

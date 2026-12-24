@@ -10,6 +10,21 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface GovernedResourceVersionMapper
         extends BaseMapper<GovernedResourceVersion> {
+    /** 旧库接入基准没有审批单，不能借用其他申请写入外键。仅扫描缺少索引的有效业务头。 */
+    @Select("""
+            SELECT v.resource_type AS type, v.resource_id AS id, COALESCE(v.business_version, v.version_no) AS number,
+                   v.id AS snapshotId, CASE WHEN v.id=g.effective_version_id THEN 1 ELSE 0 END AS latest
+            FROM governed_resource_version v JOIN governed_resource g ON g.id=v.governed_resource_id
+            WHERE v.approval_request_id IS NULL AND v.deleted=0 AND g.effective_status='ACTIVE'
+              AND v.effective_status='ACTIVE'
+              AND NOT EXISTS (SELECT 1 FROM governance_dependency_snapshot d WHERE d.version_id=v.id)
+              AND NOT EXISTS (SELECT 1 FROM governed_resource_version n WHERE n.governed_resource_id=v.governed_resource_id
+                  AND COALESCE(n.business_version,n.version_no)=COALESCE(v.business_version,v.version_no)
+                  AND n.version_no>v.version_no)
+            ORDER BY v.id
+            """)
+    java.util.List<GovernanceDependencySnapshotMapper.ConsumerVersion> baselineHeads();
+
     /**
      * 读取类型为 PROJECT 的治理版本标识和摘要，供依赖核验。
      *

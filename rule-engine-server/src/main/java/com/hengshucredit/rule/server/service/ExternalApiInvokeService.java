@@ -137,7 +137,7 @@ public class ExternalApiInvokeService {
         Map<String, String> paths = new LinkedHashMap<>();
         JSONObject savedPaths = ExternalApiTrialContext.current().snapshot.getJSONObject("paths");
         if (savedPaths != null) savedPaths.forEach((key, value) -> paths.put(key, String.valueOf(value)));
-        ExternalApiRequestPlan plan = ExternalApiRequestPlan.prepare(selectRequestBranch(config, params), params, Map.of(), paths, invocationDatasource(config.getDatasourceId()).getAuthConfig(), linkedRequestInputs(config));
+        ExternalApiRequestPlan plan = ExternalApiRequestPlan.prepare(selectRequestBranch(config, params), params, Map.of(), paths, invocationDatasource(config).getAuthConfig(), linkedRequestInputs(config));
         validateRequestPlan(plan);
         return pending == null || pending.isEmpty()
                 ? invokePlan(plan, false, null, null)
@@ -150,6 +150,13 @@ public class ExternalApiInvokeService {
      * @param id 数据源主键
      * @return 外数数据源
      */
+    private RuleExternalDatasource invocationDatasource(RuleExternalApiConfig config) {
+        var live = invocationDatasource(config.getDatasourceId());
+        if (live == null || resourceVersions == null || FrozenExternalApiScope.invocation() != null
+                || ExternalApiTrialContext.current() != null) return live;
+        return resourceVersions.apiDatasource(config, live, null);
+    }
+
     private RuleExternalDatasource invocationDatasource(Long id) {
         ExternalApiTrialContext trial = ExternalApiTrialContext.current();
         var model = FrozenExternalApiScope.invocation();
@@ -223,7 +230,7 @@ public class ExternalApiInvokeService {
                 Map<String, Object> definition = new LinkedHashMap<>();
                 definition.put("authApiConfig", linked.getAuthApiConfig());
                 if (linked.getAuthMode() == null || "INHERIT".equals(linked.getAuthMode())) {
-                    RuleExternalDatasource source = invocationDatasource(linked.getDatasourceId());
+                    RuleExternalDatasource source = invocationDatasource(linked);
                     if (source == null) throw new IllegalArgumentException("关联数据源不存在");
                     definition.put("inherited", ExternalApiAuthConfig.inputs(source.getAuthConfig()));
                     definition.put("inheritedDefinition", source.getAuthConfig());
@@ -373,7 +380,7 @@ public class ExternalApiInvokeService {
     private Map<String, Object> invokeConfigured(RuleExternalApiConfig apiConfig, Map<String, Object> params, boolean useResponseCache) {
         try (var versions = bindResourceVersions(apiConfig, params)) {
         if (apiConfig.getExecutionConfig() != null && !apiConfig.getExecutionConfig().isBlank()) {
-            RuleExternalDatasource owner = invocationDatasource(apiConfig.getDatasourceId());
+            RuleExternalDatasource owner = invocationDatasource(apiConfig);
             Map<String, String> paths = invocationPaths(owner.getProjectId());
             ExternalApiRequestPlan plan = ExternalApiRequestPlan.prepare(
                     selectRequestBranch(apiConfig, params), params, Map.of(), paths, owner.getAuthConfig(), linkedRequestInputs(apiConfig));
@@ -393,7 +400,7 @@ public class ExternalApiInvokeService {
      */
     private com.hengshucredit.rule.core.engine.RequestContext.ResourceVersionScope bindResourceVersions(RuleExternalApiConfig api, Map<String, Object> params) {
         if (resourceVersions == null || api == null) return null;
-        RuleExternalDatasource owner = invocationDatasource(api.getDatasourceId());
+        RuleExternalDatasource owner = invocationDatasource(api);
         Long projectId = owner == null ? null : owner.getProjectId();
         Object rootProject = com.hengshucredit.rule.core.engine.RuntimeContextBridge.currentContext().rootRule().get("projectId");
         if (rootProject instanceof Number number) projectId = number.longValue();
@@ -442,8 +449,7 @@ public class ExternalApiInvokeService {
      */
     private void validateRequestPlan(ExternalApiRequestPlan plan) {
         if (fieldValidationService == null || plan == null) return;
-        RuleExternalDatasource datasource = invocationDatasource(
-                plan.config().getDatasourceId());
+        RuleExternalDatasource datasource = invocationDatasource(plan.config());
         Long projectId = datasource == null
                 || "GLOBAL".equalsIgnoreCase(datasource.getScope())
                 ? 0L : datasource.getProjectId();
@@ -464,7 +470,7 @@ public class ExternalApiInvokeService {
         context.put("input", values);
         for (Object raw : spec.getJSONArray("requestBranches")) {
             JSONObject branch = JSON.parseObject(JSON.toJSONString(raw));
-            RuleExternalDatasource owner = datasourceMapper == null ? null : invocationDatasource(source.getDatasourceId());
+            RuleExternalDatasource owner = datasourceMapper == null ? null : invocationDatasource(source);
             Map<String, String> paths = owner == null ? Map.of() : invocationPaths(owner.getProjectId());
             if (responseConditionMatches(branch.get("condition"), context, context.get("body"), paths)) {
                 RuleExternalApiConfig selected = JSON.parseObject(JSON.toJSONString(source), RuleExternalApiConfig.class);
@@ -635,7 +641,7 @@ public class ExternalApiInvokeService {
                 : (apiConfig.getTimeoutMs() == null ? 3000 : Math.max(1, apiConfig.getTimeoutMs()));
         try (AuthCapture capture = new AuthCapture();
              RequestDeadlineContext.Scope ignored = RequestDeadlineContext.limit(totalTimeoutMs)) {
-        RuleExternalDatasource datasource = invocationDatasource(apiConfig.getDatasourceId());
+        RuleExternalDatasource datasource = invocationDatasource(apiConfig);
         if (datasource == null) {
             throw new IllegalArgumentException("外数数据源不存在");
         }
@@ -960,7 +966,7 @@ public class ExternalApiInvokeService {
         if (apiConfig == null) {
             throw new IllegalArgumentException("API接口配置不能为空");
         }
-        RuleExternalDatasource datasource = datasourceMapper.selectById(apiConfig.getDatasourceId());
+        RuleExternalDatasource datasource = invocationDatasource(apiConfig);
         if (datasource == null) {
             throw new IllegalArgumentException("外数数据源不存在");
         }
@@ -1631,9 +1637,9 @@ public class ExternalApiInvokeService {
         Long linkedId = step.getLong("apiConfigId");
         RuleExternalApiConfig template = linkedId == null ? root : invocationApi(linkedId);
         if (template == null || template.getStatus() != null && template.getStatus() != 1) throw new IllegalArgumentException("步骤 API 不存在或已停用");
-        RuleExternalDatasource rootSource = invocationDatasource(root.getDatasourceId());
+        RuleExternalDatasource rootSource = invocationDatasource(root);
         RuleExternalDatasource linkedSource = java.util.Objects.equals(template.getDatasourceId(), root.getDatasourceId())
-                ? rootSource : invocationDatasource(template.getDatasourceId());
+                ? rootSource : invocationDatasource(template);
         if (linkedSource == null || linkedSource.getStatus() != null && linkedSource.getStatus() != 1
                 || !"GLOBAL".equals(linkedSource.getScope()) && !java.util.Objects.equals(linkedSource.getProjectId(), rootSource.getProjectId())) {
             throw new IllegalArgumentException("步骤 API 不属于当前可用范围");
@@ -1652,7 +1658,7 @@ public class ExternalApiInvokeService {
         if ("API".equals(step.getString("authMode")) && step.getLong("authApiConfigId") != null) {
             RuleExternalApiConfig auth = invocationApi(step.getLong("authApiConfigId"));
             if (auth == null || auth.getStatus() != null && auth.getStatus() != 1) throw new IllegalArgumentException("关联鉴权 API 不可用");
-            RuleExternalDatasource authSource = invocationDatasource(auth.getDatasourceId());
+            RuleExternalDatasource authSource = invocationDatasource(auth);
             if (authSource == null || !"GLOBAL".equals(authSource.getScope()) && !java.util.Objects.equals(authSource.getProjectId(), rootSource.getProjectId())) throw new IllegalArgumentException("鉴权 API 不属于当前可用范围");
             boolean inherit = auth.getAuthMode() == null || "INHERIT".equals(auth.getAuthMode());
             config.put("authMode", inherit ? authSource.getAuthType() : auth.getAuthMode());
@@ -5251,7 +5257,7 @@ public class ExternalApiInvokeService {
      */
     private Map<String, Object> scriptVariables(RuleExternalApiConfig config, Map<String, Object> params) {
         if (ExternalApiAuthConfig.inputs(config.getAuthApiConfig()).get("scriptVariables") == null) return Map.of();
-        RuleExternalDatasource owner = invocationDatasource(config.getDatasourceId());
+        RuleExternalDatasource owner = invocationDatasource(config);
         return ExternalApiAuthConfig.resolveVariables(config.getAuthApiConfig(), params == null ? Map.of() : params,
                 invocationPaths(owner == null ? null : owner.getProjectId()));
     }

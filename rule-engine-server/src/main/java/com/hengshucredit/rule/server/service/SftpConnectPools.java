@@ -43,6 +43,15 @@ public class SftpConnectPools implements DisposableBean {
     private final ConcurrentMap<Long, SftpPoolHolder> pools = new ConcurrentHashMap<>();
     private volatile boolean closed;
 
+    /** 仅供一次指定业务版本的读写使用，调用方负责在请求结束时销毁连接。 */
+    SftpConnectPools isolated(RuleSftpDatasource selected) {
+        if (closed || selected.getId() == null || !Integer.valueOf(1).equals(selected.getStatus()))
+            throw new IllegalArgumentException("指定的 SFTP 数据源不可用");
+        var result = new SftpConnectPools();
+        result.pools.put(selected.getId(), result.new SftpPoolHolder(result.normalized(selected)));
+        return result;
+    }
+
     /**
      * 从连接池借用通道读取远端文件。
      *

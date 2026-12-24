@@ -352,8 +352,7 @@ public class FieldValidationGovernedResourceAdapter
                 ? List.<RuleDefinitionInputField>of() : fields) {
             if (!hasText(field.getValidationRuleIds())) continue;
             try {
-                List<Long> ids = JSON.parseArray(
-                        field.getValidationRuleIds(), Long.class);
+                List<Long> ids = com.hengshucredit.rule.server.service.ValidationBindings.ids(field.getValidationRuleIds());
                 if (ids != null && ids.contains(id)) return true;
             } catch (RuntimeException invalidLegacyValue) {
                 throw new IllegalArgumentException(

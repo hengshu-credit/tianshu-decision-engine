@@ -92,7 +92,7 @@ public class DecisionArtifactService {
         return buildArtifact(revisionId, actor, prepared, returnPackageBytes, false);
     }
 
-    /** 生产规则跟随上游时重新校验并生成独立运行制品，原审批修订、制品及固定绑定不变。 */
+    /** 跟随上游重建有效业务版本，包括已退出生产但仍可指定执行的版本。 */
     @Transactional
     public DecisionArtifact rebuildPublished(Long revisionId, String actor) {
         return buildArtifact(revisionId, actor, null, false, true);
@@ -102,7 +102,7 @@ public class DecisionArtifactService {
             boolean returnPackageBytes, boolean refresh) {
         RuleRevision revision = loadRevision(revisionId);
         if (revision == null) throw new IllegalArgumentException("规则修订不存在");
-        if (refresh ? !"PUBLISHED".equals(revision.getState())
+        if (refresh ? !("PUBLISHED".equals(revision.getState()) || "OFFLINE".equals(revision.getState()))
                 : !"REVIEW".equals(revision.getState()) && !"APPROVED".equals(revision.getState())) {
             throw new IllegalStateException("仅 REVIEW 修订可生成审批制品");
         }

@@ -347,6 +347,8 @@
                     :value="item.id"
                   />
                 </el-select>
+                <source-version-fields v-model="row.validationVersions" type="FIELD_VALIDATION"
+                  :ids="row.validationRuleIdList" :resources="fieldValidationOptions" />
                 <el-button
                   v-if="row.validationOverride === 1"
                   link
@@ -1248,6 +1250,8 @@ import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { preflightDestination } from '@/utils/validationIssueLocation'
 import { pageTabState } from '@/mixins/pageTabState'
 import { declaredContentType } from '@/constants/varTypes'
+import SourceVersionFields from '@/components/common/SourceVersionFields.vue'
+import { validationIds, validationSelections, packValidations } from '@/utils/sourceVersions'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { loadPagedCatalog } from '@/utils/pagedCatalog'
 import { PLATFORM_CODES } from '@/utils/platformResponse'
@@ -1514,7 +1518,7 @@ export default {
       ElIconSetting: markRaw(ElIconSetting),
     }
   },
-  components: { DismissibleGuidance,
+  components: { DismissibleGuidance, SourceVersionFields,
     DetailVersionSelect,
     SaveRuleTestInput, ApiScenarioPanel,
     RuleLifecyclePanel,
@@ -2029,6 +2033,7 @@ export default {
         if (nextRule.inputFieldsJson) {
           nextRule.inputFieldsJson.forEach((f) => {
             f._editing = false
+            f.validationVersions = validationSelections(f.validationRuleIds)
             f.validationRuleIdList = this.parseValidationRuleIds(
               f.validationRuleIds
             )
@@ -3168,6 +3173,7 @@ export default {
         _varId: row.varId,
         missingValue: row.missingValue,
         validationRuleIdList: [...(row.validationRuleIdList || [])],
+        validationVersions: [...(row.validationVersions || [])],
         validationOverride: row.validationOverride,
       }
     },
@@ -3191,7 +3197,7 @@ export default {
       if (!this.requireEditableDraft()) return
       row['_saving'] = true
       try {
-        const validationRuleIds = row.validationRuleIdList || []
+        const validationRuleIds = packValidations(row.validationRuleIdList, row.validationVersions)
         await api.updateInputField(
           row.id,
           this.inputFieldPayload(row, 1, validationRuleIds)
@@ -3212,6 +3218,7 @@ export default {
         row['_varId'] = row._origin._varId
         row['missingValue'] = row._origin.missingValue
         row['validationRuleIdList'] = [...row._origin.validationRuleIdList]
+        row['validationVersions'] = [...(row._origin.validationVersions || [])]
         row['validationOverride'] = row._origin.validationOverride
       }
       row['_editing'] = false
@@ -3295,16 +3302,7 @@ export default {
       }
     },
     parseValidationRuleIds(value) {
-      if (Array.isArray(value)) return value.map(Number).filter(Number.isFinite)
-      if (typeof value !== 'string' || !value.trim()) return []
-      try {
-        const parsed = JSON.parse(value)
-        return Array.isArray(parsed)
-          ? parsed.map(Number).filter(Number.isFinite)
-          : []
-      } catch (e) {
-        return []
-      }
+      return validationIds(value).map(Number).filter(Number.isFinite)
     },
     selectedFieldValidations(row) {
       const ids = (row && row.validationRuleIdList) || []

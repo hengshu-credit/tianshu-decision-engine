@@ -429,6 +429,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
     public Map<String, Boolean> matchCells(List<Long> listIds, List<Object> values,
                                            List<String> itemTypes, String matchMode,
                                            LocalDateTime matchTime) {
+        return matchCells(listIds, values, itemTypes, matchMode, matchTime, Map.of());
+    }
+
+    /** 名单库配置按业务版本选取，名单明细按同一库主键与本次匹配时间查询。 */
+    public Map<String, Boolean> matchCells(List<Long> listIds, List<Object> values, List<String> itemTypes,
+            String matchMode, LocalDateTime matchTime, Map<Long, RuleListLibrary> versions) {
         List<Long> ids = listIds == null ? List.of() : listIds.stream()
                 .filter(Objects::nonNull).distinct().toList();
         List<Object> inputs = values == null ? List.of() : values;
@@ -451,7 +457,9 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         for (RuleListLibrary library : libraries) {
             if (library != null && Integer.valueOf(1).equals(library.getStatus())) {
                 requireMatchScope(library, caller);
-                activeIds.add(library.getId());
+                var selected = versions.getOrDefault(library.getId(), library);
+                requireMatchScope(selected, caller);
+                if (Integer.valueOf(1).equals(selected.getStatus())) activeIds.add(selected.getId());
             }
         }
         if (activeIds.isEmpty()) return result;

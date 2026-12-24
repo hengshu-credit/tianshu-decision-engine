@@ -2667,8 +2667,7 @@ public class RuleFieldAnalyzer {
     private String normalizeValidationRuleIds(String json) {
         if (json == null || json.trim().isEmpty()) return "[]";
         try {
-            List<Long> ids = JSON.parseArray(json, Long.class);
-            return JSON.toJSONString(ids == null ? Collections.emptyList() : new ArrayList<>(new LinkedHashSet<>(ids)));
+            return JSON.toJSONString(ValidationBindings.read(json));
         } catch (RuntimeException ignored) {
             return "[]";
         }

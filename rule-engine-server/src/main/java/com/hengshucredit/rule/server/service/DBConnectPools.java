@@ -281,7 +281,7 @@ public class DBConnectPools implements DisposableBean {
      */
     public List<Map<String, Object>> query(Long datasourceId, String sql, List<Object> params,
                                            int maxRows, int queryTimeoutSeconds) throws Exception {
-        return queryInternal(datasourceId, sql, params, maxRows, queryTimeoutSeconds, 0);
+        return queryInternal(datasourceId, sql, params, maxRows, queryTimeoutSeconds, 0, null);
     }
 
     /**
@@ -302,7 +302,16 @@ public class DBConnectPools implements DisposableBean {
         if (maxContentBytes == 0) {
             return query(datasourceId, sql, params, maxRows, queryTimeoutSeconds);
         }
-        return queryInternal(datasourceId, sql, params, maxRows, queryTimeoutSeconds, maxContentBytes);
+        return queryInternal(datasourceId, sql, params, maxRows, queryTimeoutSeconds, maxContentBytes, null);
+    }
+
+    /** 指定版本连接单次隔离，不能复用相同数据源 ID 当前生产的连接池。 */
+    public List<Map<String, Object>> querySelected(Long id, RuleDbDatasource selected, String sql,
+            List<Object> params, int maxRows, int timeout, int maxBytes) throws Exception {
+        if (selected == null) return query(id, sql, params, maxRows, timeout, maxBytes);
+        if (!id.equals(selected.getId()) || !Integer.valueOf(1).equals(selected.getStatus()))
+            throw new IllegalArgumentException("数据库版本未启用或不属于所选数据源");
+        return queryInternal(id, sql, params, maxRows, timeout, maxBytes, selected);
     }
 
     /**
@@ -320,7 +329,7 @@ public class DBConnectPools implements DisposableBean {
      */
     private List<Map<String, Object>> queryInternal(Long datasourceId, String sql, List<Object> params,
                                                     int maxRows, int queryTimeoutSeconds,
-                                                    int maxContentBytes) throws Exception {
+                                                    int maxContentBytes, RuleDbDatasource selected) throws Exception {
         DatabaseQueryOptions options = new DatabaseQueryOptions(maxRows, queryTimeoutSeconds, maxContentBytes);
         SqlQuerySupport.Analysis analysis = SqlQuerySupport.analyze(sql);
         if (!isReadOnlySelectSql(sql)) {
@@ -334,8 +343,10 @@ public class DBConnectPools implements DisposableBean {
         acquireQueryPermit();
         List<Map<String, Object>> rows = new ArrayList<>();
         long contentBytes = 0L;
+        DbPoolHolder isolated = null;
         try (QueryDeadline ignored = new QueryDeadline()) {
-            HikariDataSource dataSource = getDataSource(datasourceId);
+            if (selected != null) isolated = buildPool(selected);
+            HikariDataSource dataSource = isolated == null ? getDataSource(datasourceId) : isolated.dataSource;
             checkQueryBudget();
             try (Connection connection = dataSource.getConnection();
                  NetworkTimeoutBudget network = new NetworkTimeoutBudget(connection)) {
@@ -384,7 +395,7 @@ public class DBConnectPools implements DisposableBean {
             }
             throw failure;
         } finally {
-            queryPermits.release();
+            try { closeQuietly(isolated); } finally { queryPermits.release(); }
         }
         checkQueryBudget();
         return rows;

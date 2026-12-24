@@ -1800,8 +1800,11 @@ public class VariableSourceResolver {
             var cache = options == null ? null : options.getInvocationCache();
             RuleExternalApiConfig api = null;
             if (frozen != null) api = frozen.api(apiId);
-            else if (apiConfigMapper != null) api = cache == null ? apiConfigMapper.selectById(apiId)
-                    : cache.api(apiId, apiConfigMapper::selectById);
+            else if (apiConfigMapper != null) {
+                api = resourceVersions == null ? null : resourceVersions.selectedSource(config, "EXTERNAL_API", apiId,
+                        variable.getProjectId(), options, RuleExternalApiConfig.class);
+                if (api == null) api = cache == null ? apiConfigMapper.selectById(apiId) : cache.api(apiId, apiConfigMapper::selectById);
+            }
             if (api != null) {
                 collectApiConfigDependencies(api, paths, dependencies, cache);
                 collectApiOperandDependencies(effectiveApiInputs(ExternalApiRequestPlan.specification(api), config.get("requestOverrides")), paths, dependencies);
@@ -2817,14 +2820,16 @@ public class VariableSourceResolver {
         int maxRows = queryOptions.maxRows();
         long start = System.currentTimeMillis();
         LocalDateTime startTime = LocalDateTime.now();
-        RuleDbDatasource datasource = authorizedDatabase(datasourceId, options);
+        RuleDbDatasource live = authorizedDatabase(datasourceId, options);
+        var selected = databaseVersion(variable.getProjectId(), datasourceId, config, options);
+        RuleDbDatasource datasource = selected == null ? live : selected;
         Map<String, Object> request = buildDbLogRequest(datasource, variable, config, sql, queryParams, maxRows, startTime);
         request.put("queryTimeoutSeconds", queryOptions.queryTimeoutSeconds());
         request.put("maxContentBytes", queryOptions.maxContentBytes());
         RuntimeTraceService.ModuleTrace runtimeTrace = startRuntimeTrace(
                 "DATABASE", variable.getProjectId(), datasourceId, resolveScriptName(variable));
         try {
-            List<Map<String, Object>> rows = dbConnectPools.query(datasourceId, sql, queryParams,
+            List<Map<String, Object>> rows = dbConnectPools.querySelected(datasourceId, selected, sql, queryParams,
                     maxRows, queryOptions.queryTimeoutSeconds(), queryOptions.maxContentBytes());
             if (options.isCaptureDatabasePreview()) options.setDatabasePreviewRows(rows);
             if (options.isExplainTestValue()) options.recordSourceState("VARIABLE", variable.getId(), "ROW_COUNT", rows == null ? 0 : rows.size());
@@ -2935,30 +2940,41 @@ public class VariableSourceResolver {
         request.put("uploadEnabled", uploadEnabled);
         request.put("uploadRemotePath", hasText(uploadRemotePath) ? uploadRemotePath : null);
         request.put("uploadTimeoutMs", uploadTimeoutMs);
+        var selected = internal || resourceVersions == null ? null : resourceVersions.selectedSource(config,
+                "SFTP", datasourceId, project, options, RuleSftpDatasource.class);
+        if (selected != null) {
+            var current = sftpConnectPools.datasource(datasourceId);
+            if (!java.util.Objects.equals(selected.getScope(), current.getScope())
+                    || !java.util.Objects.equals(selected.getProjectId(), current.getProjectId()))
+                throw new IllegalArgumentException("指定 SFTP 数据源归属变化");
+        }
+        SftpConnectPools connections = selected == null ? sftpConnectPools : sftpConnectPools.isolated(selected);
+        String versionPrefix = selected == null ? "" : "business-" + com.hengshucredit.rule.server.artifact.Sha256Digests.text(
+                com.hengshucredit.rule.server.artifact.CanonicalJson.write(selected)) + ":";
         try {
             AtomicInteger actualRetryCount = new AtomicInteger();
             AtomicInteger uploadedBytes = new AtomicInteger();
             AtomicBoolean executionCacheHit = new AtomicBoolean();
             AtomicBoolean runtimeCacheHit = new AtomicBoolean();
             SftpFileCache.Lookup preliminary = sftpFileCache == null
-                    ? null : sftpFileCache.get(sftpFileCache.key(cacheNamespace, remotePath), cacheSeconds);
+                    ? null : sftpFileCache.get(sftpFileCache.key(cacheNamespace, versionPrefix + remotePath), cacheSeconds);
             SftpFileCache.LoadResult loaded;
             if (preliminary != null) {
                 loaded = new SftpFileCache.LoadResult(preliminary.content(), true, false);
             } else {
                 if (!internal) {
-                    datasource = sftpConnectPools.connectionConfig(datasourceId);
+                    datasource = connections.connectionConfig(datasourceId);
                     normalizedPath = sftpConnectPools.remotePath(remotePath, datasource);
                 }
                 request.put("remotePath", normalizedPath);
                 String resolvedPath = normalizedPath;
-                String cacheKey = sftpFileCache == null ? null : sftpFileCache.key(cacheNamespace, resolvedPath);
+                String cacheKey = sftpFileCache == null ? null : sftpFileCache.key(cacheNamespace, versionPrefix + resolvedPath);
                 String resolvedUploadPath = uploadEnabled
                         ? sftpConnectPools.remotePath(uploadRemotePath, datasource) : null;
                 RuleSftpDatasource effectiveDatasource = datasource;
                 request.put("uploadRemotePath", resolvedUploadPath);
                 // 以最终远端文件路径作为根执行键；上传型变量与只读型变量也能复用同一文件。
-                String executionKey = "SFTP_EXECUTION:" + cacheNamespace + ":" + resolvedPath;
+                String executionKey = "SFTP_EXECUTION:" + cacheNamespace + ":" + versionPrefix + resolvedPath;
                 java.util.concurrent.Callable<byte[]> loader = () -> {
                     if (sftpFileCache != null && cacheSeconds > 0) {
                         SftpFileCache.Lookup cachedBeforeUpload = sftpFileCache.get(cacheKey, cacheSeconds);
@@ -2970,14 +2986,14 @@ public class VariableSourceResolver {
                     if (uploadEnabled) {
                         byte[] source = sftpConnectPools.readFileAddress(fileAddress,
                                 effectiveDatasource.getMaxFileSizeBytes(), uploadTimeoutMs);
-                        sftpConnectPools.uploadFileWithRetry(datasourceId, resolvedUploadPath, source,
+                        connections.uploadFileWithRetry(datasourceId, resolvedUploadPath, source,
                                 retryCount, retryBackoffMs, retryBackoffMultiplier);
                         uploadedBytes.set(source.length);
                     }
                     java.util.concurrent.Callable<byte[]> read = () -> {
                         if (credentialInbox) return engineSftpFiles.readCredential(auth, inboxPath);
                         if (internal) return engineSftpFiles.readProject(project, resolvedPath);
-                        return readSftpFile(datasourceId, resolvedPath, retryCount, retryBackoffMs, retryBackoffMultiplier, actualRetryCount);
+                        return readSftpFile(connections, datasourceId, resolvedPath, retryCount, retryBackoffMs, retryBackoffMultiplier, actualRetryCount);
                     };
                     if (sftpFileCache == null) return read.call();
                     SftpFileCache.LoadResult cachedLoad = sftpFileCache.load(cacheKey, cacheSeconds, read);
@@ -3001,10 +3017,10 @@ public class VariableSourceResolver {
             String dataOrigin = sameExecutionHit ? "EXECUTION_CACHE"
                     : cacheHit ? "CACHE" : uploadEnabled ? "UPLOADED_REALTIME" : "REALTIME";
             if (sftpFileCache != null && cacheSeconds > 0 && !remotePath.equals(normalizedPath)) {
-                sftpFileCache.put(sftpFileCache.key(cacheNamespace, remotePath), content, cacheSeconds);
+                sftpFileCache.put(sftpFileCache.key(cacheNamespace, versionPrefix + remotePath), content, cacheSeconds);
             }
             if (sftpFileCache != null && cacheSeconds > 0 && sameExecutionHit) {
-                sftpFileCache.put(sftpFileCache.key(cacheNamespace, normalizedPath), content, cacheSeconds);
+                sftpFileCache.put(sftpFileCache.key(cacheNamespace, versionPrefix + normalizedPath), content, cacheSeconds);
             }
             options.recordSourceState("VARIABLE", variable.getId(), "CACHE_CONFIGURED", cacheSeconds > 0 ? "TRUE" : "FALSE");
             options.recordSourceState("VARIABLE", variable.getId(), "CACHE_STATE", cacheState);
@@ -3056,6 +3072,8 @@ public class VariableSourceResolver {
             logVariableSource("SFTP", "SFTP_VARIABLE_READ", variable, datasourceId, request,
                     failureResponse, e.getMessage(), System.currentTimeMillis() - start, runtimeTrace);
             throw e;
+        } finally {
+            if (selected != null) connections.destroy();
         }
     }
 
@@ -3083,9 +3101,9 @@ public class VariableSourceResolver {
      * @return SFTP文件的字节数组
      * @throws Exception 读取本次取值所需的数据源失败
      */
-    private byte[] readSftpFile(Long datasourceId, String path, int retryCount, long backoffMs,
+    private byte[] readSftpFile(SftpConnectPools connections, Long datasourceId, String path, int retryCount, long backoffMs,
                                 double backoffMultiplier, AtomicInteger actualRetryCount) throws Exception {
-        SftpConnectPools.ReadResult read = sftpConnectPools.readFileWithRetry(datasourceId, path,
+        SftpConnectPools.ReadResult read = connections.readFileWithRetry(datasourceId, path,
                 retryCount, backoffMs, backoffMultiplier);
         actualRetryCount.set(read.retryCount());
         return read.content();
@@ -3171,6 +3189,18 @@ public class VariableSourceResolver {
      * @return 数据库数据源
      * @throws IllegalArgumentException 数据库数据源不可用
      */
+    RuleDbDatasource databaseVersion(Long projectId, Long id, Map<?,?> config, VariableResolveOptions options) {
+        if (resourceVersions == null) return null;
+        var selected = resourceVersions.selectedSource(config, "DATABASE", id, projectId, options, RuleDbDatasource.class);
+        if (selected != null) {
+            var current = authorizedDatabase(id, options);
+            if (current == null || !Integer.valueOf(1).equals(current.getStatus()) || !java.util.Objects.equals(current.getProjectId(), selected.getProjectId())
+                    || !java.util.Objects.equals(current.getScope(), selected.getScope()))
+                throw new IllegalArgumentException("指定数据库已停用或归属变化");
+        }
+        return selected;
+    }
+
     RuleDbDatasource authorizedDatabase(Long datasourceId, VariableResolveOptions options) {
         RuleDbDatasource datasource = loadDbDatasource(datasourceId);
         var caller = options.getProjectAuthContext();
@@ -3395,8 +3425,16 @@ public class VariableSourceResolver {
         boolean hit;
         ListMatchMatrix.MatchResult matchResult;
         try {
-            matchResult = matrix.matchDetailed(listIds, queryValues, combinationMode, matchMode, itemTypes,
-                    options == null ? null : options.getListMatchTime());
+            var selected = new LinkedHashMap<Long, com.hengshucredit.rule.model.entity.RuleListLibrary>();
+            if (resourceVersions != null) for (Long id : listIds) {
+                var version = resourceVersions.selectedSource(config, "LIST_LIBRARY", id, variable.getProjectId(), options,
+                        com.hengshucredit.rule.model.entity.RuleListLibrary.class);
+                if (version != null) selected.put(id, version);
+            }
+            matchResult = selected.isEmpty() ? matrix.matchDetailed(listIds, queryValues, combinationMode, matchMode, itemTypes,
+                    options == null ? null : options.getListMatchTime())
+                    : matrix.matchSelected(listIds, queryValues, combinationMode, matchMode, itemTypes,
+                    options == null ? null : options.getListMatchTime(), selected);
             hit = matchResult.hit();
             options.recordSourceState("VARIABLE", variable.getId(), "OUTCOME", "SUCCESS");
             options.recordSourceState("VARIABLE", variable.getId(), "MATCH_STATE", hit ? "HIT" : "MISS");

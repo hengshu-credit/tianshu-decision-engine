@@ -16,7 +16,10 @@
         <el-table-column v-if="!output" label="必填" width="72"><template #default="{ row }"><el-checkbox v-model="row.required" :aria-label="'必填 ' + row.path" /></template></el-table-column>
         <el-table-column v-if="!output" label="缺失值处理" width="150"><template #default="{ row }"><el-select v-model="row.nullPolicy" aria-label="缺失值处理"><el-option label="跟随默认" value="DEFAULT" /><el-option label="不传空值" value="OMIT" /><el-option label="传 null" value="NULL" /><el-option label="传空字符串" value="EMPTY" /></el-select></template></el-table-column>
         <el-table-column v-if="!output" label="默认值" min-width="220"><template #default="{ row }"><el-input :model-value="defaultValueText(row)" :aria-label="'默认值 ' + row.path" placeholder="留空表示不转换；填写后按该内容处理" @update:model-value="setDefaultValue(row, $event)" /></template></el-table-column>
-        <el-table-column v-if="!output && validationOptions.length" label="输入校验" min-width="220" class-name="field-validation-cell"><template #default="{ row }"><el-select v-model="row.validationRuleIds" multiple clearable filterable :aria-label="'输入校验 ' + (row.path || '请求字段')" placeholder="可选"><el-option v-for="item in validationOptions" :key="item.id" :label="validationLabel(item)" :value="item.id" /></el-select></template></el-table-column>
+        <el-table-column v-if="!output && validationOptions.length" label="输入校验" min-width="220" class-name="field-validation-cell"><template #default="{ row }"><el-select :model-value="validationIds(row.validationRuleIds)" @update:model-value="row.validationRuleIds = packValidations($event, validationSelections(row.validationRuleIds))" multiple clearable filterable :aria-label="'输入校验 ' + (row.path || '请求字段')" placeholder="可选"><el-option v-for="item in validationOptions" :key="item.id" :label="validationLabel(item)" :value="item.id" /></el-select>
+          <source-version-fields type="FIELD_VALIDATION" :ids="validationIds(row.validationRuleIds)" :resources="validationOptions"
+            :model-value="validationSelections(row.validationRuleIds)" @update:model-value="row.validationRuleIds = packValidations(validationIds(row.validationRuleIds), $event)" />
+        </template></el-table-column>
         <el-table-column label="备注说明" min-width="160"><template #default="{ row }"><el-input v-model="row.remark" :aria-label="'备注说明 ' + row.path" placeholder="字段用途或取值说明" /></template></el-table-column>
         <el-table-column label="操作" :width="operationColumnWidth(['删除'])"><template #default="{ row }"><el-button link type="danger" @click="remove(row.id)">删除</el-button></template></el-table-column>
       </el-table>
@@ -28,13 +31,15 @@
 </template>
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
+import SourceVersionFields from '@/components/common/SourceVersionFields.vue'
+import { validationIds, validationSelections, packValidations } from '@/utils/sourceVersions'
 import ApiValueEditor from './ApiValueEditor.vue'
 import ProtocolPathPicker from './ProtocolPathPicker.vue'
 import { newApiField, API_MODULE_FIELDS } from '@/utils/apiExecution'
 import { API_REQUEST_POSITIONS, API_BODY_FORMATS, requestFieldPosition, requestFieldFormat } from '@/utils/apiRequestFields'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 export default {
-  components: { ApiValueEditor, ProtocolPathPicker },
+  components: { ApiValueEditor, ProtocolPathPicker, SourceVersionFields },
   props: { fields: { type: Array, required: true }, paths: { type: Array, default: () => [] }, output: Boolean, allowOverrides: { type: Boolean, default: true }, vars: { type: Array, default: () => [] }, functions: { type: Array, default: () => [] }, modules: { type: Array, default: () => API_MODULE_FIELDS }, validationOptions: { type: Array, default: () => [] } },
   emits: ['update:fields'],
   data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, positions: API_REQUEST_POSITIONS, bodyFormats: API_BODY_FORMATS, query: '', page: 1 }),
@@ -43,6 +48,7 @@ export default {
     visibleFields() { return this.filteredFields.slice((this.page - 1) * this.tablePageSize, this.page * this.tablePageSize) },
   },
   methods: {
+    validationIds, validationSelections, packValidations,
     fieldPaths(row) { return this.paths.filter(path => !path.location || path.location === row.location) },
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     requestFieldPosition, requestFieldFormat,

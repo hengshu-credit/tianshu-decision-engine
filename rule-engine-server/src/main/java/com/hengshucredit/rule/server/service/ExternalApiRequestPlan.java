@@ -442,7 +442,10 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
                 boolean protocol = "$".equals(path) || path.matches("(?:request|response|authentication|steps|callbacks|status|body|headers|rawBody)(?:[.\\[].+)?|input\\.__apiFields\\..+|httpStatus|callId|costTimeMs|errorMessage|success");
                 if (!protocol) throw new IllegalArgumentException("引擎字段必须通过稳定 ID 引用: " + path);
             }
-            raw.values().forEach(item -> validateReferences(item, context, paths));
+            raw.forEach((key, item) -> {
+                if (!"sourceVersions".equals(key) && !"validationRuleIds".equals(key))
+                    validateReferences(item, context, paths);
+            });
         } else if (value instanceof Iterable<?> list) {
             list.forEach(item -> validateReferences(item, context, paths));
         }

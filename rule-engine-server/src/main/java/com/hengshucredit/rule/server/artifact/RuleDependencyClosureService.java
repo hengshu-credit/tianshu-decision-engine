@@ -890,8 +890,12 @@ public class RuleDependencyClosureService {
      * @param dependencies 按组件标识去重的依赖集合
      * @param issues 收集引用错误和警告的列表
      */
-    private void addFrozenModelVersion(RuleModelVersion version, String path,
+    @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy
+    private com.hengshucredit.rule.server.service.ModelVersionTestService modelRuntimes;
+
+    private void addFrozenModelVersion(RuleModelVersion original, String path,
             Map<String, ArtifactDependency> dependencies, List<RuleValidationIssue> issues) {
+        RuleModelVersion version = modelRuntimes == null ? original : modelRuntimes.businessRuntime(original);
         try {
             Map<String, Object> snapshot = ModelFileStore.checkedSnapshot(modelFiles, version.getExecutionSnapshotJson(), version.getExecutionSnapshotDigest());
             if (!(snapshot.get("model") instanceof Map<?, ?> model)

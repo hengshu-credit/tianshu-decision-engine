@@ -17,4 +17,18 @@ public interface RuleModelVersionMapper extends BaseMapper<RuleModelVersion> {
      */
     @Select("SELECT MAX(COALESCE(business_version, version)) FROM rule_model_version WHERE model_id=#{modelId}")
     Integer maxBusinessVersion(@Param("modelId") Long modelId);
+
+    /** 运行配置独立读取，不经版本列表或历史导出返回。 */
+    @Select("""
+            SELECT runtime_snapshot_json AS execution_snapshot_json, runtime_snapshot_digest AS execution_snapshot_digest
+            FROM rule_model_version WHERE id=#{id} AND model_id=#{modelId} AND runtime_snapshot_json IS NOT NULL
+            """)
+    RuleModelVersion runtime(@Param("id") Long id, @Param("modelId") Long modelId);
+
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE rule_model_version SET runtime_snapshot_json=#{json}, runtime_snapshot_digest=#{digest}
+            WHERE id=#{id} AND model_id=#{modelId} AND version=#{number} AND status=1
+            """)
+    int replaceRuntime(@Param("id") Long id, @Param("modelId") Long modelId, @Param("number") Integer number,
+                       @Param("json") String json, @Param("digest") String digest);
 }

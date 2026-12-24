@@ -32,7 +32,7 @@ import { metadataResponse } from '@/utils/metadataResponse'
 import { requestFieldPosition, requestFieldFormat, requestFieldContent } from '@/utils/apiRequestFields'
 export default {
   components: { ApiValueEditor, ProtocolPathPicker },
-  props: { apiId: { type: [String, Number], default: '' }, value: { type: Object, default: () => ({}) }, resultPath: { type: String, default: '' }, expectedType: { type: String, default: '' }, vars: { type: Array, default: () => [] }, functions: { type: Array, default: () => [] } },
+  props: { sourceVersions: { type: Array, default: () => [] }, apiId: { type: [String, Number], default: '' }, value: { type: Object, default: () => ({}) }, resultPath: { type: String, default: '' }, expectedType: { type: String, default: '' }, vars: { type: Array, default: () => [] }, functions: { type: Array, default: () => [] } },
   emits: ['update:value', 'select-path'],
   data: () => ({ fields: [], error: '', modules: [], apiName: '', loading: false, requestNumber: 0 }),
   computed: {
@@ -40,7 +40,10 @@ export default {
     invalidKeys() { return this.loading || this.error ? [] : Object.keys(this.activeValue).filter(id => !this.fields.some(field => String(field.id) === id && field.overridable)) },
     apiLink() { const router = '$router' in this ? this.$router : null; return router?.resolve?.({ name: 'ApiDetail', params: { id: this.apiId } })?.href || `#/datasource/api/${this.apiId}` },
   },
-  watch: { apiId: { immediate: true, handler() { this.loadContract() } } },
+  watch: {
+    apiId: { immediate: true, handler() { this.loadContract() } },
+    sourceVersions() { this.loadContract() },
+  },
   beforeUnmount() { this.requestNumber++ },
   methods: {
     requestFieldPosition, requestFieldFormat, requestFieldContent,
@@ -49,7 +52,9 @@ export default {
       this.fields = []; this.modules = []; this.error = ''; this.apiName = ''; this.loading = !!id
       if (!id) return
       try {
-        const response = await request.get(`/rule/datasource/api-config/${id}/binding-contract`, metadataResponse)
+        const selected = this.sourceVersions?.find(choice => choice.refType === 'EXTERNAL_API' && String(choice.refId) === String(id))
+        const response = await request.get(`/rule/datasource/api-config/${id}/binding-contract`, selected
+          ? { ...metadataResponse, params: { businessVersionId: selected.versionId } } : metadataResponse)
         if (sequence !== this.requestNumber) return
         const contract = response.data || {}
         this.apiName = contract.apiName || contract.apiCode || ''

@@ -335,7 +335,9 @@ public class DataObjectSourceResolver {
             if (sql == null) throw new IllegalArgumentException("数据对象数据库来源缺少查询 SQL");
             List<Map<String, Object>> rows;
             try {
-                rows = dbConnectPools.query(datasourceId, sql, params,
+                var selected = variableSourceResolver == null ? null
+                        : variableSourceResolver.databaseVersion(projectId, datasourceId, owner.config, options);
+                rows = dbConnectPools.querySelected(datasourceId, selected, sql, params,
                         queryOptions.maxRows(), queryOptions.queryTimeoutSeconds(), queryOptions.maxContentBytes());
             } catch (Exception e) {
                 throw new IllegalStateException("数据对象数据库查询失败：" + e.getMessage(), e);

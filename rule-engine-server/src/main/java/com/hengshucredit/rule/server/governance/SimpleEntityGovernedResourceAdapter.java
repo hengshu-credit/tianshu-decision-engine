@@ -260,7 +260,9 @@ public class SimpleEntityGovernedResourceAdapter<T>
             @SuppressWarnings("unchecked")
             Map<String, Object> map = (Map<String, Object>) rawMap;
             if ("LITERAL".equals(map.get("kind"))) return;
+            SourceVersions.validate(map);
             for (Map.Entry<String, Object> entry : map.entrySet()) {
+                if (SourceVersions.KEY.equals(entry.getKey())) continue;
                 if (BUSINESS_VALUE_KEYS.contains(entry.getKey())) {
                     if (ExternalApiExecutionConfig.isRequestFieldDefault(entry.getKey(), path, map))
                         ExternalApiExecutionConfig.visitDefaultOperands(entry.getValue(), path + "." + entry.getKey(),
@@ -275,7 +277,8 @@ public class SimpleEntityGovernedResourceAdapter<T>
                 if ("sourceVarId".equals(entry.getKey()) && path.contains(".openApiConfigJson") && path.contains(".responseMappings["))
                     targetType = refType(map.get("sourceRefType"));
                 if (targetType != null && id != null && id > 0) {
-                    DependencyVersionSelection selection = DependencyVersionSelection.forReference(entry.getKey(), map, id);
+                    DependencyVersionSelection selection = SourceVersions.selection(map, targetType, id);
+                    if (selection == null) selection = DependencyVersionSelection.forReference(entry.getKey(), map, id);
                     if (selection != null) targetType = "CONSTANT".equals(selection.refType()) ? "VARIABLE" : selection.refType();
                     dependencies.add(new ResourceDependencyRef(
                             "DATA_OBJECT_ROOT".equals(targetType) ? "DATA_OBJECT" : targetType, id, targetType,
@@ -296,6 +299,17 @@ public class SimpleEntityGovernedResourceAdapter<T>
                                 path + "." + entry.getKey() + reference.getPath().substring("$.script".length()), "REFERENCES", true, selection));
                     }
                 }
+                if ("inputValidationConfig".equals(entry.getKey()) && entry.getValue() != null) {
+                    Object bindings = entry.getValue();
+                    if (bindings instanceof String text && text.stripLeading().startsWith("{")) bindings = JSON.parseObject(text);
+                    if (bindings instanceof Map<?,?> values) for (var binding : values.entrySet()) {
+                        for (var item : com.hengshucredit.rule.server.service.ValidationBindings.read(binding.getValue())) {
+                            if (!(item instanceof Map<?,?>)) dependencies.add(new ResourceDependencyRef(
+                                    "FIELD_VALIDATION", SourceVersions.positiveId(item), "FIELD_VALIDATION",
+                                    path + ".inputValidationConfig." + binding.getKey(), "REFERENCES", true));
+                        }
+                    }
+                }
                 Object referenceIds = entry.getValue();
                 if (targetType != null && referenceIds instanceof String text && text.stripLeading().startsWith("[")) {
                     referenceIds = JSON.parseArray(text);
@@ -308,7 +322,7 @@ public class SimpleEntityGovernedResourceAdapter<T>
                                     "DATA_OBJECT_ROOT".equals(targetType) ? "DATA_OBJECT" : targetType, itemId, targetType,
                                     path + "." + entry.getKey()
                                             + "[" + index + "]",
-                                    "REFERENCES", true));
+                                    "REFERENCES", true, SourceVersions.selection(map, targetType, itemId)));
                         }
                     }
                 }

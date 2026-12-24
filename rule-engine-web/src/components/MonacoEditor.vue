@@ -193,7 +193,9 @@ export default {
     renderReferences() { this.queueReferenceDecorations() },
   },
   async mounted() {
-    window.addEventListener(
+    // 卸载可能发生在原窗口已销毁之后，始终从注册时的事件目标解绑。
+    this.themeEventTarget = window
+    this.themeEventTarget.addEventListener(
       'tianshu-theme-change',
       this.handleGlobalThemeChange
     )
@@ -273,10 +275,11 @@ export default {
   beforeUnmount() {
     this.loadController?.abort()
     this.cancelReferenceDecorations()
-    window.removeEventListener(
+    this.themeEventTarget?.removeEventListener(
       'tianshu-theme-change',
       this.handleGlobalThemeChange
     )
+    this.themeEventTarget = null
     if (this.editor) {
       this.clearReferenceDecorations()
       this.editor.dispose()

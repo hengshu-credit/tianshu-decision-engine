@@ -1806,7 +1806,7 @@ public class RuleModelService {
         if (resourceVersions != null) resourceVersions.assertNativeVersionAvailable("MODEL", modelId, snapshot.getBusinessVersion(), snapshot.getId());
         RuleModel model = modelMapper.selectOne(withoutModelContent().eq(RuleModel::getId, modelId));
         if (model == null || Integer.valueOf(-1).equals(model.getStatus())) throw new IllegalArgumentException("模型已删除，不能执行其历史版本");
-        return snapshot;
+        return modelVersionTests.businessRuntime(snapshot);
     }
 
     /**

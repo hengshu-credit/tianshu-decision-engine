@@ -118,6 +118,9 @@ public class RuleVersionBindingService {
         snapshot.setRevisionId(revision.getId()); snapshot.setArtifactId(revision.getArtifactId());
         insertSnapshot(snapshot);
         binding.setSnapshotId(snapshot.getId()); binding.setGeneration(previousGeneration + 1);
+        binding.setRuntimeArtifactId(null);
+        binding.setRuntimeArtifactDigest(null);
+        binding.setRuntimeCompiledScript(null);
         binding.setStatus(1); binding.setUpdateTime(LocalDateTime.now()); updateBinding(binding, previousGeneration);
         return binding;
     }
@@ -199,10 +202,43 @@ public class RuleVersionBindingService {
      * @return 当前代次对应的发布记录
      */
     private RuleDefinitionVersion resolveSnapshot(RuleVersionBinding binding) {
+        return executionVersion(binding, originalVersion(binding));
+    }
+
+    RuleDefinitionVersion originalVersion(RuleVersionBinding binding) {
         RuleDefinitionVersion snapshot = readPublished(() -> versionMapper.selectById(binding.getSnapshotId()));
         if (snapshot == null || !binding.getDefinitionId().equals(snapshot.getDefinitionId()))
             throw new IllegalStateException("指定版本快照缺失");
         return snapshot;
+    }
+
+    /** 业务执行读取联动后的投影。不能改写 MyBatis 事务缓存中的历史对象。 */
+    static RuleDefinitionVersion executionVersion(RuleVersionBinding binding, RuleDefinitionVersion original) {
+        if (binding.getRuntimeArtifactId() == null) return original;
+        if (!Objects.equals(binding.getSnapshotId(), original.getId()) || binding.getRuntimeArtifactDigest() == null
+                || binding.getRuntimeCompiledScript() == null || binding.getRuntimeCompiledScript().isBlank())
+            throw new IllegalStateException("规则业务版本运行制品不完整");
+        var current = new RuleDefinitionVersion();
+        org.springframework.beans.BeanUtils.copyProperties(original, current);
+        current.setArtifactId(binding.getRuntimeArtifactId());
+        current.setArtifactDigest(binding.getRuntimeArtifactDigest());
+        current.setCompiledScript(binding.getRuntimeCompiledScript());
+        return current;
+    }
+
+    /** 仅更新当前代次的运行指向，不追加用户发布记录。 */
+    void installRuntime(RuleVersionBinding binding, Long artifactId, String digest, String script) {
+        if (artifactId == null || digest == null || script == null || script.isBlank())
+            throw new IllegalArgumentException("规则运行制品不完整");
+        if (bindingMapper.update(null, new LambdaUpdateWrapper<RuleVersionBinding>()
+                .eq(RuleVersionBinding::getId, binding.getId()).eq(RuleVersionBinding::getDefinitionId, binding.getDefinitionId())
+                .eq(RuleVersionBinding::getGeneration, binding.getGeneration())
+                .eq(RuleVersionBinding::getSnapshotId, binding.getSnapshotId()).eq(RuleVersionBinding::getStatus, 1)
+                .set(RuleVersionBinding::getRuntimeArtifactId, artifactId)
+                .set(RuleVersionBinding::getRuntimeArtifactDigest, digest)
+                .set(RuleVersionBinding::getRuntimeCompiledScript, script)
+                .set(RuleVersionBinding::getUpdateTime, LocalDateTime.now())) != 1)
+            throw new IllegalStateException("规则业务版本已变化，请刷新后重新发布");
     }
 
     /**
@@ -285,6 +321,7 @@ public class RuleVersionBindingService {
         for (RuleVersionBinding binding : readPublished(() -> bindings(definitionId))) {
             RuleDefinitionVersion snapshot = snapshots.get(binding.getSnapshotId());
             if (snapshot == null || !Integer.valueOf(1).equals(binding.getStatus())) continue;
+            snapshot = executionVersion(binding, snapshot);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", snapshot.getId()); row.put("version", binding.getVersionNo());
             row.put("latest", production != null && Objects.equals(production.getVersion(), binding.getVersionNo())
@@ -344,6 +381,8 @@ public class RuleVersionBindingService {
         if (bindingMapper.update(null, new LambdaUpdateWrapper<RuleVersionBinding>()
                 .eq(RuleVersionBinding::getId, binding.getId()).eq(RuleVersionBinding::getGeneration, previousGeneration)
                 .set(RuleVersionBinding::getGeneration, binding.getGeneration()).set(RuleVersionBinding::getSnapshotId, binding.getSnapshotId())
+                .set(RuleVersionBinding::getRuntimeArtifactId, null).set(RuleVersionBinding::getRuntimeArtifactDigest, null)
+                .set(RuleVersionBinding::getRuntimeCompiledScript, null)
                 .set(RuleVersionBinding::getStatus, binding.getStatus()).set(RuleVersionBinding::getUpdateTime, binding.getUpdateTime())) != 1)
             throw new IllegalStateException("规则版本已被其他发布修改");
     }

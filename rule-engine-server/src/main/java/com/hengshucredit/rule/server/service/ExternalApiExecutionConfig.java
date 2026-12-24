@@ -106,7 +106,8 @@ public final class ExternalApiExecutionConfig {
             }
             value.forEach((key, child) -> {
                 if ("authApiConfig".equals(key) && child instanceof String text) ExternalApiAuthConfig.validate(text, paths);
-                else if (!Set.of("sample", "samples", "requestSample", "responseSample").contains(key)) bindReferences(child, paths);
+                else if (!Set.of("sample", "samples", "requestSample", "responseSample",
+                        "sourceVersions", "validationRuleIds").contains(key)) bindReferences(child, paths);
             });
         } else if (node instanceof Iterable<?> list) list.forEach(child -> bindReferences(child, paths));
     }

@@ -27,6 +27,7 @@ public class LatestDependencyService {
     @Resource @Lazy private GovernanceDependencyService preflight;
     @Resource @Lazy private RuleLifecycleService rules;
     @Resource @Lazy private ModelExternalBindings modelApis;
+    @Resource @Lazy private com.hengshucredit.rule.server.service.ModelVersionTestService modelVersions;
 
     private record Key(String type, Long id, Integer number) {
         static Key of(ConsumerVersion version) { return new Key(version.type(), version.id(), version.number()); }
@@ -54,6 +55,7 @@ public class LatestDependencyService {
         var report = preflight.preflight(type, id, adapter.collectDependencies(snapshot), List.of());
         checkCycles(consumers, report);
         checkContract(type, adapter.loadEffective(id), snapshot);
+        consumers.forEach(this::validateConsumer);
         if ("EXTERNAL_API".equals(type)) checkModelApis(consumers, id, null, true, snapshot);
     }
 
@@ -138,9 +140,13 @@ public class LatestDependencyService {
     private void refreshConsumers(String type, Long id, Integer number, boolean latest, String actor) {
         for (var consumer : orderedConsumers(type, id, number, latest)) {
             validateConsumer(consumer);
+            if ("MODEL".equals(consumer.type())) {
+                var model = JSON.parseObject(consumerVersion(consumer).getSnapshotJson(), RuleModel.class);
+                modelVersions.refreshDependencies(consumer.id(), consumer.number(), model.getPublishedVersion());
+            }
             if ("RULE".equals(consumer.type())) {
                 if (consumer.latest()) rules.refreshLatest(consumer.id(), consumer.number(), actor, false);
-                else rules.validateBoundDependencies(consumer.id(), consumer.number());
+                else rules.refreshBoundDependencies(consumer.id(), consumer.number(), actor);
             }
         }
     }
@@ -201,16 +207,44 @@ public class LatestDependencyService {
     private GovernancePreflightReport validateConsumer(ConsumerVersion consumer) {
         var adapter = adapters.require(consumer.type());
         var snapshot = ResourceVersionLines.snapshot(consumerVersion(consumer));
-        var report = preflight.preflight(consumer.type(), consumer.id(), adapter.collectDependencies(snapshot), adapter.validate(snapshot, "UPDATE"));
+        var report = preflight.preflight(consumer.type(), consumer.id(), BusinessReferencePolicy.check(adapter.collectDependencies(snapshot)), adapter.validate(snapshot, "UPDATE"));
         if (!report.valid()) throw new IllegalArgumentException("下游 " + label(consumer) + " 校验失败：" + report.errors().get(0).message());
         return report;
     }
 
     private String label(ConsumerVersion row) { return row.type() + " #" + row.id() + " v" + row.number(); }
 
+    /** 为没有审批单的接入基准补充反向依赖，尤其是接口自动生成的计费配置。 */
+    private Map<Key, List<ConsumerVersion>> baselineConsumers() {
+        var result = new LinkedHashMap<Key, List<ConsumerVersion>>();
+        if (versions == null || adapters == null) return result;
+        for (var baseline : versions.baselineHeads()) {
+            if (!ResourceVersionLines.canSelectLatest(baseline.type())) continue;
+            var adapter = adapters.require(baseline.type());
+            var snapshot = ResourceVersionLines.snapshot(consumerVersion(baseline));
+            for (var ref : adapter.collectDependencies(snapshot)) {
+                Integer number = null;
+                var selected = ref.versionSelection();
+                if (selected != null) {
+                    if (!"RULE_BINDING".equals(selected.versionSource()) && !"BUSINESS_VERSION".equals(selected.versionSource())) continue;
+                    var report = preflight.preflight(baseline.type(), baseline.id(), List.of(ref), List.of());
+                    if (!report.valid() || report.dependencies().isEmpty()) continue;
+                    var actual = report.dependencies().get(0);
+                    result.computeIfAbsent(new Key(actual.targetResourceType(), actual.targetResourceId(), actual.targetVersionNo()),
+                            unused -> new ArrayList<>()).add(baseline);
+                } else {
+                    result.computeIfAbsent(new Key(ref.targetResourceType(), ref.targetResourceId(), number),
+                            unused -> new ArrayList<>()).add(baseline);
+                }
+            }
+        }
+        return result;
+    }
+
     /** 按资源类型、主键和业务号去重，汇合路径只刷新一次。根节点业务号为空表示只移动最新版指针。 */
     List<ConsumerVersion> orderedConsumers(String type, Long id, Integer number, boolean latest) {
         Key root = new Key(type, id, number);
+        var baselines = baselineConsumers();
         Map<Key, ConsumerVersion> resources = new LinkedHashMap<>();
         Map<Key, Set<Key>> edges = new LinkedHashMap<>();
         Map<Key, Integer> pending = new HashMap<>();
@@ -221,7 +255,10 @@ public class LatestDependencyService {
             var children = new LinkedHashSet<Key>();
             edges.put(key, children);
             boolean includeLatest = key.equals(root) ? latest : resources.get(key).latest();
-            for (var consumer : dependencies.consumers(key.type(), key.id(), key.number(), includeLatest)) {
+            var dependents = new ArrayList<>(dependencies.consumers(key.type(), key.id(), key.number(), includeLatest));
+            if (includeLatest) dependents.addAll(baselines.getOrDefault(new Key(key.type(), key.id(), null), List.of()));
+            if (key.number() != null) dependents.addAll(baselines.getOrDefault(key, List.of()));
+            for (var consumer : dependents) {
                 var child = Key.of(consumer);
                 if (child.equals(root) || number == null && consumer.latest() && type.equals(child.type()) && id.equals(child.id()))
                     throw new IllegalArgumentException("业务版本存在循环引用：" + label(consumer));

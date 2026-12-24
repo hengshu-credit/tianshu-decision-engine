@@ -518,6 +518,9 @@
                   :value="item.id"
                 />
               </el-select>
+              <source-version-fields :model-value="inputValidationVersions(row)" type="FIELD_VALIDATION"
+                :ids="inputValidationIds(row)" :resources="fieldValidationOptions" :disabled="versionLocked"
+                @update:model-value="setInputValidationIds(row, inputValidationIds(row), $event)" />
             </template>
           </el-table-column>
         </el-table>
@@ -799,6 +802,8 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
+import SourceVersionFields from '@/components/common/SourceVersionFields.vue'
+import { validationIds, validationSelections, packValidations } from '@/utils/sourceVersions'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
 import OperandValueDisplay from '@/components/common/OperandValueDisplay.vue'
@@ -924,7 +929,7 @@ export default {
     }
   },
   name: 'ExperimentDetail',
-  components: { GuidanceGroup,
+  components: { GuidanceGroup, SourceVersionFields,
     DetailVersionSelect, OperandValueDisplay, RuleDesignerActionBar, DesignerTestDialog,
     ConditionGroupEditor,
     OperandPicker,
@@ -1379,14 +1384,17 @@ export default {
     },
     inputValidationIds(field) {
       const value = (this.detailVersion?.validations || this.inputValidationConfigMap)[this.inputValidationKey(field)]
-      return Array.isArray(value) ? value : []
+      return validationIds(value)
     },
-    setInputValidationIds(field, ids) {
+    inputValidationVersions(field) {
+      return validationSelections((this.detailVersion?.validations || this.inputValidationConfigMap)[this.inputValidationKey(field)])
+    },
+    setInputValidationIds(field, ids, selections = this.inputValidationVersions(field)) {
       if (this.versionLocked) return
       const key = this.inputValidationKey(field)
       const values = Array.isArray(ids) ? ids : []
       const validations = this.detailVersion?.validations || this.inputValidationConfigMap
-      if (values.length) validations[key] = values
+      if (values.length) validations[key] = packValidations(values, selections)
       else delete validations[key]
     },
     fieldValidationLabel(item) {
@@ -1396,7 +1404,7 @@ export default {
       const result = {}
       this.experimentInputFields.forEach(field => {
         const ids = this.inputValidationIds(field)
-        if (ids.length) result[this.inputValidationKey(field)] = ids
+        if (ids.length) result[this.inputValidationKey(field)] = packValidations(ids, this.inputValidationVersions(field))
       })
       return result
     },

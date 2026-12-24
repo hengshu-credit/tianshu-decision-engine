@@ -1464,13 +1464,13 @@ public class RuleLifecycleService {
         version.setPublishBy(actor);
         version.setPublishTime(LocalDateTime.now());
         com.hengshucredit.rule.model.entity.RuleVersionBinding binding = versionBindingService.activate(revision, version);
-        writePublication(definition, revision, artifact, projection, binding, actor, false);
+        writePublication(definition, revision, artifact, projection, binding, actor, null);
     }
 
     /** 复查指定生产版本的调用图及契约，固定引用仍解析原绑定。 */
     public void checkLatestSelection(Long definitionId, Integer businessVersion) {
         var binding = versionBindingService.requireBusinessVersion(definitionId, businessVersion);
-        var target = versionBindingService.resolveSnapshot(definitionId, binding.getId());
+        var target = versionBindingService.originalVersion(binding);
         RuleRevision revision = getRevision(definitionId, target.getRevisionId());
         if (!("PUBLISHED".equals(revision.getState()) || "OFFLINE".equals(revision.getState()))
                 || target.getArtifactId() == null || !target.getArtifactId().equals(revision.getArtifactId()))
@@ -1498,6 +1498,20 @@ public class RuleLifecycleService {
             throw new IllegalArgumentException("上游变更会破坏下游规则 #" + definitionId + " v" + businessVersion + " 的字段契约");
     }
 
+    /** 联动更新非生产业务号。必须仍由同一个有效绑定指向这份不可变的审批修订。 */
+    @Transactional
+    public void refreshBoundDependencies(Long definitionId, Integer number, String actor) {
+        lockDefinition(definitionId);
+        var binding = versionBindingService.requireBusinessVersion(definitionId, number);
+        if (!Integer.valueOf(1).equals(binding.getStatus())) throw new IllegalArgumentException("下游规则业务版本已停用");
+        var original = versionBindingService.originalVersion(binding);
+        var revision = getRevision(definitionId, original.getRevisionId());
+        if (!Objects.equals(original.getArtifactId(), revision.getArtifactId()) || original.getArtifactId() == null)
+            throw new IllegalArgumentException("下游规则缺少原始审批制品");
+        validateBoundDependencies(definitionId, number);
+        rebuildRuntime(loadDefinition(definitionId), revision, binding, actor, false);
+    }
+
     /** 在治理事务内更新当前运行制品及 SDK 推送，不为固定绑定生成新代次。 */
     @Transactional
     public void refreshLatest(Long definitionId, Integer businessVersion, String actor, boolean switching) {
@@ -1519,17 +1533,33 @@ public class RuleLifecycleService {
                 insertEvent(event(revision, "SET_LATEST", "OFFLINE", "PUBLISHED", "切换生产最新版"));
             }
         }
-        RuleDefinition definition = loadDefinition(definitionId);
+        if (switching && !Objects.equals(previous.getId(), revision.getId())) {
+            // 兼容升级前只将重建制品写入生产表的版本。移动指针前保留该业务号的有效制品。
+            var old = publishedMapper.selectOne(new LambdaQueryWrapper<RulePublished>()
+                    .eq(RulePublished::getDefinitionId, definitionId).eq(RulePublished::getStatus, 1));
+            if (old != null && old.getArtifactId() != null && !Objects.equals(previous.getArtifactId(), old.getArtifactId())) {
+                var previousBinding = versionBindingService.requireBusinessVersion(definitionId, old.getVersion());
+                if (Objects.equals(versionBindingService.originalVersion(previousBinding).getRevisionId(), old.getRevisionId()))
+                    versionBindingService.installRuntime(previousBinding, old.getArtifactId(), old.getArtifactDigest(), old.getCompiledScript());
+            }
+        }
+        rebuildRuntime(loadDefinition(definitionId), revision, binding, actor, true);
+    }
+
+    private void rebuildRuntime(RuleDefinition definition, RuleRevision revision,
+            com.hengshucredit.rule.model.entity.RuleVersionBinding binding, String actor, boolean production) {
+        Long definitionId = definition.getId();
         DecisionArtifact artifact = artifactService.rebuildPublished(revision.getId(), actor);
         var prepared = scriptPreparationService.prepareForActivation(artifact, definitionId, definition.getProjectId());
         var projection = new DecisionArtifactService.RuntimeProjection(prepared.getModelJson(), prepared.getCompiledScript(),
                 prepared.getOpenApiConfigJson(), revision.getInputSchemaJson(), revision.getOutputSchemaJson());
-        writePublication(definition, revision, artifact, projection, binding, actor, true);
+        versionBindingService.installRuntime(binding, artifact.getId(), artifact.getArtifactDigest(), prepared.getCompiledScript());
+        writePublication(definition, revision, artifact, projection, binding, actor, production);
     }
 
     private void writePublication(RuleDefinition definition, RuleRevision revision, DecisionArtifact artifact,
             DecisionArtifactService.RuntimeProjection projection, com.hengshucredit.rule.model.entity.RuleVersionBinding binding,
-            String actor, boolean refresh) {
+            String actor, Boolean production) {
         String projectCode = definition.getProjectCode();
         if ((projectCode == null || projectCode.isBlank()) && definition.getProjectId() != null) {
             RuleProject project = projectService.getById(definition.getProjectId());
@@ -1538,7 +1568,7 @@ public class RuleLifecycleService {
         RulePublished published = publishedMapper.selectOne(new LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getDefinitionId, definition.getId()).last("LIMIT 1"));
         boolean insert = published == null;
-        boolean latest = refresh || insert || (!"NEW_FIXED".equals(revision.getPublishMode()) && (!"OVERWRITE".equals(revision.getPublishMode())
+        boolean latest = production != null ? production : insert || (!"NEW_FIXED".equals(revision.getPublishMode()) && (!"OVERWRITE".equals(revision.getPublishMode())
                 || Objects.equals(published.getVersion(), binding.getVersionNo())));
         if (insert) published = new RulePublished();
         if (latest) {

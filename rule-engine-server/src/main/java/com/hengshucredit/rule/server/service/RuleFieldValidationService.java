@@ -44,6 +44,7 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
 
     @Resource
     private FieldValidationEvaluator evaluator;
+    @Resource @org.springframework.context.annotation.Lazy private ResourceVersionService resourceVersions;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private FieldValidationReferenceScanner referenceScanner;
@@ -188,7 +189,25 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
                 throw new IllegalArgumentException("字段校验规则不存在、已停用或不属于当前项目: " + id);
             }
         }
-        return JSON.toJSONString(ids);
+        var refs = ValidationBindings.read(json);
+        for (Object item : refs) {
+            if (item instanceof Map<?,?>) selectedRule(item, byId);
+        }
+        return JSON.toJSONString(refs);
+    }
+
+    private RuleFieldValidation selectedRule(Object item, Map<Long, RuleFieldValidation> active) {
+        Long id = ValidationBindings.id(item);
+        var current = active.get(id);
+        if (current == null || !Integer.valueOf(1).equals(current.getStatus()))
+            throw new IllegalArgumentException("字段校验已停用或不可访问：" + id);
+        if (!(item instanceof Map<?,?>)) return current;
+        var selected = resourceVersions.selectedSource(Map.of("sourceVersions", List.of(item)), "FIELD_VALIDATION", id,
+                current.getProjectId(), null, RuleFieldValidation.class);
+        if (selected == null || !java.util.Objects.equals(current.getScope(), selected.getScope())
+                || !java.util.Objects.equals(current.getProjectId(), selected.getProjectId()))
+            throw new IllegalArgumentException("字段校验业务版本归属不一致");
+        return selected;
     }
 
     /**
@@ -222,7 +241,16 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         }
         if (ids.isEmpty()) return;
         List<RuleFieldValidation> rules = listByIds(ids);
-        List<FieldValidationViolation> violations = evaluator.validate(fields, rules, params);
+        List<FieldValidationViolation> violations;
+        if (fields.stream().anyMatch(field -> field.getValidationRuleIds() != null && field.getValidationRuleIds().contains("{"))) {
+            var current = rules.stream().collect(Collectors.toMap(RuleFieldValidation::getId, Function.identity()));
+            violations = new ArrayList<>();
+            for (var field : fields) {
+                var selected = ValidationBindings.read(field.getValidationRuleIds()).stream()
+                        .map(ref -> selectedRule(ref, current)).toList();
+                violations.addAll(evaluator.validate(List.of(field), selected, params));
+            }
+        } else violations = evaluator.validate(fields, rules, params);
         if (!violations.isEmpty()) throw new FieldValidationException(violations);
     }
 
@@ -317,7 +345,7 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
     private List<Long> parseIds(String json) {
         if (!hasText(json)) return Collections.emptyList();
         try {
-            List<Long> parsed = JSON.parseArray(json, Long.class);
+            List<Long> parsed = ValidationBindings.ids(json);
             if (parsed == null) return Collections.emptyList();
             return new ArrayList<>(new LinkedHashSet<>(parsed));
         } catch (RuntimeException e) {

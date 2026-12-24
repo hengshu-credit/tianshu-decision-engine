@@ -22,6 +22,8 @@ public class ExternalApiGovernedResourceAdapter extends SimpleEntityGovernedReso
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hengshucredit.rule.server.service.EngineFieldValidationService fieldValidationService;
     @jakarta.annotation.Resource private RuleDataObjectFieldMapper dataObjectFieldMapper;
+    @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy
+    private com.hengshucredit.rule.server.service.ResourceVersionService versions;
     private final GovernanceSecretCodec secrets;
     private final RuleExternalDatasourceMapper datasourceMapper;
     private final RuleDataObjectMapper dataObjectMapper;
@@ -96,6 +98,14 @@ public class ExternalApiGovernedResourceAdapter extends SimpleEntityGovernedReso
             RuleExternalApiConfig config = JSON.parseObject(JSON.toJSONString(secrets.restore(draft)), RuleExternalApiConfig.class);
             ExternalApiConfigValidator.validateEditableConfig(config);
             RuleExternalDatasource datasource = datasourceMapper.selectById(config.getDatasourceId());
+            var sourceConfig = SourceVersions.apiConfig(config.getExecutionConfig());
+            if (sourceConfig.get(SourceVersions.KEY) != null) {
+                SourceVersions.validate(sourceConfig);
+                if (!(sourceConfig.get(SourceVersions.KEY) instanceof List<?> links) || links.size() != 1
+                        || SourceVersions.anchor(sourceConfig, "EXTERNAL_DATASOURCE", config.getDatasourceId()) == null)
+                    throw new IllegalArgumentException("接口的来源版本与所属数据源不匹配");
+                datasource = versions.apiDatasource(config, datasource, null);
+            }
             RuleDataObject requestObject = config.getRequestObjectId() == null ? null
                     : dataObjectMapper.selectById(config.getRequestObjectId());
             RuleDataObject responseObject = config.getResponseObjectId() == null ? null

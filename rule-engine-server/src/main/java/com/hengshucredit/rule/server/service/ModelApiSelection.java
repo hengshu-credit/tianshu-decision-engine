@@ -45,7 +45,8 @@ public record ModelApiSelection(long apiId, Long versionId) {
         JSONObject config = JSON.parseObject(variable.getSourceConfig());
         Long id = config == null ? null : config.getLong("apiConfigId");
         if (id == null) throw new IllegalArgumentException("模型输入变量缺少外数接口 ID");
-        if (choice == null) return new ModelApiSelection(id, null);
+        if (choice == null) return new ModelApiSelection(id,
+                com.hengshucredit.rule.server.governance.SourceVersions.anchor(config, "EXTERNAL_API", id));
         if (!"EXTERNAL_API".equals(choice.getString("refType")) || !id.equals(choice.getLong("refId"))
                 || field.getVarId() != null && !variableId.equals(field.getVarId()))
             throw new IllegalArgumentException("所选外数接口与输入变量不匹配");

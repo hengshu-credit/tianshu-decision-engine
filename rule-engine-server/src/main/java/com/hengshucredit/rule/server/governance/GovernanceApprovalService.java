@@ -2020,7 +2020,7 @@ public class GovernanceApprovalService {
         var report = requireDependencyService().preflight(
                 request.getResourceType(), request.getResourceId(),
                 GovernanceAction.DELETE == normalizeAction(request.getAction())
-                        ? List.of() : adapter.collectDependencies(snapshot),
+                        ? List.of() : BusinessReferencePolicy.check(adapter.collectDependencies(snapshot)),
                 issues);
         boolean newLatestApi = "EXTERNAL_API".equals(request.getResourceType()) && request.getResourceId() != null
                 && request.getBaseVersionId() != null && !"NEW_FIXED".equals(request.getPublishMode())
@@ -2713,7 +2713,7 @@ public class GovernanceApprovalService {
     private GovernancePreflightReport checkDraftDependencies(GovernanceApprovalRequest request, ResourceSnapshot snapshot, Set<Long> ruleDrafts) {
         if (dependencyService == null || Set.of("DELETE", "DISABLE").contains(request.getAction())) return null;
         GovernancePreflightReport report = dependencyService.preflight(request.getResourceType(), request.getResourceId(),
-                requireAdapter(request.getResourceType()).collectDependencies(snapshot), List.of());
+                BusinessReferencePolicy.check(requireAdapter(request.getResourceType()).collectDependencies(snapshot)), List.of());
         boolean onlyPendingRules = !ruleDrafts.isEmpty() && !report.errors().isEmpty() && report.errors().stream().allMatch(error ->
                 "RULE".equals(error.resourceType()) && error.resourceId() != null && ruleDrafts.contains(error.resourceId())
                         && Set.of("DEPENDENCY_MISSING", "DEPENDENCY_INACTIVE", "DEPENDENCY_VERSION_MISSING").contains(error.code()));

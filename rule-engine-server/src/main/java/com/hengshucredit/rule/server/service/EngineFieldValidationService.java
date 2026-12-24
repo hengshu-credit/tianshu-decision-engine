@@ -54,7 +54,7 @@ public class EngineFieldValidationService {
         if (specification == null) return;
         List<RuleDefinitionInputField> fields = new ArrayList<>();
         for (JSONObject field : ExternalApiRequestPlan.fields(specification)) {
-            List<Long> ids = ruleIds(field.get("validationRuleIds"));
+            var ids = ValidationBindings.read(field.get("validationRuleIds"));
             if (ids.isEmpty()) continue;
             RuleDefinitionInputField input = new RuleDefinitionInputField();
             String id = field.getString("id");
@@ -97,7 +97,7 @@ public class EngineFieldValidationService {
                 throw new IllegalArgumentException("实验输入字段校验绑定键不能为空");
             }
             validationService.validateRuleIds(projectId,
-                    JSON.toJSONString(ruleIds(entry.getValue())));
+                    JSON.toJSONString(ValidationBindings.read(entry.getValue())));
         }
     }
 
@@ -120,10 +120,15 @@ public class EngineFieldValidationService {
             if (field == null) continue;
             RuleDefinitionInputField copy = JSON.parseObject(
                     JSON.toJSONString(field), RuleDefinitionInputField.class);
-            LinkedHashSet<Long> ids = new LinkedHashSet<>(
-                    ruleIds(field.getValidationRuleIds()));
+            LinkedHashSet<Object> ids = new LinkedHashSet<>(
+                    ValidationBindings.read(field.getValidationRuleIds()));
             Object configured = bindings.get(fieldKey(field));
-            if (configured != null) ids.addAll(ruleIds(configured));
+            if (configured != null) {
+                for (Object ref : ValidationBindings.read(configured)) {
+                    ids.removeIf(existing -> ValidationBindings.id(existing).equals(ValidationBindings.id(ref)));
+                    ids.add(ref);
+                }
+            }
             copy.setValidationRuleIds(JSON.toJSONString(ids));
             effective.add(copy);
         }
@@ -148,8 +153,8 @@ public class EngineFieldValidationService {
                 throw new IllegalArgumentException("实验输入字段校验绑定键不能为空");
             }
             String ids = validationService.validateRuleIds(projectId,
-                    JSON.toJSONString(ruleIds(entry.getValue())));
-            normalized.put(entry.getKey(), JSON.parseArray(ids, Long.class));
+                    JSON.toJSONString(ValidationBindings.read(entry.getValue())));
+            normalized.put(entry.getKey(), ValidationBindings.read(ids));
         }
         return JSON.toJSONString(normalized);
     }
@@ -225,7 +230,7 @@ public class EngineFieldValidationService {
             if (ids != null) {
                 try {
                     validationService.validateRuleIds(projectId,
-                            JSON.toJSONString(ruleIds(ids)));
+                            JSON.toJSONString(ValidationBindings.read(ids)));
                 } catch (IllegalArgumentException error) {
                     throw new IllegalArgumentException(error.getMessage()
                             + "（" + path + "[" + index + "]）", error);
@@ -265,25 +270,6 @@ public class EngineFieldValidationService {
             throw new IllegalArgumentException("外数请求字段配置必须是 JSON 对象");
         }
         return JSON.parseObject(JSON.toJSONString(value));
-    }
-
-    /**
-     * 提取需要查询的校验规则主键。供 {@code validateApiPlan} 使用。
-     *
-     * @param raw 尚未转换的原始值
-     * @return 规则主键集合
-     * @throws IllegalArgumentException 字段校验规则 ID 必须是 JSON 数组
-     */
-    private List<Long> ruleIds(Object raw) {
-        if (raw == null) return List.of();
-        try {
-            List<Long> parsed = raw instanceof String text
-                    ? JSON.parseArray(text, Long.class)
-                    : JSON.parseArray(JSON.toJSONString(raw), Long.class);
-            return parsed == null ? List.of() : parsed;
-        } catch (RuntimeException error) {
-            throw new IllegalArgumentException("字段校验规则 ID 必须是 JSON 数组", error);
-        }
     }
 
     /**

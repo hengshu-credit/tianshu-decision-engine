@@ -162,6 +162,8 @@ public class FieldValidationReferenceScanner {
      * @return 候选集合是否包含指定主键
      */
     private static boolean containsId(Object value, Long validationId) {
+        if (value instanceof Map<?,?> row && "FIELD_VALIDATION".equals(row.get("refType")))
+            return validationId.toString().equals(String.valueOf(row.get("refId")));
         if (value instanceof Number number) return validationId.equals(number.longValue());
         if (value instanceof String text) {
             String trimmed = text.trim();
