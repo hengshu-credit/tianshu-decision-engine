@@ -34,7 +34,7 @@ async function main() {
     const open = async route => {
       await page.goto(base.origin + '/?capture=' + (++visit) + '#' + route)
       if (route === '/login') await expect(page.getByPlaceholder('请输入用户名')).toBeVisible()
-      else await expect(page.getByRole('main')).toBeVisible()
+      else await expect(page.locator('main.layout-main')).toBeVisible()
     }
     let images = []
     const shot = async (name, target = page, options = {}) => {
@@ -80,6 +80,50 @@ async function main() {
     await expect(page).toHaveURL(/#\/project\/\d+/)
     const projectId = page.url().match(/#\/project\/(\d+)/)[1]
     const inProject = route => open(route + (route.includes('?') ? '&' : '?') + 'projectId=' + projectId)
+    // 使用随包样例及其固定用例，独立于用于订单历史和分流截图的演示库。
+    if (process.argv[2] === 'modules') {
+      await open('/dashboard')
+      await page.locator('main .el-select:visible').first().click()
+      await page.getByRole('option').filter({ hasText: 'HENGSHUCREDIT' }).click()
+      await page.getByRole('button', { name: '查询', exact: true }).click()
+      await expect(page.getByRole('main')).toContainText('当前数据 · 项目 #' + projectId + ' ·')
+      await shot('credit-dashboard')
+      await inProject('/sftp')
+      await expect(row('HS_PBOC_SFTP')).toContainText('/reports')
+      await shot('credit-sftp')
+      await inProject('/test')
+      await tab('测试用例').click()
+      const keyword = page.locator('.el-form-item:visible').filter({ hasText: '关键词' }).locator('input').first()
+      await keyword.fill('CREDIT_ADMISSION')
+      await page.getByRole('button', { name: '查询', exact: true }).first().click()
+      await expect(row('衡枢 EARLY · 基础准入短路')).toContainText('CREDIT_ADMISSION')
+      await shot('credit-cases')
+      await open('/system/settings')
+      await tab('对外结果码').click()
+      await expect(page.getByText('当前为已生效配置', { exact: true })).toBeVisible()
+      await shot('credit-settings')
+      await inProject('/ledger?tab=articles')
+      await page.getByRole('button', { name: '新建文章', exact: true }).click()
+      await page.getByPlaceholder('输入文章标题').fill('衡枢真信 · 授信准入策略 V3 复核记录')
+      const editor = page.locator('.ledger-markdown-editor [contenteditable=true]:visible').first()
+      await editor.click()
+      // 只在编辑器内展示编写过程，不读取已有草稿或向演示库发布文章。
+      for (const text of [
+        '本次复核采用模拟供应商的合成申请，规则编码 CREDIT_ADMISSION。',
+        '通过场景  DEMO-PASS',
+        '业务结果为 0，授信额度 20000，期数 12，定价 16。',
+        '法院拒绝场景  DEMO-COURT-REJECT',
+        '业务结果为 1，额度、期数和定价均为 0。',
+        '在执行日志中按根流水查看表达式追踪树及调用与费用，核对法院接口 HS_API_COURT 的命中分支。'
+      ]) {
+        await page.keyboard.insertText(text)
+        await page.keyboard.press('Enter')
+      }
+      await expect(editor).toContainText('DEMO-COURT-REJECT')
+      await shot('credit-ledger')
+      save('credit-modules', { project: 'HENGSHUCREDIT', rule: 'CREDIT_ADMISSION',
+        source: '控制台连接隔离样例库，展示合成申请、SFTP、固定用例和系统配置。台账内容在新建页输入，未发布。' })
+    }
     if (active('catalog')) {
       await expect(page.getByRole('main')).toContainText('衡枢真信')
       await shot('project-detail')
@@ -321,6 +365,6 @@ async function main() {
     fs.rmSync(stage, { recursive: true, force: true })
   }
 }
-const groups = ['catalog', 'order', 'strategy', 'strategy-flow', 'analysis', 'lineage', 'calls', 'test', 'runtime']
+const groups = ['catalog', 'modules', 'order', 'strategy', 'strategy-flow', 'analysis', 'lineage', 'calls', 'test', 'runtime']
 assert.ok(!process.argv[2] || groups.includes(process.argv[2]), 'Unknown capture group')
 main().catch(error => { console.error(error.message); process.exitCode = 1 })

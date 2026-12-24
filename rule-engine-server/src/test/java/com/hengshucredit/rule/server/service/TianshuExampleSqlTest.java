@@ -74,6 +74,24 @@ public class TianshuExampleSqlTest {
     }
 
     @Test
+    public void mainAScoreUsesTheTargetBusinessVersionInAllPublishedDesigns() throws Exception {
+        String seed = sql();
+        int frozen = seed.indexOf("-- @freeze-model");
+        int binding = seed.indexOf("SET @main_a_business_id = (SELECT effective_version_id FROM governed_resource WHERE resource_type='MODEL' AND resource_id=@model_1 AND effective_version_no=9)");
+        assertTrue(frozen >= 0 && binding > frozen && binding < seed.indexOf("-- SFMX V4"));
+        String fixed = "\"versionMode\":\"FIXED\",\"versionSource\":\"BUSINESS_VERSION\",\"versionId\":\"',@main_a_business_id";
+        var designs = seed.lines().filter(line -> line.startsWith("INSERT INTO rule_")
+                && line.contains("\"refType\":\"MODEL_OUTPUT\"")).toList();
+        // SFMX 与 CREDIT_ADMISSION 的设计、修订、历史版本和发布内容都必须保留同一业务引用。
+        assertEquals(8, designs.size());
+        for (String design : designs) {
+            assertFalse(design.contains("@model_version_11"));
+            assertEquals(design.split(Pattern.quote("\"refType\":\"MODEL_OUTPUT\""), -1).length,
+                    design.split(Pattern.quote(fixed), -1).length);
+        }
+    }
+
+    @Test
     public void sourceQueriesAndListOperandsKeepTheirTargetIds() throws Exception {
         String sql = sql();
         var configs = sql.lines().filter(s -> s.startsWith("UPDATE rule_variable SET source_config=")).toList();

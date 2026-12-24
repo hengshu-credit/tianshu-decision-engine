@@ -111,7 +111,7 @@
 <li><strong>查看时间范围</strong>。预设订单视图覆盖历史数据。若手动缩小过时间范围，需将目标订单所在日期包含在内。这里的两张 Discover 截图以 UTC 显示索引时间；个人浏览器的显示时区可能不同，订单和追踪标识相同。</li>
 <li><strong>历史补齐进度</strong>。在运行指标 <code>logSearch</code> 中核对 <code>kibanaStatus=READY</code>、<code>schemaReady=true</code>，并等待 <code>orderProjectionPending</code> 和执行、调用的待投递数归零。只有已留存的审计事实可以关联。早期独立事件若未留存订单号，也没有可核实的根追踪关系，可按原有字段单独检索。</li>
 </ul>
-<p>空库首次导入样例提供策略、模型与模拟供应商。要让 Discover 出现自己的历史记录，先按<a href="https://github.com/hengshu-credit/tianshu-decision-engine/blob/master/docker/rule-engine-mysql/README.md">授信演示步骤</a>运行一笔进件，再用该笔实际的申请号查询。</p>
+<p><a href="deployment.html#credit-demo">首次导入衡枢真信</a>后，历史记录为空。按<a href="java-service-integration.html#example">授信调用示例</a>发起申请，按本次 request_id 和 traceId 查询。新库的记录数会随实际执行路径和日志配置变化。</p>
         </section>
         <section class="manual-section deployment-section" id="screenshots">
 <h2>复现文档截图</h2>

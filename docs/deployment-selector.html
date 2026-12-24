@@ -248,7 +248,7 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
   </div>
 </header>
 <div class="wrap intro">
-  <div><h1>首次部署<em>清单</em></h1><p>选择本机服务和外部依赖，生成 Linux 环境文件与 Docker Compose 命令。</p></div>
+  <div><h1>首次部署<em>清单</em></h1><p>选择本机服务和外部依赖，生成 Linux 环境文件与 Docker Compose 命令。已有安装请看「版本更新」。</p></div>
   <div class="offline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M8.5 12l2.5 2.5 4.5-5"/></svg> 密码、令牌和主密钥需另行保管</div>
 </div>
 <main class="wrap">
@@ -270,6 +270,12 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
   <label class="field">新安装目录<input id="destination" value="/root/tianshu-decision-engine" spellcheck="false"></label>
   <div class="heading dependencies"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5"/></svg>服务选择</h2><button type="button" id="local-core" class="text-button">必需服务设为本机</button></div>
   <div id="choices"></div>
+  <details>
+    <summary>衡枢真信演示需要哪些服务？</summary>
+    <p>在隔离的新环境选「统一项目」，将 MySQL、Redis 设为本机，启用 ClamD 后再选「衡枢真信」。平台 SFTP 可本机部署或外接，用于保存主 A 卡等文件。模拟供应商自带只读 SFTP，提供征信报告。</p>
+    <p>演示使用 PMML，直接调用 Server 即可。Python Runtime 用于 Python 模型，SDK Runtime 用于独立客户端。需要按申请号检索历史时再启用 Elasticsearch 和 Kibana。</p>
+    <p>AI 工作台另需在 server 运行环境准备 Node.js、rule-engine-ai 与模型连接。系统配置、账户授权和台账在控制台管理。</p>
+  </details>
   <label class="field" id="kibana-proxy-field" hidden>Kibana 代理接入
     <select id="kibanaProxy">
       <option value="local">同机回环或引擎网络</option>
@@ -390,7 +396,14 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
       <p>在新安装目录逐行执行。先确认每组服务名和启动结果，出现错误先停止并排查。模板默认只对本机发布端口。</p>
       <pre id="commands"></pre>
     </section>
-    <footer>服务就绪后，通过控制台的首次注册页面初始化管理员。</footer>
+    <section id="credit-step" hidden>
+      <div class="heading"><h3><span class="n">5</span>导入衡枢真信样例</h3><button data-copy="creditImport">复制演示命令</button></div>
+      <p>仅在隔离演示库执行。先确认 server 就绪、平台 SFTP 指纹正确、ClamD 病毒库已加载。首次构建模拟供应商需获取基础镜像和 OpenSSH 软件包。</p>
+      <pre id="creditImport"></pre>
+      <p>导入器创建 HENGSHUCREDIT 和 HENGSHU_SUPPLIER，并生成本次安装的凭据。保留凭据卷、主密钥和供应商服务。请勿手动执行 SQL。</p>
+      <p>在「规则测试 → 测试用例」搜索 CREDIT_ADMISSION，载入 EARLY 观察离线拒绝分支。完整取数请从衡枢真信项目的「鉴权」核对 CREDIT_HTTP，再按项目 API 文档提交 DEMO-PASS。执行日志和账单明细由实际调用产生。</p>
+    </section>
+    <footer>服务就绪后，通过控制台首次注册初始化管理员。已有环境请用获授权的账户登录。</footer>
     </div>
     <div class="panel" id="update" hidden>
     <section>
@@ -636,6 +649,9 @@ function envText(groups, values = {}) {
   return lines.join('\n').trimEnd()
 }
 
+function supportsCredit(choices, unified) {
+  return unified && choices.mysql === 'local' && choices.redis === 'local' && ['local', 'external'].includes(choices.clamd)
+}
 function planDeployment(choices, archive, destination, topology = 'unified', project = 'tianshu') {
   const unified = topology === 'unified'
   if (!unified && topology !== 'split') throw Error('请选择部署方式')
@@ -648,6 +664,7 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
   const enabled = key => local(key) || choices[key] === 'external'
   const proxyMode = local('kibana') ? choices.kibanaProxy || 'local' : 'local'
   const offline = local('python') && choices.pythonImage === 'offline'
+  if (local('credit') && !supportsCredit(choices, unified)) throw Error('衡枢真信演示需要统一项目、本机 MySQL 和 Redis，以及可用的 ClamD。')
   if (enabled('kibana') && !enabled('es')) throw Error('使用 Kibana 时，请明确选择 Elasticsearch 的位置。')
   const serviceCommands = new Map()
   const unifiedCmd = 'docker compose ' + (local('sdk') ? '--env-file .env.client ' : '') +
@@ -708,7 +725,7 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
   }
   if (local('mysql')) {
     files.push('docker/credit-example.compose.yml', 'docker/rule-engine-mysql/conf.d/itlubber.cnf')
-    paths.push('docker/rule-engine-mysql/   conf.d、data、logs。示例定义仅供解析，不导入样例')
+    paths.push('docker/rule-engine-mysql/   conf.d、data、logs。常规启动不导入样例')
     component('mysql')
   }
   if (local('redis')) {
@@ -791,6 +808,20 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
   }
   compose(stack, 'server')
   compose(stack, 'web')
+  // 演示任务由独立的 profile 和命令启用，不混入常规启动或更新。
+  let creditImport = ''
+  if (local('credit')) {
+    files.push('docker/rule-engine-mysql/data-tianshu-example.sql', 'docker/rule-engine-mysql/example/Dockerfile',
+      'docker/rule-engine-mysql/example/sshd_config')
+    paths.push('docker/rule-engine-mysql/example/   模拟供应商与征信取件服务，使用 example-data profile')
+    volumes.push('example-credentials', 'example-supplier-credentials', 'example-supplier-receipts')
+    includeService('example-provision', 'credit-example.compose.yml', ['    depends_on:', '      mysql: {condition: service_healthy}'])
+    includeService('example-supplier', 'credit-example.compose.yml', ['    depends_on:', '      example-provision: {condition: service_completed_successfully}'])
+    includeService('example-data-import', 'credit-example.compose.yml', ['    depends_on:',
+      '      example-supplier: {condition: service_started}', '      redis: {condition: service_healthy}', '      server: {condition: service_started}'])
+    const demo = unifiedCmd + ' --profile example-data'
+    creditImport = demo + ' build example-supplier &&\n' + demo + ' run --rm example-data-import'
+  }
   if (local('sdk')) {
     files.push('.env.client.example','docker/runtime/runtime.jar')
     paths.push('.env.client、docker/runtime/runtime.jar   SDK 专用配置和制品。命名卷 runtime-sdk-logs、runtime-orders')
@@ -840,7 +871,7 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     }
     return [...groups.values()]
   }
-  return { files, services: [...serviceCommands.keys()], monitor, composeYaml, ...configuration,
+  return { files, services: [...serviceCommands.keys()], monitor, composeYaml, creditImport, ...configuration,
     upgrade: 'bash install-release.sh ' + archive + (offline ? ' --python-offline' : ''),
     checks: 'bash install-release.sh archive\nbash install-release.sh verify all' + (local('kibana') ? ' --public' : ''),
     env:envText(configuration.server), sdkEnv:envText(configuration.client), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
@@ -865,13 +896,14 @@ const byId = id => document.getElementById(id)
 const options = [
   ['mysql','MySQL','业务数据与配置','external'],
   ['redis','Redis','会话、缓存和规则推送','external'],
-  ['sftp','SFTP','模型与平台文件存储','external'],
+  ['sftp','SFTP','模型、台账素材和平台文件','external'],
   ['kafka','Kafka','执行日志上报','off'],
   ['es','Elasticsearch','日志检索','off'],
   ['kibana','Kibana','日志分析，需指定 ES','off'],
-  ['clamd','ClamD','文件上传扫描','off'],
+  ['clamd','ClamD','模型、素材与迁移文件扫描','off'],
   ['python','Python Runtime','Python 模型推理','off'],
   ['sdk','SDK Runtime','独立客户端运行时','off'],
+  ['credit','衡枢真信','仅演示库 · 统一项目、本机 MySQL 和 Redis，需启用 ClamD','off'],
 ]
 const labels = { external:'外部已有', local:'本机部署', off:'不启用' }
 for (const [key,title,desc,initial] of options) {
@@ -891,7 +923,7 @@ for (const [key,title,desc,initial] of options) {
   const input = document.createElement('select')
   input.setAttribute('aria-label',title)
   input.id = key
-  const modes = initial === 'external' ? ['external','local'] : key === 'sdk' ? ['off','local'] : ['off','external','local']
+  const modes = initial === 'external' ? ['external','local'] : ['sdk','credit'].includes(key) ? ['off','local'] : ['off','external','local']
   for (const mode of modes) input.add(new Option(labels[mode],mode))
   row.append(name,input)
   byId('choices').append(row)
@@ -1445,6 +1477,11 @@ function refresh(save = true) {
     choices[key] = byId(key).value
     byId(key).classList.toggle('local',choices[key] === 'local')
   }
+  byId('credit').disabled = !supportsCredit(choices, unified)
+  if (byId('credit').disabled) {
+    choices.credit = byId('credit').value = 'off'
+    byId('credit').classList.remove('local')
+  }
   try {
     const project = byId('project').value.trim()
     const archive = byId('archive').value.trim()
@@ -1452,6 +1489,8 @@ function refresh(save = true) {
     clearChangedDependencies(choices)
     byId('project-title').textContent = '统一项目 · ' + project
     byId('composeYaml').textContent = plan.composeYaml
+    byId('credit-step').hidden = !plan.creditImport
+    byId('creditImport').textContent = plan.creditImport
     byId('upgrade').textContent = plan.upgrade
     byId('checks').textContent = plan.checks
     byId('file-reminder').textContent = unified

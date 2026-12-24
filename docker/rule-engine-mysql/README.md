@@ -1,6 +1,6 @@
 # 衡枢真信授信样例
 
-在仓库或发布包根目录运行。完整 Compose 读取同目录的 `.env.client` 和 `.env.server`。服务端 JAR、引擎代码和数据库 schema 使用同一版本。
+新安装的统一项目请看[清单中的衡枢真信演示](../../docs/deployment.md#衡枢真信演示与验收)。以下命令仅用于已有 full 或独立 MySQL 拓扑，在仓库或发布包根目录运行。所有 server 和导入器须连接同一平台 SFTP 并核对主机指纹。完整 Compose 读取同目录的 `.env.client` 和 `.env.server`。服务端 JAR、引擎代码和数据库 schema 使用同一版本。
 
 ```bash
 docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml --profile example-data run --rm --build example-data-import
@@ -16,7 +16,7 @@ Compose 启动 Java 模拟供应商和 OpenSSH 只读 SFTP，再运行一次性 
 
 ## 主 A 卡原件与扫描服务
 
-MAIN_A V9 的原始 PMML 为 232,796 字节。SQL 内只携带一份无损压缩的原件，MySQL 解压，导入器核对文件长度和 SHA-256，使用引擎上传扫描与 PMML 检查，随后写入共享 MySQL 文件库。主表与 V9 使用同一原件引用，版本快照引用冻结包。7 个直接取数输入来自多头、收入、欺诈、信用 4 个接口；完整授信项目配置 8 个外数接口。重复导入会校验 V9。旧版内联或文件卷中的样例原件、冻结包按原摘要迁移，版本、用例、引用 ID 和外数绑定保留。
+MAIN_A V9 的原始 PMML 为 232,796 字节。SQL 内只携带一份无损压缩的原件，MySQL 解压，导入器核对文件长度和 SHA-256，使用引擎上传扫描与 PMML 检查，随后写入平台 SFTP，数据库保留引用和摘要。主表与 V9 使用同一原件引用，版本快照引用冻结包。授信准入与外部评分规则集按目标库生成的业务版本 ID 引用 V9 输出。7 个直接取数输入来自多头、收入、欺诈、信用 4 个接口；完整授信项目配置 8 个外数接口。重复导入会校验 V9。旧版内联或文件卷中的样例原件、冻结包按原摘要迁移，版本、用例、引用 ID 和外数绑定保留。
 
 **已有 ClamD 时**，在 `.env.server` 设置 `UPLOAD_ANTIVIRUS_HOST`、`UPLOAD_ANTIVIRUS_PORT`，使用前述命令。**需要本地扫描器时**，可启用随包附带的可选 Compose 文件。完整栈将 `UPLOAD_ANTIVIRUS_HOST=example-clamd` 和 `UPLOAD_ANTIVIRUS_PORT=3310` 配给 server，然后执行：
 
@@ -24,7 +24,7 @@ MAIN_A V9 的原始 PMML 为 232,796 字节。SQL 内只携带一份无损压缩
 docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml -f docker/credit-example-antivirus.compose.yml --profile example-data run --rm --build example-data-import
 ```
 
-独立 MySQL 按上文使用原项目名和 `docker-compose.mysql.yml`，同样追加 `-f docker/credit-example-antivirus.compose.yml`。宿主机直接启动的 server 连接 `127.0.0.1:${EXAMPLE_CLAM_HOST_PORT:-33310}`。默认 MySQL 文件库由同一数据库的所有节点共用。全新安装无需在节点间同步模型目录。已有文件卷的安装须在能读取原件和冻结包的节点执行迁移，为迁移进程的 `RULE_MODEL_STORAGE_DIRECTORY` 提供旧卷（Compose 可用 `MODEL_FILES_MOUNT`）。迁移前保留数据库和旧卷的匹配备份；迁移并验证冷读后，MySQL 备份包含共享模型内容。
+独立 MySQL 按上文使用原项目名和 `docker-compose.mysql.yml`，同样追加 `-f docker/credit-example-antivirus.compose.yml`。宿主机直接启动的 server 连接 `127.0.0.1:${EXAMPLE_CLAM_HOST_PORT:-33310}`。所有节点使用同一平台 SFTP。旧文件卷迁移时，给迁移节点提供原卷（`RULE_MODEL_STORAGE_DIRECTORY` 或 Compose 的 `MODEL_FILES_MOUNT`）。备份与恢复须同时保留数据库、SFTP 数据和主密钥，迁移完成后在未挂载旧卷的节点验证读取。
 
 首次启动扫描器需要加载病毒库，导入器会等待健康检查通过；扫描未通过时导入失败并回滚。只在演示期间需要临时扫描器时，结束后可用相同 Compose 文件执行 `stop example-clamd`，签名卷保留。引擎后续接收新模型或台账附件时仍需有可用的扫描服务。
 
@@ -47,9 +47,9 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 | 变量管理 → 测试 → 选择固定测试用例 | 24 个支持独立取数的 API、DB、名单、SFTP 和衍生变量 | 95 |
 | 外数管理 → 接口详情 → 调用测试 | 8 个接口，每个均含通过、拒绝、阈值、查得但字段为空、未查得，人行另核对提交计费标志 | 46 |
 | 模型管理 → 主 A 卡 → 模型测试 | V9 正常与高风险样例，标准分分别为 594.02、−33.90 | 2 |
-| 规则测试 → 固定测试用例收藏 | 两项目的 20 个已发布规则，含供应商、准入规则集、评分和定价 | 115 |
+| 规则测试 → 测试用例 | 两项目的 20 个已发布规则，含供应商、准入规则集、评分和定价 | 115 |
 
-选择用例后执行，即可核对实际值与预期。普通入参和计算结果随引用它们的规则测试。NBQZ V3 的 QN0001 直接引用项目数据库字段，当前逾期 9 天时在内部准入阶段拒绝。额度和期数交叉表使用模拟供应商实际返回的收入。
+在“规则测试 → 测试用例”搜索 CREDIT_ADMISSION，点击“载入测试”。离线测试可用 EARLY 验证基础准入短路。离线模式不会请求供应商，缺少的外部来源按空值处理。完整通过和法院拒绝请用下方的开放接口调用。普通入参和计算结果随引用它们的规则测试。NBQZ V3 的 QN0001 直接引用项目数据库字段，当前逾期 9 天时在内部准入阶段拒绝。额度和期数交叉表使用模拟供应商实际返回的收入。
 
 113 个规则用例默认参与回归。“QN0001-DB · 当前逾期取数应拒绝”使用真实数据库取数校验主流程。另有两个需要真实历史进件的手动用例，验证当日同设备第 4 笔、七日内同一区域第 12 笔拒绝。在演示库需要这两项测试时执行：
 
@@ -68,7 +68,7 @@ docker compose --project-name rule-engine --env-file .env.server -f docker/docke
 {"request_id":"DEMO-PASS","name":"合成申请人","idcard_no":"110105199002030718","mobile_no":"13862097542","idcard_expiry_date":"长期","contact":{"mobile_no":"13928046173"},"device_id":"sample-device-1","gps_latitude":28.489,"gps_longitude":101.351}
 ```
 
-正常响应的 data 为 `{"result":"0","credit_limit":20000,"credit_period":12,"priced_rate":16}`。将 request_id 改为 `DEMO-COURT-REJECT` 可验证法院拒绝和后续费用短路。日常请求使用独立申请号，重复调用同一申请时保留相同请求体。
+正常响应的 data 为 `{"result":"0","credit_limit":20000,"credit_period":12,"priced_rate":16}`。将 request_id 改为 `DEMO-COURT-REJECT` 可验证法院拒绝和后续费用短路。此时 data 为 `{"result":"1","credit_limit":0,"credit_period":0,"priced_rate":0}`。日常请求使用独立申请号，重复调用同一申请时保留相同请求体。
 
 ## 授信随机分流与收入报告缓存
 

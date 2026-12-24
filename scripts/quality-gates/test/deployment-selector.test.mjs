@@ -230,6 +230,20 @@ function checkUnified(selected) {
     for (const key of ['COMPOSE_PROJECT_NAME', 'COMPOSE_PROFILES', 'DEPLOY_PROJECT', 'ENGINE_NETWORK']) delete env[key]
     const result = JSON.parse(execFileSync('docker', [...cmd, 'config', '--format', 'json'], { cwd: dir, env, encoding: 'utf8' }))
     assert.deepEqual(Object.keys(result.services).sort(), [...selected.services].sort())
+    if (selected.creditImport) {
+      const demo = JSON.parse(execFileSync('docker', [...cmd, '--profile', 'example-data', 'config', '--format', 'json'], { cwd: dir, env, encoding: 'utf8' }))
+      const importer = demo.services['example-data-import']
+      assert.equal(importer.environment.MYSQL_HOST, 'mysql')
+      assert.equal(importer.environment.REDIS_HOST, 'redis')
+      assert.equal(importer.environment.ENGINE_SFTP_HOST, result.services.server.environment.ENGINE_SFTP_HOST)
+      assert.equal(importer.environment.UPLOAD_ANTIVIRUS_HOST, result.services.server.environment.UPLOAD_ANTIVIRUS_HOST)
+      assert.equal(demo.services['example-supplier'].environment.EXAMPLE_ENGINE_URL, 'http://server:8080')
+      assert.equal(demo.services['example-supplier'].ports, undefined)
+      assert.equal(importer.depends_on['example-supplier'].condition, 'service_started')
+      assert.equal(demo.services['example-supplier'].depends_on['example-provision'].condition, 'service_completed_successfully')
+      assert.equal(selected.creditImport, prefix + ' --profile example-data build example-supplier &&\n' +
+        prefix + ' --profile example-data run --rm example-data-import')
+    }
     assert.notEqual(result.services.server.environment.RULE_KAFKA_GROUP_ID, 'unexpected')
     // 更新入口会临时通过标准输入叠加探测容器，必须能看到 include 引入的应用网络。
     const probe = { services: { 'tianshu-connection-probe': { image:'scratch', networks:['rule-engine'] } } }
@@ -263,6 +277,27 @@ test('统一清单默认只有应用，既有外部连接不会带入本地服�
   assert.match(selected.monitor('status')[0], /--env-file \.env.server -f docker\/compose.yaml ps --all server web$/)
   assert.doesNotMatch(selected.commands, /authorization|bootstrap|\.env\.client/)
   assert.equal(selected.sdkEnv, '')
+})
+
+test('衡枢真信只在独立勾选后生成演示依赖和单独导入命令，正常启动不写入样例', () => {
+  const base = { mysql: 'local', redis: 'local', sftp: 'local', clamd: 'local' }
+  const normal = unified(base)
+  assert.doesNotMatch(normal.composeYaml + normal.extract, /example-supplier|data-tianshu-example/)
+  const choices = { ...base, credit: 'local' }
+  for (const clamd of ['local', 'external']) {
+    const demo = unified({ ...choices, clamd })
+    assert.match(demo.creditImport, /--profile example-data run --rm example-data-import/)
+    assert.doesNotMatch(demo.commands + demo.upgrade, /example-data|example-supplier/)
+    for (const path of ['data-tianshu-example.sql', 'example/Dockerfile', 'example/sshd_config']) {
+      assert.ok(demo.files.includes('docker/rule-engine-mysql/' + path))
+      assert.ok(existsSync(join(root, 'docker/rule-engine-mysql', path)))
+    }
+    checkUnified(demo)
+  }
+  assert.throws(() => plan(choices), /统一项目/)
+  for (const [key, mode] of [['mysql', 'external'], ['redis', 'external'], ['clamd', 'off']]) {
+    assert.throws(() => unified({ ...choices, [key]: mode }), /衡枢真信/)
+  }
 })
 
 test('仅本机 SFTP 与外部数据库共享同一应用网络，保持原制品路径', () => {

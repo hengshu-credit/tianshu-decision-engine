@@ -1,6 +1,12 @@
 # 天枢决策引擎前端操作手册
 
-`index.html` 是面向业务配置人员的前端控制台操作手册，复用 `docs/project-usage/` 下的真实页面截图，不依赖外部 CDN。当前页面按 17 个一级入口整理，重点展示九类规则的设计器与表达式追踪树、外数供应商/API/调用追踪、分流实验/分流追踪树，以及审批、离线迁移和账户权限。功能演示图统一按 2560 × 1440（2K）视口采集。
+[操作手册首页](index.html)按控制台顺序提供 21 个一级入口。点击模块卡片可直接查看操作步骤。授信演示使用衡枢真信（`HENGSHUCREDIT`）和配套模拟供应商。九类设计器与部分管理页另用教学样例，截图来源见[采集清单](project-usage/capture-manifest.json)。
+
+## 跟做一笔授信
+
+1. 在隔离环境按[部署教程](deployment.html#credit-demo)选择衡枢真信，执行独立的演示导入步骤。已有项目可直接核对授权。
+2. 在[规则测试](index.html#credit-test)中载入 EARLY 用例查看离线拒绝分支。在[Java 与 HTTP 接入指南](java-service-integration.html#example)中用 `CREDIT_HTTP` 分别验证正常授信和法院拒绝。两种入口的请求结构与结果层级见[执行模式对照](java-service-integration.html#mode)。
+3. 按本次流水查看调用与费用，核对[征信取件](index.html#sftp)和主 A 卡。用 [AI 工作台](index.html#assistant)辅助复核，整理到[台账记录](ledger-records.md)。平台结果码映射见[系统配置](system-settings.md)。
 
 ## 离线部署清单
 
@@ -13,8 +19,6 @@
 点击「下载离线版」保存为 `DEPLOY.html`，或[单独打开清单](deployment-selector.html)。在线手册使用通用包名，操作时请替换为实际 ZIP 文件名。随发布包提供的清单已预填本版文件名。
 
 ## 本地预览
-
-新增台账功能的文章、版本、时间线、素材权限与安全检测配置见 [台账记录](ledger-records.md)。
 
 在仓库根目录执行：
 

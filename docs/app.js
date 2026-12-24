@@ -18,8 +18,8 @@
     {
       kicker: '01 · NAVIGATION LAYER',
       title: '先找到正确的入口',
-      description: '从标题栏一级菜单进入项目、规则、变量与运行治理，每个入口都保持清晰可见。',
-      stat: '13 个一级入口',
+      description: '切换侧边或顶部导航，按账户权限进入项目、规则、运行与管理页面。',
+      stat: `${document.querySelectorAll('.menu-grid .menu-card').length} 个一级入口`,
       tag: 'ENTRY MAP',
       footer: '下一步：确认项目上下文',
       caption: 'MAP / PROJECT / RULE / RUNTIME'
@@ -27,7 +27,7 @@
     {
       kicker: '02 · PROJECT ACCESS',
       title: '把配置放进正确的项目',
-      description: '确认账户权限、项目边界和访问凭证，让后续规则、资源和日志落在同一条业务链路。',
+      description: '进入衡枢真信，核对项目编码 HENGSHUCREDIT 与项目鉴权 CREDIT_HTTP。',
       stat: 'PROJECT / TOKEN',
       tag: 'CONTEXT READY',
       footer: '下一步：准备输入资源',
@@ -36,7 +36,7 @@
     {
       kicker: '03 · DATA RESOURCES',
       title: '准备可以被复用的数据',
-      description: '变量、数据对象、名单、外数、数据库、模型和函数成为规则可引用的输入层。',
+      description: '从法院接口到征信文件，核对名单、数据库、SFTP 与主 A 卡的输入。',
       stat: 'ID / API / MODEL',
       tag: 'INPUTS READY',
       footer: '下一步：进入规则设计器',
@@ -45,7 +45,7 @@
     {
       kicker: '04 · DECISION DESIGN',
       title: '把判断编排成可测试的规则',
-      description: '在九类设计器中配置条件、动作和输出，保存并编译后用样例确认每个命中路径。',
+      description: '打开授信准入策略，沿决策流查看拒绝出口，再执行固定用例。',
       stat: '9 DESIGNERS',
       tag: 'COMPILED',
       footer: '下一步：提交预检与审核',
@@ -53,8 +53,8 @@
     },
     {
       kicker: '05 · RUNTIME GOVERNANCE',
-      title: '让上线结果持续有证据',
-      description: '通过执行日志、血缘、分流实验和账单，复核每次决策的版本、依赖、结果与成本。',
+      title: '复核一笔申请的结果',
+      description: '在执行日志查找授信流水，对照追踪树、额度与调用费用，把复核结论记入台账。',
       stat: 'LOG / LINEAGE / BILLING',
       tag: 'AUDIT READY',
       footer: '流程完成：回到运行证据',

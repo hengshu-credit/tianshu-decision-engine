@@ -38,6 +38,8 @@ try {
 
 已有当前构建时，可在相同环境下运行 `node scripts/docs/capture-credit.cjs`，或在末尾附加一个分组名 `catalog`、`strategy`、`test`、`analysis`、`calls`、`order`、`runtime`。浏览器在实际服务的源下加载本次构建的静态文件，所有业务请求使用正常登录的会话。采集脚本按项目编码进入工作台，再从界面选择规则、实验、外数接口和历史流水。输入输出图单独截取日志详情卡片，保留模拟订单号，并遮盖进件个人字段和外数原始报文。授信决策流按原始字号采集全部节点和连线，点击原图可查看完整 33 个节点。其他画面使用 2560 × 1440 视口。
 
+使用新导入的衡枢真信样例时，可单独运行 `node scripts/docs/capture-credit.cjs modules`。该组通过控制台展示项目看板、征信 SFTP 数据源、授信固定用例、系统对外结果码和台账编辑器。账号需有相应查看权限和台账编辑权限。文章仅在新建页面输入合成示例，不保存、不发布。无需历史演示库或分流扩展。要复现看板中的三笔进件，先完成[开放接口两种场景](../../docs/java-service-integration.html#example)，再使用文中的独立申请号执行一次 SDK 通过样例。使用采集账号按[数据看板说明](../../docs/index.html#dashboard)为衡枢真信配置期数和金额的输出字段。
+
 只更新授信策略流原图时，运行 `node scripts/docs/capture-credit.cjs strategy-flow`。只更新血缘图时，运行 `node scripts/docs/capture-credit.cjs lineage`。血缘截图选择三个下游节点并展开“对齐与分布”，展示八种排列操作。这两个分组均可直接使用已登录账号的凭据采集，无需提供历史流水号。
 
 ## Kibana 订单视图

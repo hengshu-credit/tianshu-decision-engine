@@ -172,6 +172,19 @@
       "images": [
         "project-usage-credit-strategy-flow.png"
       ]
+    },
+    "credit-modules": {
+      "source": "控制台连接隔离样例库，展示合成申请、SFTP、固定用例和系统配置。台账内容在新建页输入，未发布。",
+      "capturedAt": "2026-12-24T18:07:23.058Z",
+      "project": "HENGSHUCREDIT",
+      "rule": "CREDIT_ADMISSION",
+      "images": [
+        "project-usage-credit-cases.png",
+        "project-usage-credit-dashboard.png",
+        "project-usage-credit-ledger.png",
+        "project-usage-credit-settings.png",
+        "project-usage-credit-sftp.png"
+      ]
     }
   }
 }

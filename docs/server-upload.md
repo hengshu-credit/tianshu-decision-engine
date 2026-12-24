@@ -10,6 +10,8 @@
 - **本机部署**只添加选中服务所需的文件和独立 Compose 操作。例如只选 SFTP 时保留现有 MySQL 和 Redis 地址。
 - **不启用**不加入本次清单。Kafka、ES、Kibana、ClamD、Python 和独立 SDK 按需选择。
 
+仅在隔离的新安装中选择[衡枢真信演示](deployment.html#credit-demo)。使用统一项目、本机 MySQL 和 Redis，启用 ClamD 并核对平台 SFTP 指纹。样例需要在常规启动完成后单独导入。日常更新沿用原数据。
+
 详细文件和目录说明见[从零部署与更新](deployment-quickstart.md#目录与服务选择)。新安装的平铺目录使用根目录 .env.server，只有独立 SDK 需要另配 .env.client。完整 ZIP 请另行保存，便于按需提取文件和对应源码。
 
 ## 已有共享目录

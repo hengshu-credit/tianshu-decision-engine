@@ -22,12 +22,12 @@
         </a>
         <nav id="toc" class="header-menu" aria-label="接入教程目录">
           <a href="#mode">执行模式</a>
-<a href="#sdk">引入 SDK</a>
-<a href="#config">Java 配置</a>
-<a href="#api">业务接口</a>
-<a href="#logging">日志追踪</a>
-<a href="#example">运行示例</a>
-<a href="#multi">多项目</a>
+          <a href="#sdk">引入 SDK</a>
+          <a href="#config">Java 配置</a>
+          <a href="#api">业务接口</a>
+          <a href="#logging">日志追踪</a>
+          <a href="#example">授信示例</a>
+          <a href="#multi">多项目</a>
         </nav>
         <div class="header-actions"><button class="icon-button" id="theme-toggle" type="button" aria-label="切换阅读主题">☼</button></div>
       </div>
@@ -39,12 +39,12 @@
           <div class="hero-main">
             <div class="eyebrow">TIANSHU DECISION ENGINE · JAVA INTEGRATION</div>
             <h1>让 Java 服务，接入<br /><em>可验证的决策执行链路。</em></h1>
-            <p class="hero-copy">根据规则依赖选择直接调用 Server API 或本地 SDK 执行，并把鉴权、追踪和错误处理放进业务服务边界。</p>
+            <p class="hero-copy">以衡枢真信的授信准入策略为例，选择 OpenAPI 或 Java SDK，核对项目鉴权、请求结构、业务结论和执行流水。</p>
             <div class="hero-actions">
               <a class="button button-quiet button-link" href="https://hengshucredit.com/" target="_blank" rel="noreferrer"><span class="button-icon button-icon-logo"><img src="project-usage/hengshucredit_animated.svg" alt="" /></span><span>官网</span></a>
               <a class="button button-quiet button-link" href="https://github.com/hengshu-credit/tianshu-decision-engine" target="_blank" rel="noreferrer"><span class="button-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2" /></svg></span><span>开源</span></a>
               <a class="button button-primary button-link" href="#mode"><span class="button-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 9 10-5 10 5-10 5L2 9Z" /><path d="M6 11v4c2.8 2.2 9.2 2.2 12 0v-4M22 9v6" /></svg></span><span>教程</span></a>
-              <a class="button button-quiet button-link" href="deployment.html#sdk"><span class="button-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16" /></svg></span><span>HTTP SDK</span></a>
+              <a class="button button-quiet button-link" href="#example"><span class="button-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16" /></svg></span><span>授信示例</span></a>
             </div>
           </div>
           <div class="hero-visual sdk-visual" aria-label="Java SDK 接入链路示意">
@@ -52,7 +52,7 @@
             <div class="hero-visual-head"><span><i></i> JAVA / SDK LINK</span><b>TRACE READY</b></div>
             <div class="hero-visual-stage hero-visual-flow">
               <div class="hero-visual-node node-business"><span>01</span><strong>BUSINESS</strong><small>request</small></div><div class="hero-visual-arrow">→</div>
-              <div class="hero-visual-node node-sdk"><span>02</span><strong>SDK</strong><small>auth + cache</small></div><div class="hero-visual-arrow">→</div>
+              <div class="hero-visual-node node-sdk"><span>02</span><strong>API / SDK</strong><small>project auth</small></div><div class="hero-visual-arrow">→</div>
               <div class="hero-visual-node node-engine"><span>03</span><strong>ENGINE</strong><small>execute</small></div>
               <div class="hero-visual-line line-flow"></div>
             </div>
@@ -60,28 +60,49 @@
           </div>
         </section>
 
-        <div class="notice notice-blue"><span class="notice-icon" aria-hidden="true">i</span><div class="integration-intro"><strong>先确定交付模式，再复制对应配置。</strong>
-<p>业务系统直接调用 Server API，不需要安装客户端、部署转发服务或连接 Redis。接口文档从项目「API」按钮下载。</p>
-<p>以下第 1–5、7 节描述可选 Java SDK <code>rule-engine-client-sdk</code>；只有本地执行模式需要 Redis 和规则同步。直接 HTTP 调用见第 6 节。</p>
-</div></div>
-        <div class="deployment-body"><section class="manual-section deployment-section" id="mode" data-search="1. 确定规则范围与执行位置 项目规则：使用所属项目的凭据。 全局规则：先在调用项目中关联全局规则，再使用该项目凭据调用。全局不代表匿名可用，也不代表任何项目均可执行。 多项目：每个项目使用独立凭据与 SDK 实例； project-id 、 project-code 必须与凭据所属项目一致。不能通过业务请求中的项目字段扩大权限。 只有已发布规则可以通过开放接口访问；草稿、审核中及下线规则不可调用。 server-side-execution: true 表示 SDK 通过 HTTP 请求引擎服务端执行。涉及 API、数据库、名单、模型、派生变量或服务端函数等运行依赖时，应使用此模式。 server-side-execution: false 表示 Java 服务执行本地缓存的脚本。该模式不执行服务端变量解析流程，需要业务服务准备完整输入并提供所需函数和运行依赖；只有这个本地纯计算模式需要配置 Redis，SDK 启动时才会同步规则/函数并建立项目频道订阅。 server-side-execution: true 不下载规则、不订阅 Redis，通过 HTTP 调用服务端执行，实验和跨请求执行状态也仅在该模式可用。SDK 两种模式都不直连引擎 MySQL。"><h2>1. 确定规则范围与执行位置</h2>
-<ul>
-<li>项目规则：使用所属项目的凭据。</li>
-<li>全局规则：先在调用项目中关联全局规则，再使用该项目凭据调用。全局不代表匿名可用，也不代表任何项目均可执行。</li>
-<li>多项目：每个项目使用独立凭据与 SDK 实例；<code>project-id</code>、<code>project-code</code> 必须与凭据所属项目一致。不能通过业务请求中的项目字段扩大权限。</li>
-<li>只有已发布规则可以通过开放接口访问；草稿、审核中及下线规则不可调用。</li>
-</ul>
-<p><code>server-side-execution: true</code> 表示 SDK 通过 HTTP 请求引擎服务端执行。涉及 API、数据库、名单、模型、派生变量或服务端函数等运行依赖时，应使用此模式。</p>
-<p><code>server-side-execution: false</code> 表示 Java 服务执行本地缓存的脚本。该模式不执行服务端变量解析流程，需要业务服务准备完整输入并提供所需函数和运行依赖；只有这个本地纯计算模式需要配置 Redis，SDK 启动时才会同步规则/函数并建立项目频道订阅。<code>server-side-execution: true</code> 不下载规则、不订阅 Redis，通过 HTTP 调用服务端执行，实验和跨请求执行状态也仅在该模式可用。SDK 两种模式都不直连引擎 MySQL。</p>
-</section><section class="manual-section deployment-section" id="sdk" data-search="2. 引入 SDK 在 JDK 17、Spring Boot 3 的 Web 服务中增加依赖： &lt;dependency&gt;
-    &lt;groupId&gt;com.hengshucredit.rule&lt;/groupId&gt;
-    &lt;artifactId&gt;rule-engine-client-sdk&lt;/artifactId&gt;
-    &lt;version&gt;1.0.0-SNAPSHOT&lt;/version&gt;
-&lt;/dependency&gt;
-&lt;dependency&gt;
-    &lt;groupId&gt;org.springframework.boot&lt;/groupId&gt;
-    &lt;artifactId&gt;spring-boot-starter-web&lt;/artifactId&gt;
-&lt;/dependency&gt; SDK 尚未发布公共 Maven 仓库。先在引擎源码根目录执行 mvn clean install -DskipTests 安装本地依赖，或由团队提供内部 Maven 仓库。Web 依赖版本由业务项目的 Spring Boot parent / BOM 管理。"><h2>2. 引入 SDK</h2>
+        <div class="notice notice-blue"><span class="notice-icon" aria-hidden="true">i</span><div class="integration-intro"><strong>先准备衡枢真信演示项目。</strong>
+            <p>从<a href="deployment.html#credit-demo">部署教程</a>导入两套项目，或使用已有演示环境。只试 HTTP 时，直接跳到<a href="#example">通过与法院拒绝示例</a>。两种入口使用不同申请号。</p>
+          </div></div>
+        <div class="deployment-body">
+<section class="manual-section deployment-section" id="mode" data-search="1. 确定规则范围与执行位置">
+<h2>1. 确定规则范围与执行位置</h2>
+<p>在“项目管理”找到衡枢真信（<code>HENGSHUCREDIT</code>），从“API”下载字段和鉴权说明。在该行“鉴权”中找到 <code>CREDIT_HTTP</code>，由有权查看完整值的人员将 API Key 注入业务服务。确认 <code>CREDIT_ADMISSION</code> 已发布。示例使用服务根地址 <code>RULE_SERVER_URL</code>（不带 <code>/api</code> 和末尾斜杠）和本次安装的 <code>CREDIT_API_KEY</code>。</p>
+<table>
+<thead>
+<tr>
+<th>接入方式</th>
+<th>适用场景</th>
+<th>请求与结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>项目 OpenAPI</td>
+<td>对接已发布的请求和响应映射</td>
+<td>按契约直接提交 JSON，读取 <code>data.result</code> 等业务字段</td>
+</tr>
+<tr>
+<td>标准 Server API</td>
+<td>调用已发布的规则，保留标准执行结构</td>
+<td>将业务字段放在 <code>params</code>，读取 <code>data.result</code> 对象中的业务字段</td>
+</tr>
+<tr>
+<td>Java SDK 服务端执行</td>
+<td>在 Java 服务中封装标准调用</td>
+<td>传入 Map 或 DTO，读取 <code>RuleResult.getResult()</code></td>
+</tr>
+<tr>
+<td>Java SDK 本地执行</td>
+<td>入参和本地函数足够的纯计算规则</td>
+<td>本地缓存脚本，使用 Redis 订阅变更</td>
+</tr>
+</tbody>
+</table>
+<p><strong>授信样例选择服务端执行。</strong> 法院接口、只读查询、名单、SFTP 取件和主 A 卡都由引擎处理。直接调用 HTTP 和 SDK 服务端模式均无须部署独立 runtime，业务应用也无须连接引擎 MySQL 或订阅 Redis。</p>
+<p>项目凭据使用本项目授权。合作机构在“项目管理 → 全局项目鉴权”按凭据选择仅全局、全局及指定项目或全局及全部项目。跨项目同步规则和函数另用受信任客户端的 Ed25519 身份。详见<a href="https://github.com/hengshu-credit/tianshu-decision-engine/blob/master/docs/institution-auth.md">机构授权范围</a>。</p>
+</section>
+<section class="manual-section deployment-section" id="sdk" data-search="2. 引入 SDK">
+<h2>2. 引入 SDK</h2>
 <p>在 JDK 17、Spring Boot 3 的 Web 服务中增加依赖：</p>
 <pre><code class="language-xml">&lt;dependency&gt;
     &lt;groupId&gt;com.hengshucredit.rule&lt;/groupId&gt;
@@ -94,36 +115,29 @@
 &lt;/dependency&gt;
 </code></pre>
 <p>SDK 尚未发布公共 Maven 仓库。先在引擎源码根目录执行 <code>mvn clean install -DskipTests</code> 安装本地依赖，或由团队提供内部 Maven 仓库。Web 依赖版本由业务项目的 Spring Boot parent / BOM 管理。</p>
-</section><section class="manual-section deployment-section" id="config" data-search="3. 配置 Java 服务 rule-engine:
-  client:
-    server-url: ${RULE_SERVER_URL}
-    app-name: risk-service
-    project-id: ${RULE_PROJECT_ID}
-    project-code: ${RULE_PROJECT_CODE}
-    token: ${PROJECT_ACCESS_TOKEN}
-    server-side-execution: true
-    http-timeout-ms: 10000
-    trace-enabled: false
-    log-report-enabled: false
-spring:
-  data:
-    redis:
-      host: ${REDIS_HOST}
-      port: ${REDIS_PORT:6379}
-      password: ${REDIS_PASSWORD}
-      database: ${REDIS_DATABASE:0} 项目凭据在“项目管理 → 调用鉴权”中取得；实际入口以控制台为准。凭据仅放在 Java 服务的 Secret/环境变量中，不交给浏览器或移动端。Redis 地址、密码和 database 必须与引擎服务端一致。 project-code 是实时推送路由键； app-name 只标识业务应用，不授予权限。HTTP 超时应覆盖规则、外数调用及轮询总耗时。 账号密码、API Key、HMAC-SHA256 的配置见 部署与接入 ，也可直接复制该项目导出 API 文档中的鉴权配置。"><h2>3. 配置 Java 服务</h2>
+</section>
+<section class="manual-section deployment-section" id="config" data-search="3. 配置 Java 服务">
+<h2>3. 配置 Java 服务</h2>
+<p>将以下内容放入业务服务的 <code>application.yml</code>。<code>CREDIT_PROJECT_ID</code> 取自本次安装的项目详情，不能沿用其他环境的 ID。</p>
 <pre><code class="language-yaml">rule-engine:
   client:
     server-url: ${RULE_SERVER_URL}
-    app-name: risk-service
-    project-id: ${RULE_PROJECT_ID}
-    project-code: ${RULE_PROJECT_CODE}
-    token: ${PROJECT_ACCESS_TOKEN}
+    app-name: credit-service
+    project-id: ${CREDIT_PROJECT_ID}
+    project-code: HENGSHUCREDIT
+    auth-type: API_KEY
+    api-key: ${CREDIT_API_KEY}
+    api-key-placement: HEADER
+    api-key-parameter-name: X-Rule-Api-Key
     server-side-execution: true
-    http-timeout-ms: 10000
+    http-timeout-ms: 30000
     trace-enabled: false
     log-report-enabled: false
-spring:
+</code></pre>
+<p>SDK 默认先用项目 API Key 换取短期令牌。<code>app-name</code> 只标识业务应用。SDK 默认超时为 3000 毫秒，样例改为 30000 毫秒，现场需结合供应商响应、轮询和网关超时调整。其他凭据类型和签名见<a href="#example">部署与接入</a>。</p>
+<h3>本地纯计算才需要的配置</h3>
+<p>仅对可独立执行的规则切换到 <code>server-side-execution: false</code>（SDK 默认值），并在同一配置文件顶层增加以下连接。Redis 实例、密码和 database 与 server 一致。</p>
+<pre><code class="language-yaml">spring:
   data:
     redis:
       host: ${REDIS_HOST}
@@ -131,9 +145,32 @@ spring:
       password: ${REDIS_PASSWORD}
       database: ${REDIS_DATABASE:0}
 </code></pre>
-<p>项目凭据在“项目管理 → 调用鉴权”中取得；实际入口以控制台为准。凭据仅放在 Java 服务的 Secret/环境变量中，不交给浏览器或移动端。Redis 地址、密码和 database 必须与引擎服务端一致。<code>project-code</code> 是实时推送路由键；<code>app-name</code> 只标识业务应用，不授予权限。HTTP 超时应覆盖规则、外数调用及轮询总耗时。</p>
-<p>账号密码、API Key、HMAC-SHA256 的配置见 <a href="deployment.html#sdk">部署与接入</a>，也可直接复制该项目导出 API 文档中的鉴权配置。</p>
-</section><section class="manual-section deployment-section" id="api" data-search="4. 暴露业务接口并处理结果 将以下类放入业务应用的 Spring 扫描包中，把 RISK_RULE 替换为授权范围内的已发布规则编码。生产应固定或校验规则白名单，不能把任意规则执行接口无鉴权地对外开放。 import com.hengshucredit.rule.client.RuleEngineClient;
+<p>本地模式启动时同步规则及函数。项目客户端按真实 <code>project-code</code> 订阅项目频道和全局广播，<code>project-id</code> 用于函数同步。切换至服务端模式后不下载规则、不订阅推送。分流实验与跨请求执行状态只在服务端模式可用。</p>
+<h3>全局规则访问（Ed25519）</h3>
+<p>仅在需要全量同步时使用。通过受控的密钥管理流程生成密钥对，把公钥放入服务端配置，私钥仅注入客户端。JDK 17 中可以调用仓库提供的工具生成密钥对。</p>
+<pre><code class="language-java">var pair = com.hengshucredit.rule.model.security.GlobalAccessSignature.generateKeyPair();
+// 将 pair.privateKey() 交给客户端密钥存储，避免输出到日志。
+var publicKey = pair.publicKey();
+</code></pre>
+<p>服务端配置公钥及其标识。</p>
+<pre><code class="language-dotenv">RULE_GLOBAL_ACCESS_ENABLED=true
+RULE_GLOBAL_ACCESS_KEY_ID=default
+RULE_GLOBAL_ACCESS_PUBLIC_KEY=&lt;publicKey&gt;
+</code></pre>
+<p>本地同步客户端示例，应用负责启动和关闭客户端。</p>
+<pre><code class="language-java">RuleEngineClient client = RuleEngineClient.builder()
+        .serverUrl(serverUrl)
+        .globalKeyAuth(&quot;default&quot;, privateKey)
+        .connectionFactory(redis)
+        .build();
+client.start();
+</code></pre>
+<p>本地全量同步时省略 <code>project-code</code>，SDK 的 <code>/sync/all</code> 和 <code>/sync/functions/all</code> 会同步全部已发布规则与启用函数，并订阅所有规则推送。全量同步不会让本地客户端执行外数或 SFTP 取件，含这些依赖的规则仍需使用服务端执行模式。签名包含 HTTP 方法、原始路径、原始查询串、请求体摘要、时间戳和随机 nonce，服务端会校验时间窗并拒绝 nonce 重放。</p>
+</section>
+<section class="manual-section deployment-section" id="api" data-search="4. 暴露业务接口并处理结果">
+<h2>4. 暴露业务接口并处理结果</h2>
+<p>在 Spring 扫描路径下放置以下类，业务入口固定调用授信准入策略。用第 6 节的合成 JSON 调用 <code>POST /api/decision</code>，将 <code>request_id</code> 另设为 <code>SDK-PASS-001</code>，<code>device_id</code> 设为 <code>sdk-device-1</code>，避免与另一入口的订单冲突。SDK 参数直接传业务字段。</p>
+<pre><code class="language-java">import com.hengshucredit.rule.client.RuleEngineClient;
 import com.hengshucredit.rule.model.dto.RuleResult;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -142,61 +179,39 @@ import java.util.Map;
 @RestController
 @RequestMapping(&quot;/api/decision&quot;)
 public class DecisionController {
-    private final RuleEngineClient ruleClient;
+    private final RuleEngineClient client;
 
-    public DecisionController(RuleEngineClient ruleClient) {
-        this.ruleClient = ruleClient;
+    public DecisionController(RuleEngineClient client) {
+        this.client = client;
     }
 
     @PostMapping
-    public ResponseEntity&lt;RuleResult&gt; decide(@RequestBody Map&lt;String, Object&gt; params) {
-        RuleResult result = ruleClient.execute(&quot;RISK_RULE&quot;, params);
-        return ResponseEntity.status(result.isSuccess() ? 200 : 422).body(result);
-    }
-} 调用业务接口时，请求体直接使用规则文档 params 内的结构，例如 {&quot;age&quot;:18} ；SDK 也接受字段名与规则输入一致的 Java DTO。SDK 返回的 RuleResult 包含 success 、 result 、 errorMessage 、 traceId 、 traces 、 executeTimeMs ，没有引擎 HTTP 接口外层的 code/message/data 。 success=true 仅代表规则执行成功，实际通过、拒绝、人工复核取决于 result 中定义的业务字段。示例将执行失败映射为 HTTP 422；业务服务应另行提供自身鉴权、输入校验、异常映射和明确的失败策略，不能在引擎错误或超时时默认放行。默认不要把包含敏感输入的追踪明细直接返回终端用户。 如果绕过 SDK 直接调用引擎，请求如下（Shell 示例）： curl -X POST https://engine.example.com/api/rule/sync/execute/RISK_RULE \
-  -H &#x27;X-Rule-Token: &lt;PROJECT_TOKEN&gt;&#x27; \
-  -H &#x27;Content-Type: application/json&#x27; \
-  -d &#x27;{&quot;clientAppName&quot;:&quot;risk-service&quot;,&quot;traceEnabled&quot;:false,&quot;params&quot;:{&quot;age&quot;:18}}&#x27; HTTP 响应先检查外层 success === true（未启用结果码映射时，成功码为字符串 000000） ，最后读取 data.result 。401/403 检查鉴权；404 检查所属项目、全局关联与发布状态。 traceEnabled 位于请求体顶层，不在 params 中，默认 true；JSON 使用布尔值，multipart 可使用字符串 true / false ，其他值返回平台码 100001。 外数原始报文关联 规则中的 API 外数变量结果会带有统一的 externalCall 信息： externalCall.callId 是一次逻辑调用的稳定关联键， externalCall.request.rawBody 、 externalCall.rawResponseBody 是供应商请求体和原始响应体， rawRequestAvailable / rawResponseAvailable 标明对应报文是否实际存在。 externalCall.traceSteps 还按顺序记录规则入参、API 请求拼装、脱敏鉴权、外部请求、响应处理、字段映射和 API 变量实际赋值。顶层也提供同名 callId 、 rawRequestBody 、 rawResponseBody ，业务系统可直接落库或透传，不需要根据缓存、重试或 responseMapping 进行分支判断。 需要在规则执行结束后补查报文时，使用同一项目令牌调用： GET /api/rule/runtime/external-calls/{callId} 该接口只返回调用所属项目的报文；缓存命中没有真实的供应商请求， rawRequestAvailable=false 属于正常情况，响应仍可通过 callId 关联。 外数接口的报文留存策略还可以在控制台按请求/响应分别配置：选择实际报文或脚本显式写入的 state.logRequestBody / state.logResponseBody 中间副本，配置 JSONPath 排除字段和单字段字节上限；Base64、3DES Base64 解密只生成分析副本，失败时不会回退覆盖未处理密文， originalRequestBody / originalResponseBody 仍保存供应商实际报文，规则实时结果不受影响。"><h2>4. 暴露业务接口并处理结果</h2>
-<p>将以下类放入业务应用的 Spring 扫描包中，把 <code>RISK_RULE</code> 替换为授权范围内的已发布规则编码。生产应固定或校验规则白名单，不能把任意规则执行接口无鉴权地对外开放。</p>
-<pre><code class="language-java">import com.hengshucredit.rule.client.RuleEngineClient;
-import com.hengshucredit.rule.model.dto.RuleResult;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
-import java.util.Map;
-
-@RestController
-@RequestMapping("/api/decision")
-public class DecisionController {
-    private final RuleEngineClient ruleClient;
-
-    public DecisionController(RuleEngineClient ruleClient) {
-        this.ruleClient = ruleClient;
+    public ResponseEntity&lt;?&gt; decide(@RequestBody Map&lt;String, Object&gt; params) {
+        RuleResult execution = client.execute(&quot;CREDIT_ADMISSION&quot;, params);
+        if (!execution.isSuccess() || !(execution.getResult() instanceof Map&lt;?, ?&gt; output)
+                || !(&quot;0&quot;.equals(output.get(&quot;result&quot;)) || &quot;1&quot;.equals(output.get(&quot;result&quot;)))) {
+            return ResponseEntity.status(502).build();
+        }
+        return ResponseEntity.ok(new Decision(output.get(&quot;result&quot;), output.get(&quot;credit_limit&quot;),
+                output.get(&quot;credit_period&quot;), output.get(&quot;priced_rate&quot;), execution.getTraceId()));
     }
 
-    @PostMapping
-    public ResponseEntity&lt;RuleResult&gt; decide(@RequestBody Map&lt;String, Object&gt; params) {
-        RuleResult result = ruleClient.execute("RISK_RULE", params);
-        return ResponseEntity.status(result.isSuccess() ? 200 : 422).body(result);
-    }
+    public record Decision(Object result, Object creditLimit, Object creditPeriod,
+                           Object pricedRate, String traceId) {}
 }
 </code></pre>
-<p>调用业务接口时，请求体直接使用规则文档 <code>params</code> 内的结构，例如 <code>{"age":18}</code>；SDK 也接受字段名与规则输入一致的 Java DTO。SDK 返回的 <code>RuleResult</code> 包含 <code>success</code>、<code>result</code>、<code>errorMessage</code>、<code>traceId</code>、<code>traces</code>、<code>executeTimeMs</code>，没有引擎 HTTP 接口外层的 <code>code/message/data</code>。</p>
-<p><code>success=true</code> 仅代表规则执行成功，实际通过、拒绝、人工复核取决于 <code>result</code> 中定义的业务字段。示例将执行失败映射为 HTTP 422；业务服务应另行提供自身鉴权、输入校验、异常映射和明确的失败策略，不能在引擎错误或超时时默认放行。默认不要把包含敏感输入的追踪明细直接返回终端用户。</p>
-<p>如果绕过 SDK 直接调用引擎，请求如下（Shell 示例）：</p>
-<pre><code class="language-bash">curl -X POST https://engine.example.com/api/rule/sync/execute/RISK_RULE \
-  -H 'X-Rule-Token: &lt;PROJECT_TOKEN&gt;' \
-  -H 'Content-Type: application/json' \
-  -d '{"clientAppName":"risk-service","traceEnabled":false,"params":{"age":18}}'
-</code></pre>
-<p>HTTP 响应先检查外层 <code>success === true</code>（未启用结果码映射时，成功码为 <code>&quot;000000&quot;</code>），最后读取 <code>data.result</code>。401/403 检查鉴权；404 检查所属项目、全局关联与发布状态。<code>traceEnabled</code> 位于请求体顶层，不在 <code>params</code> 中，默认 true；JSON 使用布尔值，multipart 可使用字符串 <code>true</code> / <code>false</code>，其他值返回平台码 100001。</p>
+<p><code>isSuccess()</code> 表示执行成功。业务结论在 <code>getResult()</code> 返回的字段中。正常授信样例还会返回 <code>main_a_score=594.02</code> 和 <code>multi_score=550</code>，上述业务接口只选取结论、额度、期数、定价和追踪号。</p>
+<p>示例演示字段提取。上线前为业务接口增加调用鉴权、输入校验与统一异常处理。捕获 SDK 抛出的 <code>RuleHttpException</code> 等异常，区分等待、冲突、限流与失败，保存追踪号，状态未知时不得默认放行。避免将原始执行对象、个人输入和追踪明细直接返回前端。</p>
 <h3>外数原始报文关联</h3>
-<p>规则中的 API 外数变量结果会带有统一的 <code>externalCall</code> 信息：<code>externalCall.callId</code> 是一次逻辑调用的稳定关联键，<code>externalCall.request.rawBody</code>、<code>externalCall.rawResponseBody</code> 是供应商请求体和原始响应体，<code>rawRequestAvailable</code> / <code>rawResponseAvailable</code> 标明对应报文是否实际存在。<code>externalCall.traceSteps</code> 还按顺序记录规则入参、API 请求拼装、脱敏鉴权、外部请求、响应处理、字段映射和 API 变量实际赋值。顶层也提供同名 <code>callId</code>、<code>rawRequestBody</code>、<code>rawResponseBody</code>，业务系统可直接落库或透传，不需要根据缓存、重试或 responseMapping 进行分支判断。</p>
+<p>规则中的 API 外数变量结果会带有统一的 <code>externalCall</code> 信息：<code>externalCall.callId</code> 是一次逻辑调用的稳定关联键，<code>externalCall.request.rawBody</code>、<code>externalCall.rawResponseBody</code> 是供应商请求体和原始响应体，<code>rawRequestAvailable</code> / <code>rawResponseAvailable</code> 标明对应报文是否实际存在。<code>externalCall.traceSteps</code> 还按顺序记录规则入参、API 请求拼装、脱敏鉴权、外部请求、响应处理、字段映射和 API 变量实际赋值。顶层也提供同名 <code>callId</code>、<code>rawRequestBody</code>、<code>rawResponseBody</code>，只在授权范围内查看报文，业务日志优先记录关联键。</p>
 <p>需要在规则执行结束后补查报文时，使用同一项目令牌调用：</p>
 <pre><code class="language-text">GET /api/rule/runtime/external-calls/{callId}
 </code></pre>
 <p>该接口只返回调用所属项目的报文；缓存命中没有真实的供应商请求，<code>rawRequestAvailable=false</code> 属于正常情况，响应仍可通过 <code>callId</code> 关联。</p>
-<p>外数接口的报文留存策略还可以在控制台按请求/响应分别配置：选择实际报文或脚本显式写入的 <code>state.logRequestBody</code>/<code>state.logResponseBody</code> 中间副本，配置 JSONPath 排除字段和单字段字节上限；Base64、3DES Base64 解密只生成分析副本，失败时不会回退覆盖未处理密文，<code>originalRequestBody</code>/<code>originalResponseBody</code> 仍保存供应商实际报文，规则实时结果不受影响。</p>
-</section><section class="manual-section deployment-section" id="logging" data-search="5. 日志追踪开关 配置 默认值 作用 trace-enabled true 控制本地及服务端执行的表达式追踪；关闭后不返回表达式 traces ，仍保留 traceId log-report-enabled true 控制 SDK 本地执行 日志上报；关闭后 HTTP、Kafka、自定义 reporter 均不接收日志 两个开关独立：关闭追踪但保留上报时，可保留基础执行日志；开启追踪但关闭上报时，可在 Java 服务读取追踪而不从 SDK 上报。服务端执行不重复从客户端上报日志。服务端基础执行日志、鉴权审计、外数日志及计费不受 log-report-enabled 控制；两个开关都关闭不等于平台不留任何日志。 本地上报默认使用有界 HTTP 异步队列。启用上报且有自定义 ExecutionLogReporter 时使用自定义实现，使用内置 Kafka 通道必须显式配置 log-report-transport: KAFKA，不会因存在 KafkaTemplate 自动切换。日志上报失败不应改变决策结果。程序化 Builder 支持 .traceEnabled(false).logReportEnabled(false) ；即使显式传入 reporter，关闭上报仍然生效。"><h2>5. 日志追踪开关</h2>
+<p>控制台可分别设置请求与响应的报文保存方式。仅原始报文、仅分析副本及双份留存的配置和 Base64 解码示例见<a href="https://github.com/hengshu-credit/tianshu-decision-engine/blob/master/docs/api-execution-unification.md#大报文保存方式">外数 API 报文留存</a>。实时请求、业务映射及规则执行均沿用既有契约。</p>
+</section>
+<section class="manual-section deployment-section" id="logging" data-search="5. 日志追踪开关">
+<h2>5. 日志追踪开关</h2>
 <table>
 <thead>
 <tr>
@@ -219,48 +234,91 @@ public class DecisionController {
 </tbody>
 </table>
 <p>两个开关独立：关闭追踪但保留上报时，可保留基础执行日志；开启追踪但关闭上报时，可在 Java 服务读取追踪而不从 SDK 上报。服务端执行不重复从客户端上报日志。服务端基础执行日志、鉴权审计、外数日志及计费不受 <code>log-report-enabled</code> 控制；两个开关都关闭不等于平台不留任何日志。</p>
-<p>本地上报默认使用有界 HTTP 异步队列。启用上报且有自定义 <code>ExecutionLogReporter</code> 时使用自定义实现，使用内置 Kafka 通道必须显式配置 <code>log-report-transport: KAFKA</code>，不会因存在 <code>KafkaTemplate</code> 自动切换。日志上报失败不应改变决策结果。程序化 Builder 支持 <code>.traceEnabled(false).logReportEnabled(false)</code>；即使显式传入 reporter，关闭上报仍然生效。</p>
-</section><section class="manual-section deployment-section" id="example" data-search="6. 直接调用 Server API 请求直接发往 Server（默认 8080，或反向代理后的 HTTPS 地址），不需要单独部署客户端服务。 标准执行： POST /api/rule/sync/execute/{ruleCode} ，请求体使用 params 、 clientAppName 和可选的 traceEnabled 。 开放接口执行： POST /api/rule/openapi/{ruleCode} ，需先启用并发布规则开放接口；携带项目调用凭据及匹配的 X-Auth-Code ，请求和响应按发布契约映射。 状态查询： GET /api/rule/runtime/executions/{traceId} ；恢复执行： POST /api/rule/runtime/executions/{traceId}/resume 。 项目「API」按钮继续下载包含字段、鉴权及多语言调用样例的 API 文档。凭据只保存在业务服务中，网络超时后先查询执行状态，避免盲目重放。"><h2>6. 直接调用 Server API</h2>
-<p>请求直接发往 Server（默认 8080，或反向代理后的 HTTPS 地址），不需要单独部署客户端服务。</p>
+<p>本地上报默认使用有界 HTTP 异步队列。启用上报且有自定义 <code>ExecutionLogReporter</code> 时使用自定义实现；使用内置 Kafka 通道必须显式配置 <code>log-report-transport: KAFKA</code>，不会因宿主存在 <code>KafkaTemplate</code> 自动切换。Kafka 配置、项目隔离、失败补报与旧版迁移见 <a href="https://github.com/hengshu-credit/tianshu-decision-engine/blob/master/docs/kafka-execution-logs.md">Kafka 执行日志上报</a>。日志上报失败不应改变决策结果。程序化 Builder 支持 <code>.traceEnabled(false).logReportEnabled(false)</code>；即使显式传入 reporter，关闭上报仍然生效。</p>
+</section>
+<section class="manual-section deployment-section" id="example" data-search="6. 直接调用 Server API">
+<h2>6. 直接调用 Server API</h2>
+<h3>衡枢真信开放接口</h3>
+<p>以下 Bash 示例仅用于导入样例的隔离环境。将 <code>RULE_SERVER_URL</code> 设置为可达的服务根地址，例如本机 <code>http://127.0.0.1:8080</code>。用本次部署的 <code>CREDIT_HTTP</code> 密钥设置 <code>CREDIT_API_KEY</code>。下列字段均为合成数据。</p>
+<pre><code class="language-bash">curl -i -X POST &quot;${RULE_SERVER_URL}/api/rule/openapi/CREDIT_ADMISSION&quot; \
+  -H 'Content-Type: application/json' \
+  -H 'X-Auth-Code: CREDIT_HTTP' \
+  -H &quot;X-Rule-Api-Key: ${CREDIT_API_KEY}&quot; \
+  --data-binary @- &lt;&lt;'JSON'
+{
+  &quot;request_id&quot;: &quot;DEMO-PASS&quot;,
+  &quot;name&quot;: &quot;合成申请人&quot;,
+  &quot;idcard_no&quot;: &quot;110105199002030718&quot;,
+  &quot;mobile_no&quot;: &quot;13862097542&quot;,
+  &quot;idcard_expiry_date&quot;: &quot;长期&quot;,
+  &quot;contact&quot;: {
+    &quot;mobile_no&quot;: &quot;13928046173&quot;
+  },
+  &quot;device_id&quot;: &quot;sample-device-1&quot;,
+  &quot;gps_latitude&quot;: 28.489,
+  &quot;gps_longitude&quot;: 101.351
+}
+JSON
+</code></pre>
+<p>只改变上面 JSON 的 <code>request_id</code> 即可对照两条路径。两笔都可以返回 HTTP 200 和 <code>success=true</code>。记录各自的 <code>traceId</code>，先判断执行状态，再读取业务结果。</p>
+<table>
+<thead>
+<tr>
+<th>申请号</th>
+<th>data.result</th>
+<th>credit_limit</th>
+<th>credit_period</th>
+<th>priced_rate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>DEMO-PASS</code></td>
+<td><code>"0"</code> 通过</td>
+<td>20000</td>
+<td>12</td>
+<td>16</td>
+</tr>
+<tr>
+<td><code>DEMO-COURT-REJECT</code></td>
+<td><code>"1"</code> 法院拒绝</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p>执行结果与已发布的业务响应映射有关。默认平台成功码为字符串 <code>"000000"</code>，系统配置可映射对外结果码。进入<a href="index.html#executions">执行日志</a>，按本次根流水查“调用与费用”，对比 <code>HS_API_COURT</code> 与后续主 A 卡、征信取件记录。启用 Kibana 后可按<a href="kibana-order-history.html">订单历史示例</a>查询。</p>
+<h3>标准执行、状态查询与重试</h3>
 <ul>
-<li>标准执行：<code>POST /api/rule/sync/execute/{ruleCode}</code>，请求体使用 <code>params</code>、<code>clientAppName</code> 和可选的 <code>traceEnabled</code>。</li>
-<li>开放接口执行：<code>POST /api/rule/openapi/{ruleCode}</code>，需先启用并发布规则开放接口；携带项目调用凭据及匹配的 <code>X-Auth-Code</code>，请求和响应按发布契约映射。</li>
-<li>状态查询：<code>GET /api/rule/runtime/executions/{traceId}</code>；恢复执行：<code>POST /api/rule/runtime/executions/{traceId}/resume</code>。</li>
+<li><strong>标准执行</strong>使用 <code>POST /api/rule/sync/execute/CREDIT_ADMISSION</code>，与 SDK 服务端模式一致。请求体形如 <code>{"clientAppName":"credit-service","traceEnabled":false,"params":{}}</code>。将上面的完整业务对象填入 <code>params</code>，使用新的申请号和设备号。凭据按项目配置传入，样例使用 <code>X-Rule-Api-Key</code>。此时业务结论在 <code>data.result.result</code>。</li>
+<li><strong>分流实验</strong>使用 <code>POST /api/rule/runtime/experiment/execute/{experimentCode}</code> 或 <code>executeExperiment</code>。需先部署并启用目标实验。基础授信样例不含 <code>CREDIT_LIMIT_30_70</code>。</li>
+<li><strong>查单与恢复</strong>使用原授权调用 <code>GET /api/rule/runtime/executions/{traceId}</code> 或 <code>getExecutionStatus</code>。仅对可恢复的等待状态使用 <code>POST /api/rule/runtime/executions/{traceId}/resume</code> 或 <code>resumeExecution</code>，传回原业务入参。</li>
+<li><strong>异步接单</strong>使用 <code>POST /api/rule/sync/orders/{ruleCode}</code> 并传 <code>Idempotency-Key</code>。需要本地持久回执时见<a href="https://github.com/hengshu-credit/tianshu-decision-engine/blob/master/docs/reliable-rule-delivery.md">可靠投递</a>。已受理或查询成功都需继续检查订单状态。</li>
 </ul>
-<p>项目「API」按钮继续下载包含字段、鉴权及多语言调用样例的 API 文档。凭据只保存在业务服务中，网络超时后先查询执行状态，避免盲目重放。</p>
-</section><section class="manual-section deployment-section" id="multi" data-search="7. 一个 Java 服务连接多个项目 不要修改共享客户端的项目或凭据来处理不同请求。为每个项目声明独立的 Spring Bean，通过 @Qualifier 在业务服务中选择；凭据从服务端配置读取，不接受业务请求直接传入。下面的方法可按不同 Bean 名重复声明： @Bean(name = &quot;creditRuleClient&quot;, initMethod = &quot;start&quot;, destroyMethod = &quot;close&quot;)
-RuleEngineClient creditRuleClient(RedisConnectionFactory redis, Environment env) {
+<p>HTTP 401/403 时核对凭据和范围，404 时检查项目、关联与发布状态，409 时检查幂等键。相同订单重试须保持调用身份、入口和原请求一致。跨接口演示请换新的申请号。超时后先按已有追踪号查单，避免重复取数和计费。</p>
+</section>
+<section class="manual-section deployment-section" id="multi" data-search="7. 一个 Java 服务连接多个项目">
+<h2>7. 一个 Java 服务连接多个项目</h2>
+<p>不要修改共享客户端的项目或凭据来处理不同请求。为每个项目声明独立的 Spring Bean，通过 <code>@Qualifier</code> 在业务服务中选择；凭据从服务端配置读取，不接受业务请求直接传入。下面的方法可按不同 Bean 名重复声明：</p>
+<pre><code class="language-java">@Bean(name = &quot;creditRuleClient&quot;, initMethod = &quot;start&quot;, destroyMethod = &quot;close&quot;)
+RuleEngineClient creditRuleClient(Environment env) {
     return RuleEngineClient.builder()
             .serverUrl(env.getRequiredProperty(&quot;RULE_SERVER_URL&quot;))
-            .appName(&quot;risk-service&quot;)
+            .appName(&quot;credit-service&quot;)
             .projectId(Long.parseLong(env.getRequiredProperty(&quot;CREDIT_PROJECT_ID&quot;)))
             .projectCode(env.getRequiredProperty(&quot;CREDIT_PROJECT_CODE&quot;))
-            .token(env.getRequiredProperty(&quot;CREDIT_PROJECT_TOKEN&quot;))
-            .connectionFactory(redis)
+            .apiKeyAuth(&quot;X-Rule-Api-Key&quot;, env.getRequiredProperty(&quot;CREDIT_API_KEY&quot;), &quot;HEADER&quot;)
             .serverSideExecution(true)
-            .httpTimeoutMs(10000)
-            .traceEnabled(false)
-            .logReportEnabled(false)
-            .build();
-} 该方法放入 @Configuration 类，导入 org.springframework.context.annotation.Bean 、 org.springframework.core.env.Environment 、 org.springframework.data.redis.connection.RedisConnectionFactory 和 SDK 类。手动声明客户端后自动配置不会再创建默认客户端。每个实例有独立缓存、函数和订阅；若连接不同引擎部署，应分别注入对应的 Redis 连接工厂。"><h2>7. 一个 Java 服务连接多个项目</h2>
-<p>不要修改共享客户端的项目或凭据来处理不同请求。为每个项目声明独立的 Spring Bean，通过 <code>@Qualifier</code> 在业务服务中选择；凭据从服务端配置读取，不接受业务请求直接传入。下面的方法可按不同 Bean 名重复声明：</p>
-<pre><code class="language-java">@Bean(name = "creditRuleClient", initMethod = "start", destroyMethod = "close")
-RuleEngineClient creditRuleClient(RedisConnectionFactory redis, Environment env) {
-    return RuleEngineClient.builder()
-            .serverUrl(env.getRequiredProperty("RULE_SERVER_URL"))
-            .appName("risk-service")
-            .projectId(Long.parseLong(env.getRequiredProperty("CREDIT_PROJECT_ID")))
-            .projectCode(env.getRequiredProperty("CREDIT_PROJECT_CODE"))
-            .token(env.getRequiredProperty("CREDIT_PROJECT_TOKEN"))
-            .connectionFactory(redis)
-            .serverSideExecution(true)
-            .httpTimeoutMs(10000)
+            .httpTimeoutMs(30000)
             .traceEnabled(false)
             .logReportEnabled(false)
             .build();
 }
 </code></pre>
-<p>该方法放入 <code>@Configuration</code> 类，导入 <code>org.springframework.context.annotation.Bean</code>、<code>org.springframework.core.env.Environment</code>、<code>org.springframework.data.redis.connection.RedisConnectionFactory</code> 和 SDK 类。手动声明客户端后自动配置不会再创建默认客户端。每个实例有独立缓存、函数和订阅；若连接不同引擎部署，应分别注入对应的 Redis 连接工厂。</p></section></div>
+<p>该方法放入 <code>@Configuration</code> 类，导入 <code>org.springframework.context.annotation.Bean</code>、<code>org.springframework.core.env.Environment</code> 和 SDK 类。手动声明客户端后自动配置不会再创建默认客户端。上例使用服务端执行。若改为本地纯计算，每个实例有独立缓存、函数和订阅，需分别注入与对应引擎匹配的 Redis 连接工厂。</p>
+</section>
+        </div>
 
         <footer class="site-footer">
           <div class="site-footer-inner">

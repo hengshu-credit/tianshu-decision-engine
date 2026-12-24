@@ -62,7 +62,7 @@ order_no: "21fddad4-401b-4aab-8c89-bf5dd000cd1d" and root_trace_id: "DFP00022026
 - **查看时间范围**。预设订单视图覆盖历史数据。若手动缩小过时间范围，需将目标订单所在日期包含在内。这里的两张 Discover 截图以 UTC 显示索引时间；个人浏览器的显示时区可能不同，订单和追踪标识相同。
 - **历史补齐进度**。在运行指标 `logSearch` 中核对 `kibanaStatus=READY`、`schemaReady=true`，并等待 `orderProjectionPending` 和执行、调用的待投递数归零。只有已留存的审计事实可以关联。早期独立事件若未留存订单号，也没有可核实的根追踪关系，可按原有字段单独检索。
 
-空库首次导入样例提供策略、模型与模拟供应商。要让 Discover 出现自己的历史记录，先按[授信演示步骤](../docker/rule-engine-mysql/README.md)运行一笔进件，再用该笔实际的申请号查询。
+[首次导入衡枢真信](deployment.html#credit-demo)后，历史记录为空。按[授信调用示例](java-service-integration.html#example)发起申请，按本次 `request_id` 和 `traceId` 查询。新库的记录数会随实际执行路径和日志配置变化。
 
 ## 复现文档截图
 

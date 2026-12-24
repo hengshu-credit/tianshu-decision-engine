@@ -273,7 +273,9 @@ docker compose --env-file .env.server -f docker/docker-compose.kibana.yml up -d 
 
 外部 Kibana 只填写入口地址，跳过本机部署。Kibana 健康后，在 NPM 将完整的 `/es/` 路径转发到 `kibana:5601`。让所有 server 加载新配置。容器默认从 `http://kibana:5601/es`、JAR 默认从公开基址核对数据视图，可用 `KIBANA_INTERNAL_URL` 覆盖。待 `logSearch.kibanaStatus=READY`，在 **执行日志 → 运行状态 → 打开 Kibana Discover** 或从本站 `/es/` 用读者账号查单。 [订单查询示例](kibana-order-history.md)
 
-**三个演示项目**。先在天枢安装目录复制演示 ZIP 和对应的校验文件，再解压模拟供应商。
+**统一项目的衡枢真信演示**。仅在隔离新环境中使用。选择本机 MySQL、Redis 和可用的 ClamD，确认平台 SFTP 连接，再把“衡枢真信”设为“本机部署”。下载并安装本次配置，完成普通启动后按[第 5 步](deployment.html#credit-demo)单独导入。用[开放接口示例](java-service-integration.html#example)验证通过和法院拒绝。此流程无需以下离线项目集。
+
+**另行分发的演示项目集**。先在天枢安装目录复制演示 ZIP 和对应的校验文件，再解压模拟供应商。
 
 ~~~bash
 cp /root/tianshu-upload/hengshu-*.zip* . &&

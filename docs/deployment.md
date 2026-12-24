@@ -2,15 +2,60 @@
 
 本文介绍运行环境、Compose 部署参数与业务接入。已有实例请按[更新指南](server-upload.md)操作，保留原配置、数据卷和加密主密钥。
 
-Docker 相关命令的单一入口是 [`docker/README.md`](../docker/README.md)，其中按服务端/客户端分离、外接数据库及完整单机 Compose 说明启动、验证和更新流程；本文保留参数、安全和业务接入细节。
+其他 Compose 拓扑见 [`docker/README.md`](../docker/README.md)，其中按服务端/客户端分离、外接数据库及完整单机 Compose 说明启动、验证和更新流程；本文保留参数、安全和业务接入细节。
 
 ## 离线部署清单
 
 在[部署教程内使用清单](deployment.html#deployment-selector)，或[单独打开清单](deployment-selector.html)。填写实际 ZIP 文件名和新目录，按需选择本机服务，核对文件、挂载、配置模板和启动命令。默认只列出 server、web，外部依赖仅填写连接信息。当前浏览器自动保存上次的服务选择和普通参数。重新打开时请补填密码、令牌和密钥。点击「恢复默认」可清除本地记录。点击“下载离线版”可将清单保存为单个 `DEPLOY.html`，在没有网络的电脑上打开。
 
-新安装保持「统一项目」，在「环境配置」中核对必填项，可按变量名搜索可选项。浏览器可生成 32 位随机编码，批量填充只为新建服务的空白凭据分别生成独立值。已有外部凭据、证书和 SFTP 指纹从可信来源取得。逐个选择文件并下载 compose.yaml、env.server 和可选的 env.client。环境文件包含已填的值，请妥善保管。按[统一项目步骤](deployment-quickstart.md#新安装使用统一项目)放入原目录。切换拓扑不会操作已部署实例，旧项目合并需单独执行[迁移检查](deployment-quickstart.md#已有部署迁移)。
+新安装保持「统一项目」，在「环境配置」中核对必填项，可按变量名搜索可选项。先按[功能与组件对照表](deployment.html#modules)决定是否启用扫描、检索和模型运行环境。浏览器可生成 32 位随机编码，批量填充只为新建服务的空白凭据分别生成独立值。已有外部凭据、证书和 SFTP 指纹从可信来源取得。逐个选择文件并下载 compose.yaml、env.server 和可选的 env.client。环境文件包含已填的值，请妥善保管。按[统一项目步骤](deployment-quickstart.md#新安装使用统一项目)放入原目录。切换拓扑不会操作已部署实例，旧项目合并需单独执行[迁移检查](deployment-quickstart.md#已有部署迁移)。
 
 在「本机服务」中选择全部或单个组件，切换「状态与日志」即可复制相应命令。命令使用所选组件的环境和 Compose 覆盖文件。外部依赖不生成本机查询。详见[查看状态与日志](deployment-quickstart.md#查看状态与日志)。
+
+## 按业务选择运行组件
+
+清单默认只启动 `server` 和 `web`，MySQL、Redis 和平台 SFTP 均使用外部连接。需要同机提供这三项时，点击“必需服务设为本机”。新安装优先使用统一项目，已有实例保留原拓扑，直接查看[更新步骤](deployment.html#docker)。
+
+| 要使用的功能 | 需要准备 | 部署后核对 |
+| --- | --- | --- |
+| 控制台、规则、账户和审批 | MySQL 8.0.17+、Redis、平台 SFTP。所有 server 共用数据库、Redis、主密钥和 SFTP 指纹 | 注册首个管理员，检查项目范围和工作台菜单 |
+| 模型、台账素材、离线迁移 | 平台 SFTP 及可用的 ClamD。上传前核对病毒库、超时和大小上限 | 复核扫描结果和各节点的文件读取权限 |
+| 衡枢真信授信演示 | 本机 MySQL、Redis，平台 SFTP，ClamD 和随包模拟供应商 | 查看 `CREDIT_ADMISSION`、`MAIN_A`、`HS_PBOC_SFTP` 和 `CREDIT_HTTP` |
+| Python 模型 | Python Runtime，独立的管理与执行令牌。外接节点还需 mTLS 证书与交换目录 | 在模型管理核对环境、预览和测试。普通 PMML 不依赖 Python |
+| 日志检索 | Elasticsearch 用于检索，Kibana 用于 Discover。按需单独启用 Kafka 日志上报 | 在执行日志的运行状态核对检索及投递情况，从 Discover 按申请号查单 |
+| Java 接入与可靠投递 | HTTP 和嵌入式 SDK 可直接接入。独立 SDK Runtime 选 `sdk` 本地纯计算或 `delivery` 可靠投递 | 本地计算核对 Redis 订阅，可靠投递核对订单卷和独立密钥 |
+| AI 工作台 | 在 server 实际运行环境另备 Node.js、`rule-engine-ai` 依赖、模型连接及账户权限 | 打开新会话，检查页面引用、个人文件和插件可用性 |
+
+### 文件、AI 和运行环境
+
+- **文件存储**。独立 SFTP 服务先启动，核对可信启动日志里的完整 `SHA256:…` 后填写 `ENGINE_SFTP_HOST_FINGERPRINT`，再启动 server。外接服务由提供方确认指纹。项目 SFTP 数据源和机构交件权限在控制台分别管理。见[机构 SFTP](institution-sftp.md)。
+- **Python**。管理和执行令牌须不同，各至少 32 位。使用离线镜像时先导入并核对 `PYTHON_RUNTIME_IMAGE`，选择“已导入本机镜像”。外部节点设置 `RULE_PYTHON_ENDPOINTS`、`PYTHON_CLIENT_TLS_DIR`、`PYTHON_SHARED_EXCHANGE_DIR`。详见[模型包与运行环境](python-model-packages.md)。
+- **AI 工作台**。Java 基础镜像不自带完整的 AI 运行环境。按 `rule-engine-ai/package.json` 的 Node.js 版本要求部署同版源码、插件、packages 和锁文件，在实际运行目录执行 `npm ci` 与 `npm run office:check`。为 server 指定可访问的 `TIANSHU_AI_NODE` 和 `TIANSHU_AI_WORKER`，部署预设模型时另配 `TIANSHU_AI_CONFIG` 和密钥。容器须显式挂载文件、传入变量。核对网关 `/dsh-native/` 同源代理。个人文件使用 SFTP 的 `/ai`，与 Harness 配置目录分开。详见[原生工作台](ai-native-web.md)和[模型与权限](ai-assistant.md)。
+- **系统配置**。首次登录后在控制台核对品牌、访问策略、通知邮箱、对外结果码和变更记录。配置作用于整个实例。详见[系统配置](system-settings.md)与[台账记录](ledger-records.md)。
+
+## 衡枢真信演示与验收
+
+仅在隔离演示环境使用，建议先完成[管理员初始化](deployment.html#console-bootstrap)。清单中选择“统一项目”，将 MySQL 和 Redis 设为“本机部署”，为平台 SFTP 提供可达连接，启用本机或外部 ClamD。最后将“衡枢真信”设为“本机部署”。下载本次生成的配置，并按“部署步骤”重新核对 ZIP 文件清单。普通启动、版本更新和 `RULE_ENGINE_INITIAL_DATA_ENABLED` 都不会导入这两个项目。
+
+### 统一项目的第 5 步
+
+前四步完成后，确认 server 就绪、SFTP 指纹已填写，ClamD 已加载病毒库。示例只使用 `.env.server`，没有选择独立 SDK 或本机 Python。其他组合请直接复制清单第 5 步命令。首次构建需要基础镜像和 OpenSSH 软件包。
+
+```bash
+docker compose --env-file .env.server -f docker/compose.yaml --profile example-data build example-supplier &&
+docker compose --env-file .env.server -f docker/compose.yaml --profile example-data run --rm example-data-import
+```
+
+导入器在目标库绑定资源 ID，校验模型、编译规则并为本次安装生成凭据。保留 `example-credentials`、`example-supplier-credentials`、`example-supplier-receipts` 和平台 SFTP 数据，演示期间保持模拟供应商运行。不要把样例 SQL 直接交给 mysql 客户端。已有同码项目时先检查来源。重复导入不会替换已发布的自定义策略。若旧样例提示 MODEL_OUTPUT 只允许业务版本，请在 SFMX 和 CREDIT_ADMISSION 的草稿中用字段选择器重新选择主 A 卡 V9 的标准分，核对依赖并按审批流程发布。
+
+### 从项目到调用记录
+
+1. **项目管理**应出现衡枢真信 `HENGSHUCREDIT` 和模拟供应商 `HENGSHU_SUPPLIER`。主项目使用授信准入策略 V3、主 A 卡 V9 和八个外数接口。模拟供应商通过 `example-supplier:28084` 提供 HTTP 服务，并在 `22084` 端口提供独立的只读征信取件服务。
+2. **规则测试 → 测试用例**搜索 `CREDIT_ADMISSION`，载入“衡枢 EARLY · 基础准入短路”，执行离线测试，检查拒绝分支与预期快照。离线模式不访问真实外部来源。
+3. **项目管理 → 衡枢真信 → 鉴权**核对 `CREDIT_HTTP`。按[开放接口示例](java-service-integration.html#example)分别发起 `DEMO-PASS` 和 `DEMO-COURT-REJECT`。通过申请的额度、期数和定价依次为 20000、12、16，法院拒绝时三项均为 0。
+4. **执行日志 → 详情**按这两次响应的 `traceId` 分别查看调用与费用。留存完整快照时可进一步查看表达式追踪树。样例不带历史进件或账单明细。可参照[订单查询示例](kibana-order-history.html)核对自己的记录。
+
+已有 full 或独立 MySQL 安装请沿用其[样例导入入口](../docker/rule-engine-mysql/README.md)。另行准备的[分流演示包](../docker/rule-engine-mysql/credit-review-example/README.md)通过离线迁移安装。基础演示不含该实验和历史订单。
 
 ## 管理员初始化与恢复
 
@@ -55,6 +100,7 @@ docker compose --project-name tianshu-server --env-file .env.server -f docker/do
 | `MYSQL_ALLOW_MULTI_QUERIES` | `false` | 是否在 JDBC URL 中开启多语句；只有确认 SQL 来源可信且确实需要时才开启。 |
 | `REDIS_HOST` | `localhost` | Redis 主机名。多节点必须指向同一个 Redis 实例或同一高可用服务。 |
 | `REDIS_PORT` | `6379` | Redis 端口。 |
+| `REDIS_DATABASE` | `0` | 引擎和使用本地缓存的 SDK 连接同一实例和 database。 |
 | `REDIS_PASSWORD` | 空 | Redis 认证密码；所有 Docker Compose 运行模式都会强制要求非空。 |
 | `SERVER_LOG_LEVEL` / `RUNTIME_LOG_LEVEL` | `WARN` | 容器 stdout 日志级别，可设为 `ERROR`、`WARN`、`INFO`、`DEBUG`；生产建议使用 `WARN`。 |
 | `DOCKER_LOG_MAX_SIZE` / `DOCKER_LOG_MAX_FILES` | `10m` / `3` | Docker `json-file` 日志轮转上限；达到大小后自动轮转，避免 stdout 日志无限增长。 |
@@ -66,11 +112,11 @@ docker compose --project-name tianshu-server --env-file .env.server -f docker/do
 |---|---:|---|
 | `RULE_AUTH_MASTER_KEY` | 无 | 项目长期凭证的活动加密主密钥，至少 32 个字符；缺失或使用公开示例值时服务拒绝启动。所有节点必须一致。 |
 | （自动生成） | `auto-<master-key-hash>` | 服务根据 `RULE_AUTH_MASTER_KEY` 稳定生成密钥版本 ID；不需要配置环境变量。同一主密钥在多节点上会得到相同 ID，并保留 `v2` 作为历史密文兼容别名。 |
-| `RULE_GLOBAL_ACCESS_ENABLED` | `true`（示例默认） | 是否启用 Ed25519 全局规则访问；启用后必须同时配置公钥、Key ID 和时间窗。关闭后客户端改用项目级凭据。 |
+| `RULE_GLOBAL_ACCESS_ENABLED` | 清单 `false`，模板 `true` | 是否启用 Ed25519 全局规则访问；启用后必须同时配置公钥、Key ID 和时间窗。关闭后客户端改用项目级凭据。 |
 | `RULE_GLOBAL_ACCESS_KEY_ID` | `default` | 全局访问公钥的 Key ID，客户端必须使用相同 ID。 |
 | `RULE_GLOBAL_ACCESS_PUBLIC_KEY` | 空 | Ed25519 X.509 公钥的 Base64 值；私钥只放在 业务服务或 Java SDK。 |
 | `RULE_GLOBAL_ACCESS_TIME_WINDOW_SECONDS` | `300` | 全局签名允许的时间偏差，服务端同时按 nonce 防重放。 |
-| `CORS_ALLOWED_ORIGIN_PATTERNS` | `*` | 允许访问后端的控制台来源，多个来源用英文逗号分隔；模板默认允许所有来源，生产建议改为实际 HTTPS 域名/IP。 |
+| `CORS_ALLOWED_ORIGIN_PATTERNS` | `*` | 允许访问后端的控制台来源，多个来源用英文逗号分隔；源码模板默认允许所有来源，清单按前端端口生成回环地址。部署时改为实际 HTTPS 来源。 |
 | 会话 Cookie Secure | 按请求协议自动设置 | HTTPS 请求自动带 `Secure`，HTTP 请求不带；域名 HTTPS 和 IP+端口 HTTP 不需要两套配置。 |
 
 ### 1.3 初始化、追踪与资源解析参数
@@ -86,7 +132,7 @@ docker compose --project-name tianshu-server --env-file .env.server -f docker/do
 | `RULE_TRACE_MASK_PATHS` | 空 | 持久化追踪副本的 JSONPath 脱敏列表，逗号分隔，例如 `$.input.idCard,$.items[*].phone`。 |
 | `SOURCE_RESOLUTION_PARALLELISM` | `4` | API、数据库、名单等外部变量并行解析线程数；按外部依赖容量调整。 |
 
-Compose 还会使用 `MYSQL_PUBLIC_PORT`、`REDIS_PUBLIC_PORT`、`CONSOLE_PUBLIC_PORT` 这类“宿主机映射参数”（如果在自定义 Compose 文件中定义），它们只改变宿主机暴露端口，不会改变应用在容器网络中的端口。Docker 的 `-p` 左侧同样只是宿主机端口。
+Compose 还会使用 `MYSQL_HOST_PORT`、`REDIS_HOST_PORT`、`FRONTEND_PORT` 和 `SERVER_PUBLIC_PORT` 等宿主机端口参数，它们只改变宿主机暴露端口，不会改变应用在容器网络中的端口。Docker 的 `-p` 左侧同样只是宿主机端口。
 
 ### 1.4 Compose 部署方案
 
@@ -134,11 +180,9 @@ Compose 还会使用 `MYSQL_PUBLIC_PORT`、`REDIS_PUBLIC_PORT`、`CONSOLE_PUBLIC
 
 ## 环境要求
 
-- JDK 17（Maven 构建会校验 Java 版本，低于 17 将直接失败）
-- Maven 3.6+
-- MySQL 8
-- Redis
-- Node.js 20.19+，不设置最高版本；建议使用当前维护中的 Node.js LTS，已验证 Node.js 26.4.0
+- 发布包部署需要 Bash、Python 3、unzip、sha256sum、cmp、Docker 和支持 include、extends 的现代 Docker Compose。使用本机 Kibana 时还需要支持 `!reset`。
+- 运行依赖包括 MySQL 8.0.17 或更高版本、Redis 与平台 SFTP。上传模型和素材前准备 ClamD。
+- 源码构建需要 JDK 17、Maven 3.6+、前端 Node.js 20.19+。AI 运行时另按自身的 engines 声明选择 Node.js。
 - 可选 NVIDIA GPU：默认构建使用可移植的 ONNX Runtime CPU 包，不要求 NVIDIA 驱动、CUDA 或 cuDNN；只有使用 `-Ponnx-gpu` 构建 CUDA 版后端时，才需安装与项目 ONNX Runtime GPU 版本兼容的 NVIDIA 驱动、CUDA 和 cuDNN，并确保其动态库在服务进程的 `PATH`/`LD_LIBRARY_PATH` 中。
 
 ## 启动与配置
@@ -181,7 +225,7 @@ REDIS_HOST=redis
 REDIS_PORT=6379
 ```
 
-此时只启动后端即可：
+以下命令适用于宿主机开发，先确认外部服务地址可从该主机访问。
 
 ```powershell
 cd rule-engine-server
@@ -213,22 +257,16 @@ docker compose --project-name tianshu-server --env-file config/.env.server -f do
 
 日志包含目标库、schema SHA256、计划数、执行对象/动作、耗时和已成功的 DDL 数。重复启动时 `planned=0`、`applied=0` 表示受管业务表结构已经符合要求。遇到重复键、孤儿外键或权限不足，会给出失败步骤、SQLState 和 MySQL 错误码。通过发布包的 `deploy.py` 更新时，本次健康检查结束后还会将结构日志保存到该次备份目录的 `schema-upgrade.log`，即使启动失败也会尝试归档。升级大表时为 DDL 预留维护窗口和健康检查时间。
 
-服务端默认使用 classpath 的 `schema.sql` 初始化结构和系统常量。需要演示数据时，从根目录运行 `docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml --profile example-data run --rm --build example-data-import`。入口加载两个样例项目的 SQL 并按目标环境编译发布、生成和校验凭据。独立 MySQL 模式、账号权限与调用示例见[样例导入说明](../docker/rule-engine-mysql/README.md)。
+服务端默认使用 classpath 的 `schema.sql` 初始化结构和系统常量。统一项目按[衡枢真信演示步骤](deployment.html#credit-demo)操作。只有使用完整单机 full 拓扑的演示环境才从根目录运行 `docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml --profile example-data run --rm --build example-data-import`。入口加载两个样例项目的 SQL 并按目标环境编译发布、生成和校验凭据。独立 MySQL 模式、账号权限与调用示例见[样例导入说明](../docker/rule-engine-mysql/README.md)。
 
 ### 后端
 
-Windows 本地开发可在仓库根目录执行以下命令，同时启动前后端：
-
-```powershell
-.\start-dev.cmd
-```
-
-需先配置根目录 `.env.server`，并保持 MySQL、Redis 运行，确保 Java、Maven、Node.js 可从 `PATH` 调用。命令会编译后端依赖、在缺少前端依赖时执行 `npm ci`，后台启动服务并等待健康检查及前端 API 代理检查通过；已就绪的服务会直接复用。端口沿用 `.env.server` 的 `SERVER_PORT` 和 `VITE_PORT`，日志及本次启动的进程 ID 保存在 `.codex-run-logs/`。命令只启动前后端，不会重启 MySQL、Redis；检测到 WSL 与项目 Docker 服务的本机端口冲突时，仅为本次后端进程调整连接地址。
+在仓库根目录准备 `.env.server`，核对 MySQL、Redis、平台 SFTP 和主密钥。以下启动命令用于源码开发。
 
 Windows 本机如果 JDK 默认 Unix Domain Socket 临时目录导致 Redis/Lettuce 健康检查出现 `Unable to establish loopback connection`，先为本次进程指定工作区目录，再启动后端：
 
 ```powershell
-$env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=E:/workspace/tianshu-run-logs'
+$env:JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=$env:TEMP'
 cd rule-engine-server
 mvn spring-boot:run
 ```
@@ -276,13 +314,13 @@ ONNX 神经网络模型可在“模型管理”中逐个选择 CPU 或 CUDA，�
 
 #### 模型原件、上传检测与热加载
 
-上传和替换保留原始文件名作为模型元数据。安全检测通过后产生带项目 ID、规范化文件名和原始 SHA-256 的不可变标识；实际字节默认由 MySQL 按内容去重。模型主表和版本表保存标识、原名、长度和摘要。显式 FILESYSTEM 模式会将原件保存于部署指定的私有目录。冻结包和含模型的规则制品同样有不可变引用；制品下载和离线导出仍携带实际模型。含模型原件的新离线配置包使用格式 2，导入端需升级；新版仍可导入格式 1。
+模型上传和替换保留原始文件名、长度和 SHA-256 摘要。模型与文件元数据按项目关联，版本快照引用冻结包。迁移时核对目标环境的扫描能力和文件可用性，详见[离线迁移、模型文件与 Python 环境](offline-transfer-files-python.md)。
 
 模型与台账素材共用 ClamD INSTREAM 扫描器。通过 `UPLOAD_ANTIVIRUS_HOST`、`UPLOAD_ANTIVIRUS_PORT`、`UPLOAD_ANTIVIRUS_TIMEOUT_MS` 连接受信内网扫描服务，兼容原有 `LEDGER_ANTIVIRUS_*` 配置。ClamD 的流大小、单文件和扫描上限须覆盖允许的模型大小，开启超限告警并更新病毒库。扫描超时、未配置或未明确返回通过时，模型上传失败，可在服务恢复后重传。台账保留待检素材和原有重试入口。模型还会检查文件大小、格式和内容，ONNX 使用内嵌权重，PMML 禁用 DTD 和外部实体。扫描结果无法保证检测出所有未知威胁。
 
 启动时使用已有的 `preloadOnStartup` 配置定位已发布版本。审批事务提交后，当前节点与通过 Redis 接收通知的其他 server 节点按模型 ID 和已发布版本预热 ONNX 会话或 PMML evaluator。全局 `RULE_MODEL_PRELOAD_ON_PUBLISH` 默认为 `true`，可在模型配置中用 `preloadOnPublish` 单独覆盖。关闭预热的模型仍可在调用时加载；已运行的请求和固定历史版本继续使用各自的内容摘要。文件字节缓存预算由 `RULE_MODEL_FILE_CACHE_BYTES` 设置，默认 128 MiB。缺失文件和摘要错误会报告失败；热加载失败记录模型 ID 和版本，可恢复文件后重试或重启。
 
-模型原件、冻结模型制品和台账素材统一存入独立 SFTP。所有 server 和导入器连接同一主机，数据库保存元数据、权限和不可变文件引用。旧模型卷可通过 `RULE_MODEL_STORAGE_DIRECTORY`（Compose 为 `MODEL_FILES_MOUNT`）提供给迁移节点。[独立 SFTP 部署与升级](../docker/README.md#启动独立-sftp)
+模型原件、冻结模型制品和台账素材统一存入平台 SFTP。所有 server 和导入器连接同一主机，数据库保存元数据、权限和不可变文件引用。旧模型卷可通过 `RULE_MODEL_STORAGE_DIRECTORY`（Compose 为 `MODEL_FILES_MOUNT`）提供给迁移节点。[独立 SFTP 部署与升级](../docker/README.md#启动独立-sftp)
 
 历史内联数据和旧卷引用由 `java -jar server.jar --migrate-model-files` 迁移。先停写，备份管理库和旧卷，并用独立库验证恢复。迁移节点必须能访问真实扫描器和原有文件；迁移后在未挂载旧卷的节点验证原件和固定版本摘要，再切流量。旧 JAR 回滚应使用迁移前的匹配备份。[共享文件库与压缩实测](model-ledger-storage.md)
 
@@ -314,19 +352,41 @@ VITE_PORT=9091
 
 ## 二、Docker 构建与上传
 
-开发机在仓库根目录执行；Maven 和前端依赖在 Docker 内构建，默认使用 ONNX CPU 包：
+开发机在仓库根目录执行；Maven 和前端依赖在 Docker 内构建，默认使用 ONNX CPU 包。
 
 ```bash
 node scripts/package-deployment.mjs --with-tests
 ```
 
-输出 `output/tianshu-deployment-时间戳.zip` 和 `.zip.sha256`；包内包含 JAR、前端 dist、Compose、对应源码、许可证与逐文件校验清单。`--with-tests` 运行后端测试、前端 lint 和单元测试。服务器不需要 Maven 或 Node.js，也不重新编译，但需要可拉取运行镜像的 Docker 环境。
+输出 `output/tianshu-deployment-时间戳.zip` 和 `.zip.sha256`；包内包含 JAR、前端 dist、Compose、对应源码、许可证与逐文件校验清单。`--with-tests` 运行后端测试、前端 lint 和单元测试。运行基础服务的目标机无需 Maven 或前端构建工具，须准备所选镜像。AI 运行时另按上文部署。
 
-MySQL、Redis、Kafka 共用外层长期环境，生效配置在 config/，外层原 env 仅作备份。应用版本在 deploy-prod/current，成功更新前的版本保存到 previous；旧 deploy-prod 先用 --adopt-layout 一次性整理。普通更新只替换 JAR 和前端 dist，不覆盖固定配置或重启基础设施。业务表结构由新版 server 启动时自动升级。在安装目录运行 `bash install-release.sh 发布包.zip`，自动识别首次部署或已有安装更新，兼容两种现代 Compose 命令。完整上传、校验、更新、启动与回退步骤见 [服务器部署与升级](server-upload.md)。已有配置不会被新包覆盖；`RULE_AUTH_MASTER_KEY`、数据卷、项目名及端口继续沿用原值。
+### 已有安装的日常更新
+
+将本次 ZIP、同名 `.zip.sha256` 和安装脚本放在原安装目录。先核对布局、备份数据库、SFTP、配置和主密钥，再在维护窗口运行下列命令，将文件名换为实际包名。
+
+```bash
+bash install-release.sh 本次发布包.zip
+```
+
+统一项目使用现场 `docker/compose.yaml` 和原模块文件。共享布局使用 `config/` 内的生效配置和 `deploy-prod/current`，外层旧环境文件仅作备份。脚本保留原项目名、网络、端口和卷。更新会重启应用，新增挂载或网关规则需单独核对。离线 Python 镜像按清单追加 `--python-offline`。旧目录整理单独执行 `--adopt-layout`。应用回退不会撤销数据库变更，详见[服务器部署与升级](server-upload.md)。
 
 ## 三、Docker Compose 启动
 
-以下以服务端/客户端分离为例，先编辑 `.env.server` 与 `.env.client`，外部 MySQL/Redis 必须从容器可达：
+### 新安装使用统一项目
+
+以下示例仅在 MySQL、Redis 和平台 SFTP 均由外部提供时使用。将清单下载的 `compose.yaml` 放入 `docker/`，按清单将 `env.server` 安装到根目录的 `.env.server`。保留原模块文件与空的 `docker/build.env`。已选择本机依赖时先按清单启动相应组件。
+
+```bash
+docker compose --env-file .env.server -f docker/compose.yaml config --services
+docker compose --env-file .env.server -f docker/compose.yaml up -d --no-deps --wait server
+docker compose --env-file .env.server -f docker/compose.yaml up -d --no-deps --wait web
+docker compose --env-file .env.server -f docker/compose.yaml ps --all
+docker compose --env-file .env.server -f docker/compose.yaml logs --tail 100 server web
+```
+
+### 既有分项目部署
+
+按原项目名和挂载执行。以下先启动服务端，只有单独部署 SDK Runtime 才运行最后两条命令。外部 MySQL、Redis、平台 SFTP 均须从容器可达。
 
 ```bash
 docker compose --project-name tianshu-server --env-file .env.server -f docker/docker-compose.server.yml config --quiet
@@ -350,14 +410,14 @@ docker compose --project-name tianshu-server --env-file .env.server -f docker/do
 
 ## 五、多节点与就绪检查
 
-控制台使用 Spring Session Redis 共享会话。所有 server 必须连接相同 MySQL、Redis，使用相同 `RULE_AUTH_MASTER_KEY` 和 `SESSION_REDIS_NAMESPACE`；web 当前采用 `least_conn`，无需节点本地会话粘性。规则推送、鉴权与跨节点执行保护同样依赖共享 Redis。
+控制台使用 Spring Session Redis 共享会话。所有 server 必须连接相同 MySQL、Redis 和平台 SFTP，使用相同 `RULE_AUTH_MASTER_KEY` 和 `SESSION_REDIS_NAMESPACE`；web 当前采用 `least_conn`，无需节点本地会话粘性。规则推送、鉴权与跨节点执行保护同样依赖共享 Redis。
 
 ```bash
 docker compose --project-name tianshu-server --env-file .env.server -f docker/docker-compose.server.yml exec -T server wget -qO- http://127.0.0.1:8080/actuator/health/readiness
 docker compose --project-name tianshu-server --env-file .env.server -f docker/docker-compose.server.yml logs --tail 100 server web
 ```
 
-`ps -a` 应显示两个 server 均 healthy，单次 exec 只抽查一个副本。readiness 检查 MySQL、Redis、模型与规则预热；失败时先查看日志并恢复依赖，不要绕过检查或将节点接入流量。
+`ps -a` 应显示配置的全部 server 副本均 healthy，单次 exec 只抽查一个副本。readiness 检查 MySQL、Redis、模型与规则预热；失败时先查看日志并恢复依赖，不要绕过检查或将节点接入流量。
 
 应用升级使用 `up -d --force-recreate` 重新读取挂载制品和配置，可能同时重启两个副本，不承诺零停机。启动成功后通过浏览器验证登录、项目、设计器、规则测试与执行日志，再由调用方验收真实鉴权、规则同步和执行。
 
@@ -373,52 +433,53 @@ docker compose --project-name tianshu-server --env-file .env.server -f docker/do
 
 ## 业务系统 SDK 集成
 
-外部客户直接调用 Server API，接口与字段文档从项目「API」按钮下载。以下配置属于可选 Java SDK `rule-engine-client-sdk`，本地执行时才需要 Redis 和规则同步。
+外部客户直接调用 Server API，接口与字段文档从项目「API」按钮下载。衡枢真信的 [OpenAPI 示例](java-service-integration.html#example)直接发送合成申请，同时带上 `X-Auth-Code: CREDIT_HTTP` 和 `X-Rule-Api-Key`。以下配置属于可选 Java SDK `rule-engine-client-sdk`，本地执行时才需要 Redis 和规则同步。
 
 从业务 HTTP 接口到引擎结果返回的完整示例、全局规则关联、多项目客户端及日志开关语义见 [Java 业务服务接入指南](java-service-integration.html)。
 
-业务系统引入 `rule-engine-client-sdk` 后，可继续使用项目原有访问令牌，也可按项目配置账号密码、API Key 或 HMAC-SHA256。非旧令牌方式默认先调用 `/api/rule/auth/token` 换取短期 Bearer Token，再同步或执行规则；调用方不需要也不能传 `authCode`，服务端会根据凭证自动识别鉴权配置。
+业务系统引入 `rule-engine-client-sdk` 后，可继续使用项目原有访问令牌，也可按项目配置账号密码、API Key 或 HMAC-SHA256。非旧令牌方式默认先调用 `/api/rule/auth/token` 换取短期 Bearer Token，再同步或执行规则；标准接口根据凭据识别鉴权配置。
 
 ```yaml
 rule-engine:
   client:
-    server-url: http://192.168.1.10:8080
-    app-name: your-service-name
-    project-code: your-project-code
-    token: <项目访问令牌>
-    project-id: 1
-    trace-enabled: true
-    log-report-enabled: true
-    log-buffer-size: 500
-    log-batch-size: 50
-    log-flush-interval-ms: 5000
-    # 规则依赖 API/DB/名单变量时必须开启服务端执行
+    server-url: ${RULE_SERVER_URL}
+    app-name: credit-service
+    project-id: ${CREDIT_PROJECT_ID}
+    project-code: HENGSHUCREDIT
+    auth-type: API_KEY
+    api-key: ${CREDIT_API_KEY}
+    api-key-placement: HEADER
+    api-key-parameter-name: X-Rule-Api-Key
     server-side-execution: true
+    http-timeout-ms: 30000
+    trace-enabled: false
+    log-report-enabled: false
 ```
 
-项目鉴权下，`project-code` 是项目级实时推送和项目函数隔离的路由键，必须与服务端项目编码完全一致；`app-name` 只标识调用应用。使用 server 配置的 Ed25519 全局鉴权时，客户端改用 `auth-type: GLOBAL_KEY` 和私钥，不设置 `project-code`，SDK 的 `/sync/all` 和 `/sync/functions/all` 会同步全部已发布规则与启用函数，并订阅所有规则 Redis 频道。项目级客户端仍可按需配置项目 ID、编码和规则白名单。
+本地执行使用项目鉴权时，`project-code` 是项目级实时推送和项目函数隔离的路由键，必须与服务端项目编码完全一致；`app-name` 只标识调用应用。使用 server 配置的 Ed25519 全局鉴权时，客户端改用 `auth-type: GLOBAL_KEY` 和私钥，不设置 `project-code`，本地执行时 SDK 的 `/sync/all` 和 `/sync/functions/all` 会同步全部已发布规则与启用函数，并订阅所有规则 Redis 频道。使用全量同步时需启用本地纯计算模式并连接同一 Redis。项目级调用应在业务服务限定允许执行的规则。
 
 ```yaml
 rule-engine:
   client:
-    server-url: http://192.168.1.10:8080
+    server-url: ${RULE_SERVER_URL}
     app-name: global-rule-service
     auth-type: GLOBAL_KEY
     global-key-id: default
     global-private-key: ${RULE_GLOBAL_PRIVATE_KEY}
 ```
 
-账号密码方式示例（默认 Token 有效期 2 小时、失效后宽限 10 分钟，均可在项目鉴权配置中调整）：
+以下仅适用于另行配置的 Basic 凭据。衡枢真信自带的 CREDIT_HTTP 使用 API Key。账号密码方式示例（默认 Token 有效期 2 小时、失效后宽限 10 分钟，均可在项目鉴权配置中调整）：
 
 ```yaml
 rule-engine:
   client:
-    server-url: http://192.168.1.10:8080
-    app-name: your-service-name
-    project-code: your-project-code
+    server-url: ${RULE_SERVER_URL}
+    app-name: credit-service
+    project-code: HENGSHUCREDIT
+    server-side-execution: true
     auth-type: BASIC
-    username: caller-account
-    password: caller-password
+    username: ${CALLER_USERNAME}
+    password: ${CALLER_PASSWORD}
     token-exchange-enabled: true
     token-refresh-ahead-seconds: 60
 ```
@@ -436,41 +497,29 @@ UNIX_TIMESTAMP_SECONDS
 NONCE
 ```
 
-直接调用 `/token` 时，只提交当前鉴权方式的凭证。例如账号密码使用 HTTP Basic：
-
-```bash
-curl -X POST http://localhost:8080/api/rule/auth/token \
-  -H "Authorization: Basic <base64(username:password)>"
-
-curl -X POST http://localhost:8080/api/rule/sync/execute/RC_PRICING_TABLE \
-  -H "Authorization: Bearer <accessToken>" \
-  -H "Content-Type: application/json" \
-  -d '{"clientAppName":"your-service-name","params":{}}'
-```
-
-执行示例：
+SDK 调用已发布规则时，`requestMap` 直接包含项目文档中的业务字段，服务端执行模式会组装标准请求。
 
 ```java
-RuleResult result = ruleEngineClient.execute("RC_PRICING_TABLE", requestMap);
+RuleResult result = ruleEngineClient.execute("CREDIT_ADMISSION", requestMap);
 ```
 
-SDK 行为：
+下列同步行为仅适用于本地纯计算模式。
 
-- 启动时先通过 HTTP 全量同步规则和函数，再建立 Redis 订阅；项目鉴权失败会直接使启动失败，不会留下半启动的订阅或定时任务。
-- 成功的全量响应是权威快照：服务端已删除的规则/函数会从客户端移除，成功返回空数组会清空对应远端快照；HTTP 非 2xx、空响应、业务 `code !== "000000"`、非法 JSON 或网络失败不会清空旧快照。
-- 订阅 `rule:push:{projectCode}` 和 `rule:push:broadcast`，规则发布/下线及函数更新/删除后增量刷新本地状态。项目推送只接受相同 `projectCode`；GLOBAL 推送对所有客户端生效。
-- 缓存未命中时可按规则编码单条拉取。
-- 默认本地使用 QLExpress 执行脚本，适合只依赖入参、常量、计算变量和已同步函数的规则。
+- 启动时通过 HTTP 同步规则和函数，再建立 Redis 订阅。授权失败会中断启动。成功的全量响应替换远端快照，失败的响应保留旧缓存。
+- 项目客户端订阅 `rule:push:{projectCode}` 和 `rule:push:broadcast`，规则及函数变化后增量刷新。缓存未命中时可按规则编码单条拉取。
 - 同名远端函数按“当前项目 PROJECT → GLOBAL”解析；删除项目函数后自动回退同名 GLOBAL 函数，删除 GLOBAL 函数不会删除仍存在的项目函数。HTTP 成功快照与 Redis 删除消息都会真正撤销已删除函数，不需要重启业务应用。
 - 如果规则依赖 API 变量、数据库变量或名单变量，必须开启 `server-side-execution: true`，或直接调用服务端接口 `POST /api/rule/sync/execute/{ruleCode}`。这些外部变量只在服务端通过 `VariableSourceResolver` 解析，本地 SDK 不会直连外部 API、数据库或名单库。
+
+### 鉴权与日志上报
+
 - SDK 在 Token 到期前 60 秒自动续期；续期失败时继续使用旧 Token，直到其宽限期结束。
-- 没有外部 `ExecutionLogReporter` 时，日志通过有界 HTTP 队列异步上报，不阻塞规则结果；达到 `log-batch-size` 立即发送，否则最多等待 `log-flush-interval-ms`。队列达到 `log-buffer-size` 后采用 drop-newest 并记录丢弃计数/告警；HTTP 或业务响应失败最多尝试 3 次，最终失败记录批次和日志计数。
+- 仅本地执行启用上报且没有外部 `ExecutionLogReporter` 时，日志通过有界 HTTP 队列异步上报，不阻塞规则结果；达到 `log-batch-size` 立即发送，否则最多等待 `log-flush-interval-ms`。队列达到 `log-buffer-size` 后采用 drop-newest 并记录丢弃计数/告警；HTTP 或业务响应失败最多尝试 3 次，最终失败记录批次和日志计数。
 - `RuleEngineClient.close()` 会在有界等待内冲刷自己创建的 HTTP reporter；规则结果不会因 reporter 抛错而改为失败。应用提供的外部 reporter 生命周期归应用容器管理，客户端不会替它启动或关闭。
 - `trace-enabled` 控制本地及服务端执行的表达式追踪，默认 true；直接 HTTP 调用通过顶层 `traceEnabled` 字段控制。关闭后仍保留 traceId 和服务端基础执行日志。
 - 服务端持久化追踪默认不限制大小；通过 `RULE_TRACE_MAX_PERSIST_BYTES` 设置为正数后，超过上限的日志保存截断标记和原始大小，请求结果及内存中的本次追踪不受该持久化上限影响。
 - `log-report-enabled=false` 禁止 SDK 本地日志上报，包括自定义、HTTP 和 Kafka reporter；不关闭服务端基础日志、鉴权审计或计费。开启上报时 Spring 容器中的自定义 `ExecutionLogReporter` 优先；内置通道默认 HTTP，Kafka 需显式设置 `log-report-transport: KAFKA`。服务端需启用 Kafka 消费并将主题绑定真实项目 ID；完整配置、失败补报和旧版迁移见 [Kafka 执行日志上报](kafka-execution-logs.md)。
 
-项目鉴权配置、长期凭证和短期 Token 均可在控制台再次查看完整值。长期凭证在数据库中使用 AES-GCM 可逆加密存储；启动服务前必须通过 `RULE_AUTH_MASTER_KEY` 配置至少 32 位的独立主密钥并妥善保管，未配置或使用公开开发密钥时服务会拒绝启动。服务根据主密钥稳定生成当前密文版本 ID，历史 `v2` 密文仍可使用同一主密钥解密。所有节点必须使用相同的 `RULE_AUTH_MASTER_KEY`。访问审计记录所有受保护接口调用；只有实际规则执行进入计费，计费明细可区分 `authCode` 和 `tokenCode`，按日汇总到鉴权配置维度。
+查看完整凭据需要相应授权。长期凭证在数据库中使用 AES-GCM 可逆加密存储；启动服务前必须通过 `RULE_AUTH_MASTER_KEY` 配置至少 32 位的独立主密钥并妥善保管，未配置或使用公开开发密钥时服务会拒绝启动。服务根据主密钥稳定生成当前密文版本 ID，历史 `v2` 密文仍可使用同一主密钥解密。所有节点必须使用相同的 `RULE_AUTH_MASTER_KEY`。访问审计记录所有受保护接口调用；只有实际规则执行进入计费，计费明细可区分 `authCode` 和 `tokenCode`，按日汇总到鉴权配置维度。
 
 ## 计费汇总币种升级与历史重建
 
