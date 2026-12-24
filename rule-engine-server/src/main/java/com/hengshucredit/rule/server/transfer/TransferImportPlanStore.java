@@ -47,7 +47,7 @@ class TransferImportPlanStore {
             Long approval,
             String fileDigest,
             String reviewDigest,
-            int size,
+            long size,
             Map<String, Object> intent,
             String status,
             Map<String, Object> result) {}
@@ -73,7 +73,7 @@ class TransferImportPlanStore {
                                         rs.getObject(3, Long.class),
                                         rs.getString(4),
                                         rs.getString(5),
-                                        rs.getInt(6),
+                                        rs.getLong(6),
                                         CanonicalJson.readMap(rs.getString(7)),
                                         rs.getString(8),
                                         rs.getString(9) == null
@@ -150,7 +150,7 @@ class TransferImportPlanStore {
             Path archive)
             throws IOException {
         var keys = new GeneratedKeyHolder();
-        int size = Math.toIntExact(Files.size(archive));
+        long size = Files.size(archive);
         if (size <= 0 || size > TransferTaskStore.MAX_SIZE)
             throw new IllegalArgumentException("迁移制品大小超出范围");
         db.update(
@@ -166,7 +166,7 @@ class TransferImportPlanStore {
                     stmt.setLong(2, actor);
                     stmt.setString(3, fileDigest);
                     stmt.setString(4, reviewDigest);
-                    stmt.setInt(5, size);
+                    stmt.setLong(5, size);
                     stmt.setString(6, CanonicalJson.write(intent));
                     return stmt;
                 },

@@ -6,6 +6,7 @@ import com.hengshucredit.rule.model.entity.OfflineTransferLog;
 import com.hengshucredit.rule.model.entity.RuleRevision;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
+import com.hengshucredit.rule.server.service.python.PythonUploadStore;
 import com.hengshucredit.rule.server.mapper.RuleRevisionMapper;
 import com.hengshucredit.rule.server.mapper.RuleProjectMapper;
 import com.hengshucredit.rule.model.entity.RuleProject;
@@ -37,7 +38,7 @@ import java.util.zip.ZipInputStream;
 @Service
 @RequiredArgsConstructor
 public class TransferProjectSetService {
-    private static final int MAX_BYTES = 512 * 1024 * 1024;
+    private static final long MAX_BYTES = TransferTaskStore.MAX_SIZE;
     private static final ObjectMapper JSON = new ObjectMapper();
     private final OfflineResourceTransferService transfer;
     private final OfflineResourceImportService importer;
@@ -494,8 +495,16 @@ public class TransferProjectSetService {
     Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
                    Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases,
                    TransferProgress progress, TransferImportDecisions decisions, TransferPackageInventory inventory) {
+        return process(input, size, expected, actor, updateFunctions, setTargets, selections, skipTestCases,
+                progress, decisions, inventory, Map.of());
+    }
+
+    Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
+                   Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases,
+                   TransferProgress progress, TransferImportDecisions decisions, TransferPackageInventory inventory,
+                   Map<String,PythonUploadStore.Verified> scans) {
         try (var files = new MemberFiles(); var zip = new ZipInputStream(new java.io.BufferedInputStream(input, 65536))) {
-            if (size <= 0 || size > MAX_BYTES) throw new IllegalArgumentException("项目合集为空或超过 512 MiB");
+            if (size <= 0 || size > MAX_BYTES) throw new IllegalArgumentException("项目合集为空或超过 16 GiB");
             progress.report(0, "读取项目清单并校验预检摘要");
             byte[] header = read(zip, "project-set.json", 64 * 1024);
             String digest = Sha256Digests.bytes(header);
@@ -509,7 +518,7 @@ public class TransferProjectSetService {
             if (!"TIANSHU_PROJECT_SET_V1".equals(manifest.format()) || manifest.projects() == null
                     || manifest.projects().isEmpty() || manifest.projects().size() > 16)
                 throw new IllegalArgumentException("项目合集清单无效");
-            int remaining = MAX_BYTES - header.length;
+            long remaining = MAX_BYTES - header.length;
             var codes = new HashSet<String>();
             for (Member member : manifest.projects()) {
                 if (member == null || member.code() == null || member.code().isBlank() || !codes.add(member.code())
@@ -546,7 +555,7 @@ public class TransferProjectSetService {
                         "项目 " + (projects.size() + 1) + "/" + count + " · " + member.code() + " · ");
                 memberProgress.report(0, "读取子包并核对 SHA-256");
                 ZipEntry entry = checkedEntry(zip, "projects/" + (++memberIndex) + ".zip", remaining);
-                remaining -= Math.toIntExact(entry.getSize());
+                remaining -= entry.getSize();
                 var spool = files.create();
                 var hasher = sha256();
                 if (Files.copy(new DigestInputStream(zip, hasher), spool,
@@ -654,7 +663,7 @@ public class TransferProjectSetService {
                 var part = progress.range(50 + 50 * i / pending.size(), 50 + 50 * (i + 1) / pending.size(), item.member().code() + " · ");
                 var decoded = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(item.archive()));
                 var project = projects.get(i);
-                var applied = importer.apply(decoded, item.options(), actor, item.profile(), true, false, part.range(0, 95, ""),
+                var applied = importer.apply(decoded.withScans(scans), item.options(), actor, item.profile(), true, false, part.range(0, 95, ""),
                         item.options().overwriteSelection() == null ? null : project.overwriteCandidates());
                 if(decisions!=null) {
                     deliveries.addAll(reviewedSteps(applied,item.options()));
@@ -1103,20 +1112,27 @@ public class TransferProjectSetService {
      * @throws IOException 历史合集或成员文件读取失败
      */
     static void restoreInventory(java.nio.file.Path archive, TransferPackageInventory inventory) throws IOException {
+        visitMembers(archive, (code, decoded) -> inventory.capture(code, decoded.bundle()));
+    }
+
+    /** 每次仅打开一份子包，回调必须在临时文件回收前完成读取。 */
+    static void visitMembers(java.nio.file.Path archive,
+                             java.util.function.BiConsumer<String, TransferBundleCodec.Decoded> visitor) throws IOException {
         try (var files = new MemberFiles(); var zip = new ZipInputStream(new java.io.BufferedInputStream(Files.newInputStream(archive)))) {
             byte[] header = read(zip,"project-set.json",64 * 1024);
             var manifest = JSON.readValue(header,Manifest.class);
             if (!"TIANSHU_PROJECT_SET_V1".equals(manifest.format()) || manifest.projects()==null || manifest.projects().isEmpty() || manifest.projects().size()>16)
                 throw new IllegalArgumentException("项目合集清单无效");
-            int index=0, remaining=MAX_BYTES-header.length;
+            int index=0;
+            long remaining=MAX_BYTES-header.length;
             for (var member : manifest.projects()) {
                 var entry=checkedEntry(zip,"projects/" + (++index) + ".zip",remaining);
-                remaining -= Math.toIntExact(entry.getSize());
+                remaining -= entry.getSize();
                 var spool=files.create();
                 if (Files.copy(zip,spool,StandardCopyOption.REPLACE_EXISTING)!=entry.getSize()) throw new IOException("历史子包长度不符");
                 var decoded = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(spool));
                 if (!member.sha256().equals(decoded.packageDigest())) throw new IOException("历史子包摘要不符");
-                inventory.capture(member.code(),decoded.bundle());
+                visitor.accept(member.code(), decoded);
             }
             if (zip.getNextEntry()!=null) throw new IOException("历史项目合集包含未登记的子包");
         }
@@ -1131,7 +1147,7 @@ public class TransferProjectSetService {
      * @return 通过检查的归档条目
      * @throws IOException 无法读取 ZIP 条目
      */
-    private static ZipEntry checkedEntry(ZipInputStream zip, String path, int limit) throws IOException {
+    private static ZipEntry checkedEntry(ZipInputStream zip, String path, long limit) throws IOException {
         ZipEntry entry = zip.getNextEntry();
         if (entry == null || !Objects.equals(entry.getName(), path) || entry.getMethod() != ZipEntry.STORED
                 || entry.getSize() <= 0 || entry.getSize() > limit)

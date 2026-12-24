@@ -14,9 +14,10 @@ import com.hengshucredit.rule.model.entity.OfflineTransferLog;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.alibaba.fastjson.JSON;
 import jakarta.annotation.Resource;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.file.Files;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -84,54 +85,42 @@ public class OfflineResourceTransferController {
      * 按根资源清单生成配置迁移包，失败时保留原异常。需 {@code transfer:export} 权限。
      *
      * @param roots 每个导出入口的资源类型与主键
-     * @return 可下载的 ZIP 附件
+     * @param response 供浏览器直接保存的响应
      */
     @PostMapping(value = "/export", produces = "application/zip")
     @RequirePermission("transfer:export")
-    public ResponseEntity<byte[]> export(@RequestBody List<TransferRootRequest> roots) {
+    public void export(@RequestBody List<TransferRootRequest> roots, HttpServletResponse response) throws IOException {
+        writePackage(new TransferExportRequest(roots, true), response);
+    }
+
+    /** 按用户核对的版本、附件与凭据选项导出。 */
+    @PostMapping(value = "/export/options", produces = "application/zip")
+    @RequirePermission("transfer:export")
+    public void exportWithOptions(@RequestBody TransferExportRequest request, HttpServletResponse response) throws IOException {
+        if (request == null) throw new IllegalArgumentException("请选择导出资源");
+        writePackage(request, response);
+    }
+
+    private void writePackage(TransferExportRequest request, HttpServletResponse response) throws IOException {
         String operator = operatorResolver == null ? ConsoleOperatorResolver.SYSTEM_CONSOLE : operatorResolver.resolve();
         try {
-            var exported = service.exportPackage(roots, true);
-            byte[] bytes = exported.bytes();
-            if (logService != null) logService.recordExport(roots, exported, operator);
-            return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=tianshu-resource-transfer.zip")
-                .header("X-Transfer-Package", "TIANSHU_RESOURCE_TRANSFER")
-                .contentType(MediaType.parseMediaType("application/zip"))
-                .contentLength(bytes.length)
-                .body(bytes);
-        } catch (RuntimeException error) {
-            if (logService != null) logService.recordFailure("EXPORT", roots, operator, error.getMessage());
+            TransferArchiveResponse.send(response, "tianshu-resource-transfer.zip",
+                    out -> service.writeExport(request, out), (bundle, digest) -> {
+                        if (logService != null) logService.recordExport(request.roots(), bundle, digest, operator);
+                    });
+        } catch (IOException | RuntimeException error) {
+            if (logService != null && !response.isCommitted())
+                logService.recordFailure("EXPORT", request.roots(), operator, error.getMessage());
             throw error;
         }
     }
 
-    /**
-     * 按明确选择的资源版本和导出选项创建压缩包。需 {@code transfer:export} 权限。
-     *
-     * @param request 根资源、版本与依赖选择
-     * @return 包含所选配置的 ZIP 附件
-     */
-    @PostMapping(value = "/export/options", produces = "application/zip")
-    @RequirePermission("transfer:export")
-    public ResponseEntity<byte[]> exportWithOptions(@RequestBody TransferExportRequest request) {
-        String operator = operatorResolver == null ? ConsoleOperatorResolver.SYSTEM_CONSOLE : operatorResolver.resolve();
-        List<TransferRootRequest> roots = request == null ? List.of() : request.roots();
+    private Map<String,Object> previewFile(MultipartFile file, TransferImportOptions options) throws IOException {
+        var archive = Files.createTempFile("transfer-preview-", ".zip");
         try {
-            if (request == null) throw new IllegalArgumentException("请选择导出资源");
-            var exported = service.exportPackage(request);
-            byte[] bytes = exported.bytes();
-            if (logService != null) logService.recordExport(roots, exported, operator);
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=tianshu-resource-transfer.zip")
-                    .header("X-Transfer-Package", "TIANSHU_RESOURCE_TRANSFER")
-                    .contentType(MediaType.parseMediaType("application/zip"))
-                    .contentLength(bytes.length)
-                    .body(bytes);
-        } catch (RuntimeException error) {
-            if (logService != null) logService.recordFailure("EXPORT", roots, operator, error.getMessage());
-            throw error;
-        }
+            file.transferTo(archive);
+            return service.previewFile(archive, options);
+        } finally { Files.deleteIfExists(archive); }
     }
 
     /**
@@ -145,7 +134,7 @@ public class OfflineResourceTransferController {
     public ApiResponse<Map<String, Object>> preview(@RequestPart("file") MultipartFile file) {
         try {
             if (file == null || file.isEmpty()) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.REQUEST_REJECTED, "离线迁移包不能为空");
-            return ApiResponse.ok(service.preview(file.getBytes()));
+            return ApiResponse.ok(previewFile(file, null));
         } catch (com.hengshucredit.rule.server.security.ConsoleAccessDeniedException denied) {
             throw denied;
         } catch (IllegalArgumentException error) {
@@ -172,7 +161,7 @@ public class OfflineResourceTransferController {
                     ? new TransferImportOptions(null, "PROJECT", "REUSE", "SUFFIX", "_imported", false, null, null, Map.of())
                     : JSON.parseObject(options, TransferImportOptions.class);
             parsed.requireSinglePackageOptions();
-            return ApiResponse.ok(service.preview(file.getBytes(), parsed));
+            return ApiResponse.ok(previewFile(file, parsed));
         } catch (com.hengshucredit.rule.server.security.ConsoleAccessDeniedException denied) {
             throw denied;
         } catch (IllegalArgumentException error) {
@@ -244,7 +233,7 @@ public class OfflineResourceTransferController {
         java.nio.file.Path archive = null;
         try {
             if (file == null || file.isEmpty() || file.getSize() > com.hengshucredit.rule.server.transfer.TransferTaskStore.MAX_SIZE)
-                throw new IllegalArgumentException("迁移制品为空或超过 512 MiB");
+                throw new IllegalArgumentException("迁移制品为空或超过 16 GiB");
             archive = java.nio.file.Files.createTempFile("import-review-", ".zip");
             file.transferTo(archive);
             return importPlans.submit(archive,file.getOriginalFilename(),set,digest,options,operatorResolver.resolve());

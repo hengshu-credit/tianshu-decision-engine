@@ -248,6 +248,47 @@ def compute(value: int) -> Output:
         self.assertEqual((state["required"], state["missing"], state["workers"]), (1, 0, 1))
         self.assertEqual(state["pools"][0]["model"]["execution_digest"], online.execution_digest)
 
+    async def test_two_versions_in_one_project_can_preview_at_the_same_time(self):
+        class TestEnv:
+            def resolve(self, project, env):
+                return {"envDigest": "e"*64, "baseProfileDigest": "b"*64}, Path(sys.executable)
+        state = self.root / "two-pages"
+        store = ArtifactStore(state / "node", state / "exchange", lambda _: None)
+        store.inbox.mkdir()
+        with patch.dict("os.environ", {"PYTHON_RUNTIME_PREVIEW_WORKERS": "2"}):
+            svc = Service(state, state/"node", state/"exchange", TestEnv(), Supervisor(max_workers=4),
+                          "m"*32, "x"*32, store)
+        self.addAsyncCleanup(svc.close)
+        server = grpc.aio.server()
+        rpc.add_PythonRuntimeServicer_to_server(svc, server)
+        port = server.add_insecure_port("127.0.0.1:0")
+        await server.start()
+        self.addAsyncCleanup(server.stop, 0)
+        channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+        self.addAsyncCleanup(channel.close)
+        stub = rpc.PythonRuntimeStub(channel)
+        admin = (("authorization", "Bearer " + "m"*32),)
+        keys = []
+        for value in [31, 42]:
+            source = f"import time\ndef run(p):\n if p: time.sleep(1)\n return {{'result':{value}}}\n".encode()
+            sha = hashed(source)
+            (store.inbox / sha).write_bytes(source)
+            reply = await stub.Prepare(pb.PrepareRequest(
+                project_id="1", model_id="2", environment_version_id="c"*64, filename="algo.py", package_digest=sha,
+                config_json=encoded({"entrypoint":{"kind":"FUNCTION","target":"algo:run","inputMode":"PAYLOAD"},
+                                     "warmupCases":[{"input":{},"expected":{"result":value}}]})), metadata=admin)
+            keys.append(reply.model)
+        self.assertNotEqual(keys[0].execution_digest, keys[1].execution_digest)
+        await asyncio.gather(*(stub.EnsurePreview(key, metadata=admin) for key in keys))
+        calls = [stub.InferPreview(pb.InferRequest(model=key, task_id=uuid.uuid4().hex, attempt_id="1",
+                  remaining_ms=5000, input_json=encoded({"active":True})), metadata=admin) for key in keys]
+        async with asyncio.timeout(4):
+            while svc.preview.capacity()["busy"] != 2:
+                await asyncio.sleep(.01)
+        responses = await asyncio.gather(*calls)
+        self.assertEqual([r.outcome for r in responses], ["SUCCESS", "SUCCESS"])
+        self.assertEqual([json.loads(r.output_json)["result"] for r in responses], [31, 42])
+
     async def test_preview_owns_separate_worker_state_queue_and_residency_for_the_same_key(self):
         class TestEnv:
             def resolve(self, project, env):
@@ -255,8 +296,10 @@ def compute(value: int) -> Output:
         state = self.root / "isolation"
         store = ArtifactStore(state / "node", state / "exchange", lambda _: None)
         store.inbox.mkdir()
-        svc = Service(state, state/"node", state/"exchange", TestEnv(), Supervisor(max_workers=4),
-                      "m"*32, "x"*32, store)
+        # 明确验证单槽部署的淘汰和恢复行为，多槽并发在独立用例中覆盖。
+        with patch.dict("os.environ", {"PYTHON_RUNTIME_PREVIEW_WORKERS": "1"}):
+            svc = Service(state, state/"node", state/"exchange", TestEnv(), Supervisor(max_workers=4),
+                          "m"*32, "x"*32, store)
         self.addAsyncCleanup(svc.close)
         server = grpc.aio.server()
         rpc.add_PythonRuntimeServicer_to_server(svc,server)

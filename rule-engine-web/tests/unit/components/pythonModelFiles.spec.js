@@ -16,8 +16,10 @@ const config = { files, fileTreeDigest: 'tree-a', entrypoint: { kind: 'FUNCTION'
 function workspace(extra = {}) {
   return shallowMount(PythonModelFiles, {
     props: { modelId: '42', config, draft: { id: '95', snapshotDigest: 'revision-a' }, version: 2, editable: true, ...extra },
-    global: { renderStubDefaultSlot: false, stubs: { 'el-tree': { template: '<div />' } },
-      mocks: { $message: { error: vi.fn(), success: vi.fn() }, $confirm: vi.fn() } },
+    global: { renderStubDefaultSlot: false, stubs: { 'el-tree': { template: '<div />' },
+      'el-descriptions': { template: '<div><slot /></div>' }, 'el-descriptions-item': { template: '<div><slot /></div>' } },
+      mocks: { $router: { resolve: vi.fn(() => ({ href: '#/model/42?pythonFile=risk/score.py' })) },
+        $message: { error: vi.fn(), success: vi.fn() }, $confirm: vi.fn() } },
   })
 }
 test('大体积二进制只显示元信息，读取单个文本绑定正确的草稿和旧文件摘要', async () => {
@@ -42,6 +44,97 @@ test('大体积二进制只显示元信息，读取单个文本绑定正确的�
   } finally { view.unmount(); vi.clearAllMocks() }
 })
 describe('草稿编辑与历史文件', () => {
+  test('小型未知扩展名按需尝试 UTF-8 预览，超限文件即使主动触发也不读取', async () => {
+    const custom = { path: 'rules.custom', size: 17, sha256: 'custom' }
+    const large = { path: 'large.custom', size: 512 * 1024 + 1, sha256: 'large' }
+    const view = workspace({ config: { ...config, files: [custom, large] } })
+    try {
+      pythonApi.readPythonModelFile.mockResolvedValue({ data: { ...custom, text: 'threshold = 12' } })
+      await view.vm.selectFile(large.path, null, true)
+      await view.vm.selectFile(custom.path)
+      expect(pythonApi.readPythonModelFile).not.toHaveBeenCalled()
+      await view.get('[aria-label="按文本预览"]').trigger('click')
+      await flushPromises()
+      expect(view.vm.buffer).toBe('threshold = 12')
+      expect(view.vm.language).toBe('plaintext')
+      expect(pythonApi.readPythonModelFile).toHaveBeenCalledTimes(1)
+    } finally { view.unmount(); vi.clearAllMocks() }
+  })
+  test('新页面按草稿或固定修订定位已保存文件，地址不含本地代码', async () => {
+    const view = workspace()
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    try {
+      pythonApi.readPythonModelFile.mockResolvedValue({ data: { path: files[0].path, sha256: 'old-code', text: 'old' } })
+      await view.vm.selectFile(files[0].path)
+      view.vm.editText('private edit')
+      view.vm.openFilePage()
+      expect(view.vm.$router.resolve).toHaveBeenCalledWith({
+        name: 'ModelDetail', params: { id: '42' }, query: { pythonSource: 'DRAFT:95', pythonFile: files[0].path },
+      })
+      expect(open).toHaveBeenCalledWith('#/model/42?pythonFile=risk/score.py', '_blank', 'noopener,noreferrer')
+      expect(view.vm.buffer).toBe('private edit')
+      await view.setProps({ draft: null, version: 3, editable: false, editorKey: 'VERSION:11' })
+      expect(view.vm.pageSource).toBe('VERSION:11')
+      expect(view.vm.canWrite).toBe(false)
+    } finally { open.mockRestore(); view.unmount(); vi.clearAllMocks() }
+  })
+  test('快速切回同一文件复用本页正在进行的读取，两页各自加载并保留不同修改', async () => {
+    let finishRead
+    const payload = { data: { path: files[0].path, sha256: 'old-code', text: 'old' } }
+    pythonApi.readPythonModelFile.mockReturnValueOnce(new Promise(resolve => { finishRead = resolve })).mockResolvedValue(payload)
+    const a = workspace(), b = workspace()
+    try {
+      const first = a.vm.selectFile(files[0].path)
+      await a.vm.selectFile(files[1].path)
+      const last = a.vm.selectFile(files[0].path)
+      await b.vm.selectFile(files[0].path)
+      b.vm.editText('second')
+      finishRead(payload)
+      await Promise.all([first, last])
+      expect(pythonApi.readPythonModelFile).toHaveBeenCalledTimes(2)
+      expect(a.vm.buffer).toBe('old')
+      a.vm.editText('first')
+      expect(a.vm.buffer).toBe('first')
+      expect(b.vm.buffer).toBe('second')
+    } finally { a.unmount(); b.unmount(); vi.clearAllMocks() }
+  })
+  test('其他页面修改同一文件时拒绝覆盖，仍保留本页缓冲', async () => {
+    const readLatest = vi.fn().mockResolvedValue({ draft: { id: '95', snapshotDigest: 'new' },
+      config: { fileTreeDigest: 'tree-b', files: [{ ...files[0], sha256: 'other' }] } })
+    const view = workspace({ readLatest })
+    try {
+      pythonApi.readPythonModelFile.mockResolvedValue({ data: { path: files[0].path, sha256: 'old-code', text: 'old' } })
+      await view.vm.selectFile(files[0].path)
+      view.vm.editText('mine')
+      view.vm.externalChange = true
+      expect(await view.vm.save()).toBe(false)
+      expect(readLatest).toHaveBeenCalledWith('95')
+      expect(pythonApi.savePythonModelFiles).not.toHaveBeenCalled()
+      expect(view.vm.buffer).toBe('mine')
+      expect(view.vm.error).toContain('risk/score.py')
+    } finally { view.unmount(); vi.clearAllMocks() }
+  })
+  test('不同文件的并发修改必须由用户确认后按最新摘要保存', async () => {
+    const readLatest = vi.fn().mockResolvedValue({ draft: { id: '95', snapshotDigest: 'new' },
+      config: { fileTreeDigest: 'tree-b', files: [files[0], { ...files[1], sha256: 'changed' }] } })
+    const view = workspace({ readLatest })
+    try {
+      pythonApi.readPythonModelFile.mockResolvedValue({ data: { path: files[0].path, sha256: 'old-code', text: 'old' } })
+      await view.vm.selectFile(files[0].path)
+      view.vm.editText('mine')
+      view.vm.externalChange = true
+      view.vm.$confirm.mockRejectedValueOnce('cancel').mockResolvedValueOnce('confirm')
+      expect(await view.vm.save()).toBe(false)
+      expect(view.vm.buffer).toBe('mine')
+      expect(pythonApi.savePythonModelFiles).not.toHaveBeenCalled()
+      pythonApi.savePythonModelFiles.mockResolvedValue({ data: { id: '95', snapshotDigest: 'merged' } })
+      expect(await view.vm.save()).toBe(true)
+      expect(pythonApi.savePythonModelFiles).toHaveBeenCalledWith('42', '95', expect.objectContaining({
+        expectedSnapshotDigest: 'new', expectedFileTreeDigest: 'tree-b',
+        changes: [{ op: 'REPLACE_TEXT', path: 'risk/score.py', text: 'mine', expectedOldSha256: 'old-code' }],
+      }))
+    } finally { view.unmount(); vi.clearAllMocks() }
+  })
   test('源码可查看但项目禁止模型下载时，点击及事件路径均不能读取原文件', async () => {
     setCurrentUser({ permissions: ['model:python-code','role:manage','account:manage','model:view','model:download'],
       projectPermissionOverrides: { 7: { 'model:download': 'DENY' } } })

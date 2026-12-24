@@ -570,7 +570,7 @@
         <template v-if="canReadPythonCode">
           <!-- 仅缓存可编辑工作区。切换历史文件不能复用草稿的 Monaco 模型。 -->
           <keep-alive>
-            <python-model-files v-if="!detailVersion" ref="pythonFiles" :model-id="model.id" :draft="workspaceDraft" :version="model.currentVersion"
+            <python-model-files v-if="!detailVersion" ref="pythonFiles" :model-id="model.id" :draft="workspaceDraft" :version="model.currentVersion" :read-latest="readLatestPythonDraft"
               :config="parsedModelConfig" :editable="canEditPython" :sftp="canReadSftpInbox" :project-id="model.scope === 'GLOBAL' ? null : model.projectId"
               @saved="pythonDraftSaved" @dirty="pythonFilesDirty = $event" @busy="pythonFilesBusy = $event" @create-draft="createPythonDraft" />
           </keep-alive>
@@ -1325,7 +1325,12 @@ export default {
     },
   },
   async created() {
+    const route = this.$route
     await this.load()
+    if (route?.query?.pythonSource && this.model?.id && this.canReadPythonCode) {
+      await this.openPythonFilePage(route)
+      return
+    }
     const version = this.$route?.query?.testVersion
     const draftId = this.$route?.query?.testDraft
     if (this.model?.id) {
@@ -1358,6 +1363,41 @@ export default {
     modelFormatLabel,
     pythonValidationLabel,
     filesEditor() { return this.detailVersion ? this.$refs.versionFiles : this.$refs.pythonFiles },
+    async openPythonFilePage(route) {
+      await this.$nextTick()
+      if (this.$route.fullPath !== route.fullPath || String(this.model.id) !== String(route.params.id)) return
+      const source = route.query.pythonSource
+      const workspace = this.workspaceDraft ? 'DRAFT:' + this.workspaceDraft.id : 'CURRENT:' + this.model.currentVersion
+      if (source !== workspace && typeof source === 'string' && /^(DRAFT|VERSION):[1-9]\d*$/.test(source)) {
+        const select = this.$refs.versionSelect
+        await select?.load(true)
+        if (this.$route.fullPath !== route.fullPath || this.detailVersion || this.configurationHasUnsavedChanges) return
+        await select?.choose(source)
+      }
+      if (this.$route.fullPath !== route.fullPath) return
+      if ((this.detailVersion?.value || workspace) !== source || !this.isPythonModel) {
+        this.$message.warning('文件所属的草稿或版本已不可用，请重新选择')
+        return
+      }
+      // 从文件链接直达历史版本时仅浏览，编辑工作区仍通过版本选择器显式进入。
+      if (this.detailVersion?.group === 'VERSION') this.detailVersion.editable = false
+      this.activeModelTab = 'files'
+    },
+    async readLatestPythonDraft(draftId) {
+      const modelId = this.model.id
+      const { data: draft } = await getWorkspaceDraft('MODEL', modelId)
+      if (!testableDraft(draft) || !draft.snapshotDigest || String(draft.id) !== String(draftId)
+        || String(this.workspaceDraft?.id) !== String(draftId) || this.detailVersion || String(this.model.id) !== String(modelId)) {
+        throw new Error('原工作区草稿已不可用，请在新页面核对')
+      }
+      const snapshot = parseMetadataResponse(draft.draftSnapshotJson)
+      if (snapshot?.modelFormat !== PYTHON_PACKAGE || String(snapshot.id) !== String(modelId)) throw new Error('草稿与当前模型不一致')
+      if (this.pythonConfigDirty || this.pythonConfigBusy || !this.configurationBaseline
+        || JSON.stringify(JSON.parse(this.configurationFingerprint).model) !== JSON.stringify(JSON.parse(this.configurationBaseline).model)) {
+        throw new Error('本页还有未保存的模型配置，请先核对配置修改')
+      }
+      return { draft, config: this.parseModelConfig(snapshot.modelConfig) }
+    },
     async generateDeclaration(direction) {
       if (!this.currentModelDraft && !this.detailVersion) await this.createPythonDraft()
       if (!this.currentModelDraft && !this.detailVersion) return

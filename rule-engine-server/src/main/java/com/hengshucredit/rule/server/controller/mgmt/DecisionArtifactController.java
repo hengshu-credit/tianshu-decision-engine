@@ -126,19 +126,15 @@ public class DecisionArtifactController {
      *
      * @param artifactId 决策制品主键
      * @param includeDependencies 是否同时打包关联依赖
-     * @return 带迁移包类型标记的 ZIP 附件响应
+     * @param response 供浏览器接收迁移包的响应
      */
     @GetMapping("/{artifactId:\\d+}/migration-download")
     @com.hengshucredit.rule.server.security.RequirePermission("rule:download")
-    public ResponseEntity<byte[]> migrationDownload(@PathVariable Long artifactId,
-                                                    @RequestParam(defaultValue = "true") boolean includeDependencies) {
-        byte[] content = deploymentService.migrationPackage(artifactId, includeDependencies);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=tianshu-resource-transfer.zip")
-                .header("X-Transfer-Package", "TIANSHU_RESOURCE_TRANSFER")
-                .contentLength(content.length)
-                .contentType(MediaType.parseMediaType("application/zip"))
-                .body(content);
+    public void migrationDownload(@PathVariable Long artifactId,
+                                  @RequestParam(defaultValue = "true") boolean includeDependencies,
+                                  jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        TransferArchiveResponse.send(response, "tianshu-resource-transfer-" + artifactId + ".zip",
+                out -> deploymentService.migrationPackage(artifactId, includeDependencies, out), null);
     }
 
     /**

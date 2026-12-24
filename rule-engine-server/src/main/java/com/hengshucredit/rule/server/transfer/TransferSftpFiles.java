@@ -172,7 +172,7 @@ final class TransferSftpFiles {
                 sources.put(source, file);
                 if (file.included() && !bodies.containsKey(digest)) {
                     total += file.size();
-                    if (total > TransferTaskStore.MAX_SIZE) throw new IllegalArgumentException("SFTP 文件合计超过迁移包上限，请分批导出");
+                    if (total > (512L << 20)) throw new IllegalArgumentException("SFTP 文件合计超过迁移包上限，请分批导出");
                     bodies.put(digest, bytes);
                 }
             }

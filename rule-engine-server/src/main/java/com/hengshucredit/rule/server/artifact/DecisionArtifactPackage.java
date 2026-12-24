@@ -120,7 +120,15 @@ public class DecisionArtifactPackage {
     }
 
     /** 允许大型冻结组件直接写入归档，减少组包时额外的整块内存占用。 */
-    @FunctionalInterface interface PayloadWriter {
+    /** 大型受管原件按需读取，文件地址不会写入清单。消费过程核对实际读取长度和内容。 */
+    public void addStreamComponent(String path, int size, String digest, PayloadWriter writer) {
+        if (size <= 0 || digest == null || !digest.matches("[0-9a-f]{64}") || writer == null)
+            throw new IllegalArgumentException("文件组件缺少有效长度或摘要");
+        addDeferredModel(path, "application/octet-stream", size, digest, Map.of(),
+                () -> { throw new IllegalStateException("流式组件必须分块读取"); }, writer);
+    }
+
+    @FunctionalInterface public interface PayloadWriter {
         /**
          * 把当前组件内容写入调用方提供的流，流的生命周期由归档写入方管理。
          *
@@ -321,7 +329,7 @@ public class DecisionArtifactPackage {
          * @param output 已定位到当前ZIP条目的输出流
          * @throws java.io.IOException 读写制品组件失败
          */
-        void writeTo(java.io.OutputStream output) throws java.io.IOException {
+        public void writeTo(java.io.OutputStream output) throws java.io.IOException {
             if (streamingWriter != null) streamingWriter.write(output);
             else output.write(immutableContent());
         }

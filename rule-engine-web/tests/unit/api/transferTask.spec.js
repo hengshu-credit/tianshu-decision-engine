@@ -1,11 +1,103 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import request from '@/api/request'
-import { executeTransferTask, startActivity } from '@/api/transferTask'
+import { downloadTransfer, executeTransferTask, saveTransferDownload, startActivity, transferSize } from '@/api/transferTask'
 import { transferProjectSet } from '@/api/transfer'
+import { PLATFORM_CODES } from '@/utils/platformResponse'
 
 vi.mock('@/api/request', () => ({ default: vi.fn() }))
 
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks() })
+
+it('超过 4 GiB 的文件按服务端分块大小上传，精确覆盖尾块且不读取整包', async () => {
+  const partSize = 1024 * 1024
+  const size = 2 ** 32 + 37
+  const file = {
+    name: 'models.zip', size,
+    slice: (start, end) => ({ start, size: Math.min(size, end) - start }),
+  }
+  const chunks = []
+  request.mockImplementation(async config => {
+    if (config.url.endsWith('/uploads')) {
+      expect(config.params).toEqual({ name: file.name, size })
+      return { data: { uploadId: 'models', partSize } }
+    }
+    if (config.method === 'put') {
+      chunks[Number(config.url.split('/').at(-1))] = config.data
+      return {}
+    }
+    if (config.method === 'post') {
+      expect(config.data.uploadId).toBe('models')
+      return { data: config.data.taskId }
+    }
+    return { data: { status: 'SUCCESS', actions: [], result: { members: [] } } }
+  })
+  await executeTransferTask({ operation: 'INSPECT' }, file, startActivity('读取清单'))
+  expect(chunks).toEqual(Array.from({ length: 4097 }, (_, i) => ({ start: i * partSize, size: i === 4096 ? 37 : partSize })))
+  expect(transferSize(size)).toBe('4.0 GiB')
+})
+
+it('空文件不申请上传，大文件以服务端返回的有效限制为准', async () => {
+  const inspect = size => executeTransferTask({ operation: 'INSPECT' }, { size, name: 'large.zip' }, startActivity('读取清单'))
+  await expect(inspect(0)).rejects.toThrow('配置包为空')
+  expect(request).not.toHaveBeenCalled()
+  request.mockRejectedValueOnce(new Error('已超过服务端上限'))
+  await expect(inspect(2 ** 35)).rejects.toThrow('已超过服务端上限')
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
+it('大包和重下均由浏览器使用原任务下载，保留会话鉴权且不生成整包 Blob', async () => {
+  const activity = startActivity('导出配置')
+  const size = 2 ** 32 + 37
+  request.mockResolvedValueOnce({ data: 'ok' }).mockResolvedValueOnce({ data: { status: 'SUCCESS', actions: [], result: { size } } })
+  const response = await executeTransferTask({ operation: 'EXPORT' }, null, activity)
+  const id = request.mock.calls[0][0].data.taskId
+  expect(activity.downloadId).toBe(id)
+  expect(activity.downloadSize).toBe(size)
+  expect(request).toHaveBeenCalledTimes(2)
+  const retry = await downloadTransfer(id, startActivity('重新下载'), activity.downloadSize)
+  expect(request).toHaveBeenCalledTimes(2)
+  try {
+    for (const packageResponse of [response, retry]) {
+      expect(saveTransferDownload(packageResponse)).toMatchObject({ file: 'tianshu-resource-transfer.zip', size })
+    }
+    const frames = Array.from(document.querySelectorAll('iframe'))
+    expect(frames.map(frame => frame.getAttribute('src'))).toEqual(Array(2).fill('/api/rule/transfer/tasks/' + id + '/download'))
+  } finally {
+    window.dispatchEvent(new Event('tianshu:identity-change'))
+  }
+  expect(document.querySelector('iframe')).toBeNull()
+})
+
+it('版本迁移保留文件名，下载被拒绝时在页面提示并清除下载容器', async () => {
+  const onError = vi.fn()
+  const file = 'MODEL-32-v4.zip'
+  const response = await downloadTransfer('denied', startActivity('迁移此版本'), 2 ** 30)
+  saveTransferDownload(response, { file, onError })
+  const frame = document.querySelector('iframe')
+  expect(frame.getAttribute('src')).toBe('/api/rule/transfer/tasks/denied/download?versionFile=MODEL-32-v4.zip')
+  const error = { ...PLATFORM_CODES.LOGIN_REQUIRED, detail: '会话权限已变更，请重新登录' }
+  Object.defineProperty(frame, 'contentDocument', { value: { URL: frame.src, body: { textContent: JSON.stringify(error) } } })
+  frame.dispatchEvent(new Event('load'))
+  expect(onError).toHaveBeenCalledWith(expect.stringContaining(error.detail))
+  expect(frame.isConnected).toBe(false)
+})
+
+it('小包与旧版回执继续通过请求拦截器处理下载进度和错误', async () => {
+  const data = new Blob(['zip'])
+  request.mockImplementation(async config => {
+    config.onDownloadProgress({ loaded: 3, total: 3 })
+    return { data }
+  })
+  for (const size of [3, undefined]) {
+    const activity = startActivity('下载')
+    expect(await downloadTransfer('source', activity, size)).toEqual({ data })
+    expect(activity.traffic).toMatchObject({ done: 3, total: 3 })
+  }
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ url: '/rule/transfer/tasks/source/download', responseType: 'blob' }))
+  request.mockRejectedValueOnce(new Error('无权下载该配置包'))
+  await expect(downloadTransfer('source', startActivity('下载'), 3)).rejects.toThrow('无权下载该配置包')
+})
 
 it('三路上传允许乱序确认，缺块失败时不提交，重试只补传缺块', async () => {
   const sent = []

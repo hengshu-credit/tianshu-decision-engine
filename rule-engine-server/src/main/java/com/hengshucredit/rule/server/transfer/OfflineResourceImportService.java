@@ -584,11 +584,23 @@ public class OfflineResourceImportService {
             if (sourceKey.type() == TransferResourceType.MODEL && modelFiles != null) {
                 if (python) {
                     if (originalModel == null) throw new IllegalArgumentException("Python 迁移包缺少模型原件，请重新导出");
-                    byte[] original = originalModel.getContent();
-                    modelFiles.ingestConfiguration(configuration, resourceTargetProjectId, original);
-                    pythonModels.stage(configuration, resourceTargetProjectId, original);
+                    var staged = decoded.scanned().get(originalModel.digest());
+                    if (staged == null) staged = pythonModels.scan(originalModel);
+                    if (!staged.digest().equals(originalModel.digest()) || staged.size() != originalModel.size())
+                        throw new IllegalArgumentException("迁移模型与已扫描原件不匹配");
+                    pythonModels.stage(configuration, resourceTargetProjectId, staged.digest());
+                    try {
+                        String filename = (String) configuration.get("modelFileName");
+                        configuration.put("modelContent", modelFiles.acceptPython(resourceTargetProjectId, filename, staged));
+                        configuration.put("modelFileSize", staged.size());
+                    } catch (java.io.IOException error) {
+                        throw new java.io.UncheckedIOException("不能保存 Python 迁移原件", error);
+                    }
                 } else if (originalModel == null) modelFiles.ingestConfiguration(configuration, resourceTargetProjectId);
-                else modelFiles.ingestConfiguration(configuration, resourceTargetProjectId, originalModel.getContent());
+                else {
+                    modelFiles.requireInMemorySize(originalModel.size());
+                    modelFiles.ingestConfiguration(configuration, resourceTargetProjectId, originalModel.getContent());
+                }
             }
             if (sourceKey.type() == TransferResourceType.MODEL) {
                 TransferModelFields.prepare(configuration, existingId == null ? null : existing.configuration());

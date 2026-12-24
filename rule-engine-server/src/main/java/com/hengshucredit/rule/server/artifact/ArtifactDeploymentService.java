@@ -41,6 +41,8 @@ import com.hengshucredit.rule.server.service.RuleDefinitionService;
 import com.hengshucredit.rule.server.service.RuleLifecycleService;
 import com.hengshucredit.rule.server.transfer.OfflineResourceTransferService;
 import com.hengshucredit.rule.server.transfer.TransferRootRequest;
+import com.hengshucredit.rule.server.transfer.TransferBundle;
+import com.hengshucredit.rule.server.transfer.TransferExportRequest;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -391,9 +393,11 @@ public class ArtifactDeploymentService {
      *
      * @param artifactId 决策制品主键
      * @param includeDependencies 是否一并导出依赖资源
-     * @return 可用于离线迁移的配置包字节
+     * @param output 已授权下载的归档流
+     * @return 写入的迁移清单
      */
-    public byte[] migrationPackage(Long artifactId, boolean includeDependencies) {
+    public TransferBundle migrationPackage(Long artifactId, boolean includeDependencies, java.io.OutputStream output)
+            throws java.io.IOException {
         DecisionArtifact artifact = loadArtifact(artifactId);
         if (artifact == null || transferService == null) {
             throw new IllegalArgumentException("决策制品不存在或暂不支持配置迁移包");
@@ -410,8 +414,8 @@ public class ArtifactDeploymentService {
             }
         }
         if (definitionId == null) throw new IllegalArgumentException("决策制品缺少源规则定义");
-        return transferService.export(List.of(new TransferRootRequest("RULE", definitionId)),
-                includeDependencies);
+        return transferService.writeExport(new TransferExportRequest(
+                List.of(new TransferRootRequest("RULE", definitionId)), includeDependencies), output);
     }
 
     /**

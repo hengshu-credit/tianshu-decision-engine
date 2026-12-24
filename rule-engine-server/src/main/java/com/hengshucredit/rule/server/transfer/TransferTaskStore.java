@@ -21,7 +21,8 @@ import java.util.UUID;
 @Repository
 public class TransferTaskStore {
     public static final int PART_SIZE = 1024 * 1024;
-    public static final int MAX_SIZE = 512 * PART_SIZE;
+    /** 上传、审批存档、单包与合集共用同一个总量上限。 */
+    public static final long MAX_SIZE = com.hengshucredit.rule.server.artifact.DecisionArtifactPackageCodec.MAX_TRANSFER_BYTES;
     private final JdbcTemplate db;
 
     /**
@@ -41,7 +42,7 @@ public class TransferTaskStore {
      * @param result 持久化的公开处理结果
      * @param requestDigest 创建时计算的请求摘要，未启用核对时为空
      */
-    public record Task(String id, String operation, String status, int size, Map<String, Object> result, String requestDigest) {}
+    public record Task(String id, String operation, String status, long size, Map<String, Object> result, String requestDigest) {}
     /**
      * 在同一存储字段中保留已确认的请求身份和处理结果，任务结束后仍可校验重传。
      *
@@ -81,7 +82,7 @@ public class TransferTaskStore {
                             for (var item : values.entrySet()) result.put((String)item.getKey(), item.getValue());
                         }
                     }
-                    return new Task(id.toString(), rs.getString(1), rs.getString(2), rs.getInt(3), result, fingerprint);
+                    return new Task(id.toString(), rs.getString(1), rs.getString(2), rs.getLong(3), result, fingerprint);
                 }, id.toString(), session);
         if (tasks.isEmpty()) throw new IllegalArgumentException("迁移任务或临时文件已失效，请重新预检");
         return tasks.get(0);
@@ -96,7 +97,7 @@ public class TransferTaskStore {
      * @param status 迁移任务状态
      * @param size 文件总字节数
      */
-    public void create(UUID id, String session, String operation, String status, int size) {
+    public void create(UUID id, String session, String operation, String status, long size) {
         create(id, session, operation, status, size, null);
     }
 
@@ -110,7 +111,7 @@ public class TransferTaskStore {
      * @param size 文件总字节数
      * @param requestDigest 明确确认过的请求内容摘要
      */
-    void create(UUID id, String session, String operation, String status, int size, String requestDigest) {
+    void create(UUID id, String session, String operation, String status, long size, String requestDigest) {
         db.update("INSERT INTO offline_transfer_task(task_id,session_digest,operation_type,status,file_size,result_json) VALUES(?,?,?,?,?,?)",
                 id.toString(), session, operation, status, size, requestDigest == null ? null : CanonicalJson.write(new Confirmed(requestDigest, null)));
     }
@@ -123,7 +124,7 @@ public class TransferTaskStore {
      * @param size 文件总字节数
      * @param name 客户端上传的原始名称
      */
-    public void createUpload(UUID id,String session,int size,String name) {
+    public void createUpload(UUID id,String session,long size,String name) {
         var fileName = TransferPackageInventory.fileName(name);
         db.update("INSERT INTO offline_transfer_task(task_id,session_digest,operation_type,status,file_size,result_json) VALUES(?,?,'UPLOAD','OPEN',?,?)",
                 id.toString(),session,size,fileName==null ? null : CanonicalJson.write(Map.of("packageName",fileName)));
@@ -149,9 +150,9 @@ public class TransferTaskStore {
      * @param index 从零开始的文件块序号
      * @return 当前块预期的字节数
      */
-    public static int partSize(int size, int index) {
+    public static int partSize(long size, int index) {
         if (index < 0 || (long) index * PART_SIZE >= size) throw new IllegalArgumentException("文件分块序号越界");
-        return Math.min(PART_SIZE, size - index * PART_SIZE);
+        return (int) Math.min(PART_SIZE, size - (long) index * PART_SIZE);
     }
 
     /**
@@ -218,7 +219,7 @@ public class TransferTaskStore {
      * @param size 归档字节数
      * @param digest 整个导出包的 SHA-256 摘要
      */
-    record SavedFile(int size, String digest) { }
+    record SavedFile(long size, String digest) { }
 
     /**
      * 读取磁盘导出包并分批存储，同时计算完整内容摘要。
@@ -229,7 +230,8 @@ public class TransferTaskStore {
      * @throws IOException 文件读取或分块失败
      */
     SavedFile saveExport(String id, java.nio.file.Path archive) throws IOException {
-        int size = Math.toIntExact(java.nio.file.Files.size(archive));
+        long size = java.nio.file.Files.size(archive);
+        if (size <= 0 || size > MAX_SIZE) throw new IllegalArgumentException("导出配置包为空或超过 16 GiB");
         java.security.MessageDigest hash;
         try { hash = java.security.MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
@@ -298,7 +300,7 @@ public class TransferTaskStore {
      * @param size 文件总字节数
      * @param result 最终业务结果或错误说明
      */
-    public void finish(String id, String status, int size, Object result) {
+    public void finish(String id, String status, long size, Object result) {
         // RUNNING 时 result_json 只含本次明确确认的请求摘要。结束后保留摘要，跨节点重传也能核对选择。
         var running = db.query("SELECT result_json FROM offline_transfer_task WHERE task_id=? AND status='RUNNING'",
                 (rs, row) -> rs.getString(1), id);

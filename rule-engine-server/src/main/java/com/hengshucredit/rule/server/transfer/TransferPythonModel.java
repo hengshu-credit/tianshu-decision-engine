@@ -28,6 +28,9 @@ final class TransferPythonModel {
         configuration.put(KEY,Map.of("controls",controls, "baseProfileDigest",digest(value,"baseProfileDigest"),
                 "envDigest",digest(value,"envDigest"),"contractDigest",digest(value,"contractDigest")));
     }
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.service.python.PythonUploadStore uploads;
+    @org.springframework.beans.factory.annotation.Value(ModelFileFormat.PYTHON_SIZE_PROPERTY)
+    private long limit = ModelFileFormat.PYTHON_MAX_BYTES;
     private final RuleModelService models;
     private final PythonRuntimeClient runtime;
     private final PythonEnvironmentRegistry environments;
@@ -191,11 +194,21 @@ final class TransferPythonModel {
      * @param original 包内模型原件字节
      */
     void stage(Map<String, Object> configuration, Long owner, byte[] original) {
+        stage(configuration, owner, runtime.stage(original));
+    }
+
+    com.hengshucredit.rule.server.service.python.PythonUploadStore.Verified scan(
+            com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file) {
+        models.requirePythonManagement();
+        try { return uploads.acceptTransfer(file, limit); }
+        catch (java.io.IOException failure) { throw new java.io.UncheckedIOException("无法暂存迁移模型", failure); }
+    }
+
+    void stage(Map<String, Object> configuration, Long owner, String digest) {
         JSONObject recipe = recipe(configuration);
         var controls = PythonRuntimeClient.controlConfiguration(recipe.getJSONObject("controls"));
         controls.put("environmentVersionId", targetEnvironment(configuration, owner));
         String contract = digest(recipe, "contractDigest");
-        String digest = runtime.stage(original);
         if (!digest.equals(configuration.get("modelDigest"))) {
             throw new IllegalArgumentException("Python 迁移包的原件摘要不一致");
         }

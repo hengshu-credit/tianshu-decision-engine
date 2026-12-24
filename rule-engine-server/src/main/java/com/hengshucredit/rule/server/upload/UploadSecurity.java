@@ -1,6 +1,7 @@
 package com.hengshucredit.rule.server.upload;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -17,7 +18,9 @@ import java.util.concurrent.TimeUnit;
 /** ClamD INSTREAM：仅显式 OK 放行，断连、超时、协议错误与未配置均保留待检。 */
 @Service
 public class UploadSecurity {
-    private final Semaphore scans = new Semaphore(2);
+    // 每个实例只向 ClamD 发送一份原件，另留一个有界等待位，不积压请求线程。
+    private final Semaphore admitted = new Semaphore(2);
+    private final Semaphore sender = new Semaphore(1, true);
     private final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1, task -> {
         Thread thread = new Thread(task, "upload-scan-deadline");
         thread.setDaemon(true);
@@ -122,11 +125,30 @@ public class UploadSecurity {
      * @return 检测结论，队列已满时返回待处理
      */
     public Result scan(InputStream content) {
-        if (!scans.tryAcquire()) return new Result("PENDING", "安全检测队列已满，请稍后重试");
+        if (!configured()) {
+            return new Result("PENDING", "安全检测服务未配置，请在 server 的生效配置中设置 UPLOAD_ANTIVIRUS_HOST，并重建 server 容器使配置生效");
+        }
+        if (!admitted.tryAcquire()) return new Result("PENDING", "安全检测队列已满，请稍后重试");
         try {
-            return scanWithClamd(content);
+            int timeout = Math.max(1000, Math.min(properties.getAntivirusTimeoutMs(), 600000));
+            long start = System.nanoTime();
+            // 台账等已开启事务的请求直接返回待检，不能占着连接或行锁排队。
+            int wait = TransactionSynchronizationManager.isActualTransactionActive() ? 0 : timeout;
+            if (!sender.tryAcquire(wait, TimeUnit.MILLISECONDS)) {
+                return new Result("PENDING", "安全检测服务繁忙，请稍后重试");
+            }
+            try {
+                int remaining = timeout - (int) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                if (remaining <= 0) return new Result("PENDING", "安全检测等待超时，请稍后重试");
+                return scanWithClamd(content, remaining);
+            } finally {
+                sender.release();
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return new Result("PENDING", "安全检测已中断，请稍后重试");
         } finally {
-            scans.release();
+            admitted.release();
         }
     }
 
@@ -134,13 +156,10 @@ public class UploadSecurity {
      * 在统一截止时间内通过 ClamD 流协议分块发送内容，只有明确收到通过响应才允许放行。
      *
      * @param content 待检查的原始输入流
+     * @param timeout 扣除排队时间后的剩余毫秒数
      * @return 通过、隔离或待检测状态及说明
      */
-    private Result scanWithClamd(InputStream content) {
-        if (!configured()) {
-            return new Result("PENDING", "安全检测服务未配置，请在 server 的生效配置中设置 UPLOAD_ANTIVIRUS_HOST，并重建 server 容器使配置生效");
-        }
-        int timeout = Math.max(1000, Math.min(properties.getAntivirusTimeoutMs(), 600000));
+    private Result scanWithClamd(InputStream content, int timeout) {
         Socket socket = new Socket();
         var deadline = deadlines.schedule(() -> {
             try { socket.close(); } catch (IOException ignored) { }

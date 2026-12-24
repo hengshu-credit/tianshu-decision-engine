@@ -77,21 +77,45 @@ public class PythonUploadStore {
                 if (length == 0) throw new IllegalArgumentException("文件为空");
                 output.force(true);
             }
-            try (var raw = Files.newInputStream(staged)) {
-                var scan = scanner.scan(raw);
-                if (!"CLEAN".equals(scan.status())) throw new IllegalArgumentException(scan.message());
-            }
-            String digest = HexFormat.of().formatHex(sha.digest());
-            Path target = inbox.resolve(digest);
-            if (Files.getFileStore(staged).supportsFileAttributeView("posix"))
-                Files.setPosixFilePermissions(staged, PosixFilePermissions.fromString("rw-r--r--"));
-            // 仅修改契约时，调用方仍在读取同一原件。Windows 不能覆盖打开的文件。
-            // 扫描通过后逐字节核对，避免仅凭摘要文件名复用损坏或被替换的内容。
-            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.mismatch(staged, target) != -1) {
-                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            }
-            return new Verified(target, digest, length);
+            return publish(staged, HexFormat.of().formatHex(sha.digest()), length);
         } catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
         finally { Files.deleteIfExists(staged); }
+    }
+
+    /** 已审批迁移的原件直接从 ZIP 流入交换区，只有长度、摘要及扫描结果均正确才公开。 */
+    public Verified acceptTransfer(com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file,
+                                   long limit) throws IOException {
+        if (file.size() <= 0 || file.size() > limit) throw new IllegalArgumentException("Python 迁移原件超过上传上限或为空");
+        Files.createDirectories(inbox);
+        Path staged = Files.createTempFile(inbox, ".transfer-", ".tmp");
+        try {
+            var sha = MessageDigest.getInstance("SHA-256");
+            try (FileChannel channel = FileChannel.open(staged, StandardOpenOption.WRITE);
+                 var output = new java.security.DigestOutputStream(java.nio.channels.Channels.newOutputStream(channel), sha)) {
+                file.writeTo(output);
+                channel.force(true);
+            }
+            String digest = HexFormat.of().formatHex(sha.digest());
+            if (Files.size(staged) != file.size() || !file.digest().equals(digest))
+                throw new IllegalArgumentException("Python 迁移原件长度或摘要与清单不符");
+            return publish(staged, digest, file.size());
+        } catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+        finally { Files.deleteIfExists(staged); }
+    }
+
+    private Verified publish(Path staged, String digest, long length) throws IOException {
+        try (var raw = Files.newInputStream(staged)) {
+            var scan = scanner.scan(raw);
+            if (!"CLEAN".equals(scan.status())) throw new IllegalArgumentException(scan.message());
+        }
+        Path target = inbox.resolve(digest);
+        if (Files.getFileStore(staged).supportsFileAttributeView("posix"))
+            Files.setPosixFilePermissions(staged, PosixFilePermissions.fromString("rw-r--r--"));
+        // 仅修改契约时，调用方仍在读取同一原件。Windows 不能覆盖打开的文件。
+        // 扫描通过后逐字节核对，避免仅凭摘要文件名复用损坏或被替换的内容。
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.mismatch(staged, target) != -1) {
+            Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return new Verified(target, digest, length);
     }
 }

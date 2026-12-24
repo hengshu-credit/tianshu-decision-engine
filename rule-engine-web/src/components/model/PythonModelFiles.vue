@@ -19,10 +19,18 @@
       <button v-if="dirty" type="button" class="tool" :disabled="saving" @click="discard">放弃本地修改</button>
       <el-button v-if="canWrite" type="primary" size="small" :disabled="!dirty || uploading" :loading="saving"
         title="保存全部修改至草稿 (Ctrl+S)" @click="save">保存至草稿</el-button>
+      <button v-if="pageSource" type="button" class="tool" title="在新标签页打开已保存内容。本页未保存的修改留在本页。" @click="openFilePage">
+        <app-icon name="TopRight" />在新页面打开
+      </button>
       <button type="button" class="tool file-fullscreen" :aria-pressed="fullscreen" @click="toggleFullscreen">
         <app-icon name="FullScreen" />{{ fullscreen ? '退出全屏' : '全屏' }}
       </button>
     </div>
+    <el-alert v-if="externalChange" type="warning" :closable="false" title="其他页面已保存此草稿">
+      <span v-if="dirty">本页修改已保留，保存时将核对文件冲突。</span>
+      <el-button v-else-if="readLatest" size="small" link type="primary" :disabled="saving || uploading" @click="refreshDraft">读取最新草稿</el-button>
+      <span v-else>请在新页面查看最新内容。</span>
+    </el-alert>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <div class="file-layout" :class="{ 'is-collapsed': !sidebar }">
       <aside v-show="sidebar" class="file-tree" aria-label="文件目录">
@@ -96,7 +104,13 @@
             <el-descriptions :column="1" size="small" border>
               <el-descriptions-item label="文件大小">{{ selected.size }} B</el-descriptions-item>
               <el-descriptions-item label="SHA-256"><code>{{ selected.sha256 || '待保存' }}</code></el-descriptions-item>
-              <el-descriptions-item label="预览">{{ selected.status || '此文件提供元信息与下载' }}</el-descriptions-item>
+              <el-descriptions-item label="预览">
+                <template v-if="offerTextPreview">
+                  <el-button size="small" link type="primary" aria-label="按文本预览" @click="selectFile(path, null, true)">按文本预览</el-button>
+                  <span> · 仅支持 UTF-8 文本</span>
+                </template>
+                <template v-else>{{ selected.status || (canDownload ? '此文件提供元信息与下载' : '此文件仅提供元信息') }}</template>
+              </el-descriptions-item>
             </el-descriptions>
           </div>
         </template>
@@ -179,7 +193,7 @@ import { MAX_PACKAGE_TEXT_BYTES, packageTree, plainPythonSnippet, pythonAdapter,
 import { followPythonDefinition } from '@/utils/pythonDefinition'
 import { copyPackageText } from '@/utils/copyPackageText'
 import { resolveCloseOperation } from '@/layout/layoutState'
-import { hasPermission } from '@/security/permissionState'
+import { getCurrentUser, hasPermission } from '@/security/permissionState'
 
 const status = { ADD_FILE: '新增', ADD_TEXT: '新增', REPLACE_FILE: '替换', REPLACE_TEXT: '修改', MOVE: '移动', REMOVE: '移除' }
 const validPath = value => typeof value === 'string' && value.length > 0 && value.length <= 1024
@@ -192,17 +206,28 @@ export default {
   props: {
     modelId: { type: [Number, String], required: true }, config: { type: Object, required: true }, draft: { type: Object, default: null },
     ensureDraft: { type: Function, default: null }, editorKey: { type: String, default: '' },
+    readLatest: { type: Function, default: null },
     version: { type: [Number, String], default: null }, projectId: { type: [Number, String], default: null }, editable: Boolean, sftp: Boolean,
   },
   emits: ['saved', 'create-draft', 'dirty', 'busy'],
   data() { return {
     fullscreen: false, sidebar: true, wrap: true, minimap: false, tabs: [], tabMenu: null, outline: [],
+    externalChange: false, draftChannel: null, reads: markRaw(new Map()),
     path: '', filter: '', expanded: new Set(), pending: Object.create(null), originals: Object.create(null), revision: null,
     revisionTree: null, operation: null, entrypoint: null, reading: false, saving: false, error: '', request: 0,
     uploadVisible: false, uploadPath: '', uploadFile: null, source: 'LOCAL', sftpPath: '', uploading: false, uploadError: '', progress: 0,
     diffVisible: false, adapterVisible: false, adapter: '', adapterError: '', declarations: [], snippetsVisible: false, snippetSelection: '', customSnippets: [],
   } },
   computed: {
+    pageSource() {
+      if (this.draft?.id) return 'DRAFT:' + this.draft.id
+      return this.editorKey || (this.version ? 'CURRENT:' + this.version : '')
+    },
+    channelName() {
+      if (!this.draft?.id || typeof window.BroadcastChannel !== 'function') return ''
+      const user = getCurrentUser()
+      return ['tianshu-python-files', user?.userId ?? user?.username, this.modelId, this.draft.id].join(':')
+    },
     identity() { return [this.modelId, this.editorKey || (this.draft ? 'draft-' + this.draft.id : 'version-' + this.version)].join('/') },
     canWrite() { return Boolean(this.editable && (this.draft ? this.draft.id && this.draft.snapshotDigest : this.ensureDraft && this.version)) },
     canDownload() { return hasPermission('model:python-code') && hasPermission('model:download', { projectId: this.projectId }) },
@@ -236,6 +261,10 @@ export default {
       return [module + '.py', module + '/__init__.py'].find(this.hasPythonSource)
     },
     selected() { return this.files.find(file => file.path === this.path) || null },
+    offerTextPreview() {
+      return this.selected && !this.selected.status && !pythonFileLanguage(this.path)
+        && this.selected.size != null && this.selected.size >= 0 && this.selected.size <= MAX_PACKAGE_TEXT_BYTES
+    },
     language() { return pythonFileLanguage(this.path) || 'plaintext' },
     textReady() { return Boolean(this.originals[this.path]) && (!this.pending[this.path] || ['ADD_TEXT','REPLACE_TEXT'].includes(this.pending[this.path].op)) },
     textEditable() { return this.canWrite && this.textReady && !this.saving && !this.uploading },
@@ -243,10 +272,27 @@ export default {
     buffer() { return this.pending[this.path]?.text ?? this.original },
   },
   watch: {
+    channelName: { immediate: true, handler(name) {
+      this.draftChannel?.close()
+      this.draftChannel = null
+      this.externalChange = false
+      if (!name) return
+      try {
+        const channel = this.draftChannel = markRaw(new window.BroadcastChannel(name))
+        // 只广播摘要。源码、目录及本地修改始终留在各自页面，合并前重新读取服务端草稿。
+        channel.onmessage = ({ data }) => {
+          if (channel === this.draftChannel && data !== this.draft?.snapshotDigest) this.externalChange = true
+        }
+      } catch { /* 禁用跨页通信时仍由服务端核对草稿摘要和文件摘要。 */ }
+    } },
+    'draft.snapshotDigest'() { this.externalChange = false },
     identity(after, before) {
       const selected = after.split('/')[0] === before.split('/')[0] ? this.path : ''
       this.reset()
-      if (selected && this.files.some(item => item.path === selected)) this.$nextTick(() => this.selectFile(selected))
+      const request = this.request
+      if (selected && this.files.some(item => item.path === selected)) this.$nextTick(() => {
+        if (this.request === request) this.selectFile(selected)
+      })
     },
     dirty(value) { this.$emit('dirty', value) },
     saving(value) { this.$emit('busy', value || this.uploading) },
@@ -254,9 +300,25 @@ export default {
     'config.fileTreeDigest'() { if (!this.dirty && !this.saving) this.reset() },
     'config.treeDigest'() { if (!this.dirty && !this.saving) this.reset() },
   },
-  beforeUnmount() { this.request++; this.disposeTabs() },
+  mounted() {
+    const query = this.$route?.query
+    if (!this.pageSource || query?.pythonSource !== this.pageSource) return
+    this.fullscreen = true
+    if (query.pythonFile == null) return
+    if (this.files.some(file => file.path === query.pythonFile)) this.selectFile(query.pythonFile, null, query.pythonText === '1')
+    else this.error = '已保存的模型包中没有该文件，请从目录重新选择'
+  },
+  beforeUnmount() { this.draftChannel?.close(); this.draftChannel = null; this.request++; this.disposeTabs() },
   deactivated() { this.tabMenu = null },
   methods: {
+    openFilePage() {
+      if (!this.pageSource) return
+      const query = { pythonSource: this.pageSource }
+      if (this.path && this.config.files?.some(file => file.path === this.path)) query.pythonFile = this.path
+      if (this.textReady && this.offerTextPreview) query.pythonText = '1'
+      const { href } = this.$router.resolve({ name: 'ModelDetail', params: { id: this.modelId }, query })
+      window.open(href, '_blank', 'noopener,noreferrer')
+    },
     fileIcon(path) {
       const language = pythonFileLanguage(path)
       return language === 'python' ? 'Py' : language === 'json' ? '{}' : '≡'
@@ -327,16 +389,20 @@ export default {
         ? { tabs: mapped.filter(item => this.pending[item.fullPath]) }
         : resolveCloseOperation(mapped, this.path, tab.path, operation)
       const keep = new Set(result.tabs.map(item => item.tab))
-      for (const item of this.tabs) if (!keep.has(item)) item.model?.dispose()
+      for (const item of this.tabs) {
+        if (keep.has(item)) continue
+        item.model?.dispose()
+        if (!this.pending[item.path]) delete this.originals[item.path]
+      }
       this.tabs = [...keep]
       if (!this.tabs.length) this.sidebar = true
       if (!this.activeTab) await this.selectFile(this.tabs.length ? result.nextPath || this.tabs[0].path : '')
     },
-    async reloadDraft(draft, path) {
+    async reloadDraft(draft, path, saved = false) {
       const identity = this.identity
       this.rememberView()
       const open = this.tabs.map(tab => markRaw({
-        path: (this.saving && this.pending[tab.path]?.target) || tab.path, view: tab.view,
+        path: (saved && this.pending[tab.path]?.target) || tab.path, view: tab.view,
       }))
       this.reset()
       if (draft) this.$emit('saved', draft)
@@ -350,6 +416,7 @@ export default {
     },
     reset() {
       this.disposeTabs()
+      this.reads.clear()
       this.request++; this.path = ''; this.error = ''; this.reading = false
       this.pending = Object.create(null); this.originals = Object.create(null); this.entrypoint = null
       this.revision = null; this.operation = null; this.diffVisible = false; this.adapterVisible = false; this.uploadVisible = false; this.snippetsVisible = false
@@ -358,7 +425,14 @@ export default {
     async readText(file, request) {
       const { path } = file
       if (!Object.hasOwn(this.originals, path)) {
-        const { data } = await readPythonModelFile(this.modelId, this.draft?.id || null, this.version, path)
+        // 快速切回正在加载的文件时复用本页的同一次读取，只有最后的选择可以更新编辑器。
+        let read = this.reads.get(path)
+        if (!read) {
+          read = readPythonModelFile(this.modelId, this.draft?.id || null, this.version, path)
+            .finally(() => { if (this.reads.get(path) === read) this.reads.delete(path) })
+          this.reads.set(path, read)
+        }
+        const { data } = await read
         if (request !== this.request) return null
         if (data?.path !== path || data?.sha256 !== file.sha256 || typeof data.text !== 'string') throw new Error('文件内容与所选修订不一致，请刷新')
         this.originals[path] = data
@@ -391,7 +465,7 @@ export default {
         if (current()) this.error = cause.message || '读取函数定义失败'
       }
     },
-    async selectFile(path, definition = null) {
+    async selectFile(path, definition = null, asText = false) {
       const request = ++this.request
       if (path !== this.path) {
         this.rememberView()
@@ -407,7 +481,8 @@ export default {
         this.$refs.tabs?.querySelector('.active')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
         if (definition) this.$refs.editor?.jump(definition)
       })
-      if (Object.hasOwn(this.originals, path) || file.status || !pythonFileLanguage(path) || file.size > MAX_PACKAGE_TEXT_BYTES) return
+      if (Object.hasOwn(this.originals, path) || file.status || file.size > MAX_PACKAGE_TEXT_BYTES) return
+      if (!pythonFileLanguage(path) && !(asText && this.offerTextPreview)) return
       this.reading = true
       try {
         await this.readText(file, request)
@@ -543,7 +618,34 @@ export default {
     },
     async discard() {
       try { await this.$confirm('放弃本地待保存文件并重新读取草稿？', '放弃修改', { type: 'warning' }) } catch { return }
-      await this.reloadDraft(this.draft, this.path)
+      await this.refreshDraft()
+    },
+    async refreshDraft() {
+      if (this.saving || this.uploading) return
+      const identity = this.identity
+      this.saving = true
+      try {
+        const draft = this.externalChange && this.readLatest ? (await this.readLatest(this.draft.id)).draft : this.draft
+        if (this.identity === identity) await this.reloadDraft(draft, this.path)
+      } catch (cause) { this.error = cause.message || '读取最新草稿失败' }
+      finally { this.saving = false }
+    },
+    async mergeBase() {
+      const { draft, config } = await this.readLatest(this.draft.id)
+      const tree = config.fileTreeDigest || config.treeDigest
+      if (!tree || !Array.isArray(config.files) || this.entrypoint) throw new Error('草稿入口或文件清单已变化，请在新页面核对')
+      const latest = new Map(config.files.map(file => [file.path, file.sha256]))
+      for (const change of this.changes) {
+        if ((change.expectedOldSha256 ? latest.get(change.path) !== change.expectedOldSha256 : latest.has(change.path))
+          || (change.target && latest.has(change.target))) {
+          throw new Error(change.path + ' 与最新草稿冲突。本页修改已保留，请在新页面核对后合并。')
+        }
+      }
+      try {
+        await this.$confirm('本页修改的文件没有冲突。将这些修改合并到最新草稿，并保留其他页面的更新？',
+          '合并草稿修改', { confirmButtonText: '合并并保存', cancelButtonText: '继续编辑' })
+      } catch { return null }
+      return { expectedSnapshotDigest: draft.snapshotDigest, expectedFileTreeDigest: tree }
     },
     async save() {
       if (!this.canWrite || !this.dirty || this.saving || this.uploading) return false
@@ -556,15 +658,23 @@ export default {
         const draft = this.ensureDraft ? await this.ensureDraft(true) : this.draft
         if (!draft || identity !== this.identity) return false
         if (this.ensureDraft) this.revision = draft.snapshotDigest
+        const base = this.externalChange && this.readLatest ? await this.mergeBase()
+          : { expectedSnapshotDigest: this.revision, expectedFileTreeDigest: this.revisionTree }
+        if (!base || identity !== this.identity) return false
         const { data } = await savePythonModelFiles(this.modelId, draft.id, {
-          expectedSnapshotDigest: this.revision, expectedFileTreeDigest: this.revisionTree, operationId: this.operation,
+          ...base, operationId: this.operation,
           changes: this.changes, ...(this.entrypoint && { entrypoint: this.entrypoint }),
         })
         if (identity !== this.identity) return false
         if (String(data?.id) !== String(draft.id) || !data.snapshotDigest) throw new Error('保存响应未包含当前草稿的新摘要')
-        await this.reloadDraft(data, this.pending[this.path]?.target || this.path)
+        this.draftChannel?.postMessage(data.snapshotDigest)
+        await this.reloadDraft(data, this.pending[this.path]?.target || this.path, true)
         this.$message.success('文件已保存至草稿'); return true
-      } catch (cause) { this.error = cause.message || '保存失败，待保存内容已保留'; return false }
+      } catch (cause) {
+        if (cause.response?.data?.data?.errorCode === 'DRAFT_CHANGED') this.externalChange = true
+        this.error = cause.message || '保存失败，待保存内容已保留'
+        return false
+      }
       finally { this.saving = false }
     },
   },

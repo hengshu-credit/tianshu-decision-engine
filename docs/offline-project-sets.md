@@ -39,7 +39,7 @@ python3 scripts/package-project-set.py release.project-set.zip project-a.zip pro
 
 绑定文件以源资源键为第一层。数据库可指定 `host/port/jdbcUrl/username/password`，SFTP 可指定 `host/port/username/password/knownHosts`，外数数据源可指定 `baseUrl/authConfig`，接口可指定 `authApiConfig` 与包中声明的回调签名秘密路径。项目资源内以鉴权配置编码为键，可指定本安装生成的 `identifier/secret`。配置只在导入时读取；包内可选的 Java 扩展、模型扫描以及部署端的数据库、HTTP、SFTP 服务仍按已有机制准备。
 
-合集包含一个先写入的 `project-set.json` 和依序命名的 `projects/1.zip` 等子包，各条目以 ZIP 的 STORED 模式存储。服务端校验预检清单摘要、每个子包摘要、包内组件与来源项目。当前最多 16 个项目，合集上限 512 MiB。控制台按 1 MiB 分块上传，预检和导入复用该文件。代理需允许 1 MiB 的请求体。模型原件仍按目标环境的扫描和内存配置处理。
+合集包含一个先写入的 `project-set.json` 和依序命名的 `projects/1.zip` 等子包，各条目以 ZIP 的 STORED 模式存储。服务端校验预检清单摘要、每个子包摘要、包内组件与来源项目。当前最多 16 个项目，合集上限 16 GiB，超过常规 ZIP 长度时使用 ZIP64。控制台按 1 MiB 分块上传，预检和导入复用该文件。代理需允许 1 MiB 的请求体。模型原件仍按目标环境的扫描和内存配置处理。
 
 预检会检查需要新写入模型的目标节点能否完成 ClamD 扫描。扫描器缺失或不可用时，项目列表会显示原因，恢复服务后可对同一文件重新预检。部署步骤见[模型与素材上传扫描](server-upload.md#模型与素材上传扫描)。
 

@@ -59,7 +59,17 @@ public final class PythonRuntimeClient {
     private final AtomicInteger next = new AtomicInteger();
     private final AtomicInteger nextPreview = new AtomicInteger();
     private final Semaphore admission;
-    private final Semaphore previewAdmission = new Semaphore(1);
+    // 同一冻结版本的预览进程一次只接收一笔，其他版本可以同时试跑。排队不占线上额度。
+    private final Cache<ModelKey, Semaphore> previewVersions = Caffeine.newBuilder().weakValues().build();
+    private Semaphore previewSlots = new Semaphore(8);
+    private Semaphore previewAdmission = new Semaphore(2, true);
+
+    @Value("${PYTHON_RUNTIME_PREVIEW_WORKERS:2}")
+    void configurePreviewWorkers(int workers) {
+        if (workers < 1 || workers > 1024) throw new IllegalArgumentException("Python 预览进程数超出范围");
+        previewSlots = new Semaphore(workers + 6);
+        previewAdmission = new Semaphore(workers, true);
+    }
     private final byte[] signingKey;
     private final Path exchange;
     private final int prepareSeconds;
@@ -601,18 +611,38 @@ public final class PythonRuntimeClient {
      * @return 回调在该预览版本上计算的结果
      */
     public <T> T withPreview(RuleModel model, PythonInferenceTrace trace, Function<Prediction,T> score) {
-        if (!previewAdmission.tryAcquire()) throw capacity();
+        if (!previewSlots.tryAcquire()) throw capacity();
+        boolean admitted = false;
+        Semaphore version = null;
         try {
             ModelKey key = boundKey(model);
-            Node node = route(nextPreview);
-            long remaining = Math.min(TimeUnit.SECONDS.toMillis(prepareSeconds),RequestDeadlineContext.remainingMillis());
+            long remaining = Math.min(TimeUnit.SECONDS.toMillis(prepareSeconds), RequestDeadlineContext.remainingMillis());
             if (remaining <= 0) throw failure("TIMEOUT");
-            var ready = node.admin.withDeadlineAfter(remaining,TimeUnit.MILLISECONDS).ensurePreview(key);
+            var deadline = io.grpc.Deadline.after(remaining, TimeUnit.MILLISECONDS);
+            var waitUntil = deadline.minimum(io.grpc.Deadline.after(30, TimeUnit.SECONDS));
+            var gate = previewVersions.get(key, ignored -> new Semaphore(1, true));
+            if (!gate.tryAcquire(waitUntil.timeRemaining(TimeUnit.NANOSECONDS), TimeUnit.NANOSECONDS)) {
+                if (deadline.isExpired()) throw failure("TIMEOUT");
+                throw capacity();
+            }
+            version = gate;
+            admitted = previewAdmission.tryAcquire(waitUntil.timeRemaining(TimeUnit.NANOSECONDS), TimeUnit.NANOSECONDS);
+            if (deadline.isExpired()) throw failure("TIMEOUT");
+            if (!admitted) throw capacity();
+            Node node = route(nextPreview);
+            var ready = node.admin.withDeadline(deadline).ensurePreview(key);
             if (!json(ready).getBooleanValue("ready")) throw failure("UNAVAILABLE");
             return score.apply((inputs, budget) -> inferAt(node,key,inputs,budget,true,System.nanoTime(),trace));
         } catch (StatusRuntimeException error) {
             throw error.getStatus().getCode() == io.grpc.Status.Code.DEADLINE_EXCEEDED ? failure("TIMEOUT") : failure("UNAVAILABLE");
-        } finally { previewAdmission.release(); }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw failure("CANCELLED");
+        } finally {
+            if (admitted) previewAdmission.release();
+            if (version != null) version.release();
+            previewSlots.release();
+        }
     }
 
     /**

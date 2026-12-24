@@ -2732,7 +2732,7 @@ CREATE TABLE IF NOT EXISTS `offline_transfer_task` (
   `session_digest` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '发起迁移的控制台会话摘要，用于隔离任务和临时文件',
   `operation_type` VARCHAR(24) NOT NULL COMMENT '迁移操作类型，包括上传、导出、普通包或项目合集预检和导入',
   `status` VARCHAR(16) NOT NULL COMMENT '任务状态，包括待上传、运行中、已成功和已失败',
-  `file_size` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '上传或导出的配置包总字节数',
+  `file_size` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '上传或导出的离线迁移配置包总字节数',
   `result_json` LONGTEXT COMMENT '任务完成后的预检、导入结果或失败说明',
   `update_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '最近上传、执行或完成时间，用于回收临时数据',
   PRIMARY KEY (`task_id`),

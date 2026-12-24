@@ -1,6 +1,7 @@
 package com.hengshucredit.rule.server.transfer;
 
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
+import com.hengshucredit.rule.server.service.python.PythonUploadStore;
 import com.hengshucredit.rule.server.artifact.DecisionArtifactPackage;
 import com.hengshucredit.rule.server.artifact.DecisionArtifactPackageCodec;
 import java.util.ArrayList;
@@ -12,6 +13,8 @@ import java.util.Set;
 
 /** 仅在用户导出请求中编码；复用 ZIP 完整性校验与解压预算，不写服务器文件或制品表。 */
 public final class TransferBundleCodec {
+    /** 仅保留冻结时确认的大小、摘要和读取方法，不持有模型数据或打开的连接。 */
+    record ModelBody(int size, String digest, DecisionArtifactPackage.PayloadWriter writer) {}
     public static final String PACKAGE_KIND = "TIANSHU_RESOURCE_TRANSFER";
     private final DecisionArtifactPackageCodec zip = DecisionArtifactPackageCodec.forTransfer();
 
@@ -33,7 +36,11 @@ public final class TransferBundleCodec {
      * @return 包含校验信息的迁移包字节
      */
     byte[] encode(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries) {
-        return zip.encode(archive(bundle, libraries, null));
+        return encode(bundle, libraries, Map.of());
+    }
+
+    byte[] encode(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries, Map<String,ModelBody> models) {
+        return zip.encode(archive(bundle, libraries, null, models));
     }
 
     /**
@@ -46,7 +53,12 @@ public final class TransferBundleCodec {
      */
     void encodeTo(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries, java.io.OutputStream sink)
             throws java.io.IOException {
-        zip.encodeTo(archive(bundle, libraries, null), sink);
+        encodeTo(bundle, libraries, Map.of(), sink);
+    }
+
+    void encodeTo(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries,
+                  Map<String,ModelBody> models, java.io.OutputStream sink) throws java.io.IOException {
+        zip.encodeTo(archive(bundle, libraries, null, models), sink);
     }
 
     /**
@@ -59,7 +71,12 @@ public final class TransferBundleCodec {
      */
     void encodeTo(TransferSftpFiles.Packed files, Map<String,TransferFunctionLibraries.Library> libraries,
                   java.io.OutputStream sink) throws java.io.IOException {
-        zip.encodeTo(archive(files.bundle(), libraries, files), sink);
+        encodeTo(files, libraries, Map.of(), sink);
+    }
+
+    void encodeTo(TransferSftpFiles.Packed files, Map<String,TransferFunctionLibraries.Library> libraries,
+                  Map<String,ModelBody> models, java.io.OutputStream sink) throws java.io.IOException {
+        zip.encodeTo(archive(files.bundle(), libraries, files, models), sink);
     }
 
     /**
@@ -71,12 +88,12 @@ public final class TransferBundleCodec {
      * @return 待编码的迁移归档及格式元数据
      */
     private DecisionArtifactPackage archive(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries,
-                                            TransferSftpFiles.Packed files) {
+                                            TransferSftpFiles.Packed files, Map<String,ModelBody> models) {
         bundle.resources().forEach(TransferVersionReferences::descriptors);
         validate(bundle);
         DecisionArtifactPackage archive = new DecisionArtifactPackage();
         archive.putMetadata("packageKind", PACKAGE_KIND);
-        boolean includesModels = bundle.resources().stream()
+        boolean includesModels = !models.isEmpty() || bundle.resources().stream()
                 .anyMatch(r -> r.key().startsWith("MODEL:") && r.configuration().get("modelContent") instanceof String);
         archive.putMetadata("resourceFormatVersion", bundle.resources().stream().anyMatch(r -> !r.pageSettings().isEmpty() || r.configuration().containsKey("_transferSourceModelVersion") || r.configuration().containsKey("_transferSourceGovernedSnapshot")) ? "4" : !libraries.isEmpty() ? "3" : includesModels ? "2" : "1");
         archive.putMetadata("roots", bundle.roots());
@@ -94,7 +111,12 @@ public final class TransferBundleCodec {
             if (configuration.containsKey("_transferSftp")) throw new IllegalArgumentException("配置包含保留的 SFTP 元数据");
             if (files != null && files.descriptors().containsKey(resource.key()))
                 configuration.put("_transferSftp", files.descriptors().get(resource.key()));
-            if (resource.key().startsWith("MODEL:") && configuration.get("modelContent") instanceof String content) {
+            var body = models.get(resource.key());
+            if (body != null) {
+                String binary = binaryPath(resource.key());
+                archive.addStreamComponent(binary, body.size(), body.digest(), body.writer());
+                configuration.put("_transferModelFile", binary);
+            } else if (resource.key().startsWith("MODEL:") && configuration.get("modelContent") instanceof String content) {
                 String binary = binaryPath(resource.key());
                 archive.addBase64Component(binary, "application/octet-stream", content);
                 configuration.remove("modelContent");
@@ -250,6 +272,10 @@ public final class TransferBundleCodec {
                     throw new IllegalArgumentException("迁移模型原件与资源不匹配");
                 var file = archive.getComponent(binary.toString());
                 if (file == null || !"application/octet-stream".equals(file.getMediaType())) throw new IllegalArgumentException("迁移模型原件缺失");
+                if (file.size() <= 0 || file.size() > (1L << 30)
+                        || configuration.get("modelDigest") instanceof String declared && !file.digest().equals(declared)
+                        || configuration.get("modelFileSize") instanceof Number size && size.longValue() != file.size())
+                    throw new IllegalArgumentException("迁移模型原件大小或摘要不匹配：" + key);
                 binaries.add(binary.toString());
                 if (deferred) modelFiles.put(key, file);
                 else configuration.put("modelContent", java.util.Base64.getEncoder().encodeToString(file.getContent()));
@@ -405,7 +431,15 @@ public final class TransferBundleCodec {
      * @param sftpFiles 随变量携带的 SFTP 文件描述和可选正文
      */
     public record Decoded(TransferBundle bundle, String packageDigest, Map<String,TransferFunctionLibraries.Requirement> libraries,
-                          Map<String,DecisionArtifactPackage.Component> modelFiles, Map<String,TransferSftpFiles.Attachment> sftpFiles) {
+                          Map<String,DecisionArtifactPackage.Component> modelFiles, Map<String,TransferSftpFiles.Attachment> sftpFiles,
+                          Map<String,PythonUploadStore.Verified> scanned) {
+        public Decoded(TransferBundle bundle, String packageDigest, Map<String,TransferFunctionLibraries.Requirement> libraries,
+                       Map<String,DecisionArtifactPackage.Component> modelFiles, Map<String,TransferSftpFiles.Attachment> sftpFiles) {
+            this(bundle, packageDigest, libraries, modelFiles, sftpFiles, Map.of());
+        }
+        Decoded withScans(Map<String,PythonUploadStore.Verified> files) {
+            return new Decoded(bundle, packageDigest, libraries, modelFiles, sftpFiles, Map.copyOf(files));
+        }
         /**
          * 兼容尚无 SFTP 附件的归档，保留原始摘要和模型组件。
          *
@@ -425,7 +459,7 @@ public final class TransferBundleCodec {
          * @return 带包摘要、业务清单及校验后附件的解码结果
          */
         Decoded withBundle(TransferBundle subset) {
-            return new Decoded(subset, packageDigest, libraries, modelFiles, sftpFiles);
+            return new Decoded(subset, packageDigest, libraries, modelFiles, sftpFiles, scanned);
         }
     }
 }

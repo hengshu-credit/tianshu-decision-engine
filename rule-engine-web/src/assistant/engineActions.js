@@ -79,7 +79,7 @@ import {
 } from '@/api/consoleAccount'
 import { getLedgerVersions, saveLedgerDraft } from '@/api/ledger'
 import { exportResourceTransfer, getTransferLogLineage } from '@/api/transfer'
-import { startActivity } from '@/api/transferTask'
+import { saveTransferDownload, startActivity } from '@/api/transferTask'
 import { migration, resumeImport } from './engineTransfer'
 
 export { engineId, assertArguments, summaryOnly, testEvidence }
@@ -891,14 +891,7 @@ export async function prepareNative(name, args, file, sheet, signal) {
           startActivity('助手导出配置'),
         )
         guard()
-        check(response.data instanceof Blob && response.data.size > 0, '没有收到迁移文件')
-        const url = URL.createObjectURL(response.data)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = 'tianshu-resource-transfer.zip'
-        a.click()
-        setTimeout(() => URL.revokeObjectURL(url), 30000)
-        return { data: { file: a.download, size: response.data.size } }
+        return { data: saveTransferDownload(response) }
       },
     }
   }

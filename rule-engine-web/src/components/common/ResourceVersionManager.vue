@@ -100,6 +100,7 @@ import { getResourceVersions, getResourceVersionEvents, getVersionDeletionImpact
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import { restoreGovernanceVersion, saveGovernanceDraft, submitGovernanceRequest, cancelGovernanceRequest } from '@/api/governance'
 import { exportResourceTransfer } from '@/api/transfer'
+import { saveTransferDownload, startActivity } from '@/api/transferTask'
 import { hasPermission } from '@/security/permissionState'
 import { resourceActionPermission } from '@/security/pickerAccess'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
@@ -300,8 +301,10 @@ export default {
       const filename = `${this.resourceType}-${this.resourceId}-v${this.currentVersion.versionNo}.zip`
       this.busy = true
       try {
-        const response = await exportResourceTransfer([{ resourceType: this.resourceType, resourceId: this.resourceId, versionMode: this.selected === 'LATEST' ? 'LATEST' : 'FIXED', versionId: this.selected === 'LATEST' ? null : this.currentVersion.id }])
-        const url = URL.createObjectURL(response.data); const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); URL.revokeObjectURL(url)
+        const response = await exportResourceTransfer([{ resourceType: this.resourceType, resourceId: this.resourceId, versionMode: this.selected === 'LATEST' ? 'LATEST' : 'FIXED', versionId: this.selected === 'LATEST' ? null : this.currentVersion.id }], null, startActivity('迁移此版本'))
+        if (context !== this.contextGeneration) return
+        const saved = saveTransferDownload(response, { file: filename })
+        if (saved.message) this.$message.info(saved.message)
       } catch (error) { if (context === this.contextGeneration) this.showError(error, '版本迁移包生成失败') } finally { if (context === this.contextGeneration) this.busy = false }
     },
   },

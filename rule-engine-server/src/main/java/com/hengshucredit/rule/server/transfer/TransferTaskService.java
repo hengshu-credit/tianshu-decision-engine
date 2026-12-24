@@ -271,6 +271,7 @@ public class TransferTaskService {
                     }
                     Long logId = audit.recordExport(selection.roots(), bundle, saved.digest(), actor);
                     result.put("logId", logId);
+                    result.put("size", saved.size());
                     store.finish(id, "SUCCESS", saved.size(), result);
                 } catch (IOException failure) {
                     throw new UncheckedIOException("无法保存离线迁移包", failure);
@@ -294,7 +295,7 @@ public class TransferTaskService {
      * @return 对应操作的清单、预检结果或方案回执
      */
     private Object process(Request request, TransferTaskStore.Task file, Path archive, TransferBundleCodec.Decoded decoded, String actor, TransferProgress progress) {
-        int size = file.size();
+        long size = file.size();
         if (request.operation()==Operation.SET_INSPECT) return projectSets.inventory(archive);
         if (request.operation()==Operation.INSPECT) {
             var members=decoded.bundle().resources().stream().filter(item->item.key().startsWith("PROJECT:"))

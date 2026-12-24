@@ -143,3 +143,38 @@ def test_seven_zip_rejects_duplicate_paths_corrupt_data_and_unsafe_paths(tmp_pat
         with pytest.raises(ValueError):
             put(store, "model.7z", body)
     assert not list(store.trees.iterdir())
+
+
+def test_preview_reuses_only_the_exact_local_tree(tmp_path, monkeypatch):
+    store = ArtifactStore(tmp_path / "objects", tmp_path / "exchange", lambda _: None)
+    data = archive([("main.py", "pass"), ("assets/weights", "before")])
+    digest = hashlib.sha256(data).hexdigest()
+    tree = put(store, "sample.zip", data)
+    monkeypatch.setattr(store, "materialize", lambda *_: pytest.fail("已有完整文件树，不应重新解包"))
+    assert store.preview_tree("sample.zip", digest, tree) == tree
+    root = store.trees / tree["treeDigest"]
+    extra = root / "unknown.py"
+    extra.write_bytes(b"pass")
+    with pytest.raises(ValueError, match="不一致"):
+        store.preview_tree("sample.zip", digest, tree)
+    extra.unlink()
+    weight = root / "assets/weights"
+    weight.chmod(0o644)
+    weight.write_bytes(b"wrong!")
+    with pytest.raises(ValueError, match="不一致"):
+        store.preview_tree("sample.zip", digest, tree)
+    weight.unlink()
+    with pytest.raises(ValueError, match="缺少"):
+        store.preview_tree("sample.zip", digest, tree)
+    with pytest.raises(ValueError, match="清单"):
+        store.preview_tree("sample.zip", digest, dict(tree, treeDigest="0" * 64))
+
+
+def test_preview_restores_missing_tree_from_bound_archive_only(tmp_path):
+    store = ArtifactStore(tmp_path / "objects", tmp_path / "exchange", lambda _: None)
+    other = ArtifactStore(tmp_path / "replica", tmp_path / "exchange", lambda _: None)
+    src = b"pass"
+    tree = put(store, "main.py", src)
+    with pytest.raises(ValueError, match="原件"):
+        other.preview_tree("main.py", "0" * 64, tree)
+    assert other.preview_tree("main.py", hashlib.sha256(src).hexdigest(), tree) == tree

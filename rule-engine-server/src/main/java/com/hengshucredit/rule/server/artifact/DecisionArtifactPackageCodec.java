@@ -18,6 +18,7 @@ import java.util.zip.ZipOutputStream;
 /** 负责决策制品 ZIP 编解码。编码时固定组件顺序和条目时间，解码时核验清单、路径、长度与摘要，按用途决定保留哪些正文。 */
 public class DecisionArtifactPackageCodec {
     private static final int MAX_ENTRIES = 10_000;
+    public static final long MAX_TRANSFER_BYTES = 16L << 30;
     private static final long MAX_UNCOMPRESSED_BYTES = 512L * 1024L * 1024L;
     private final int maxEntries;
     private final long maxUncompressedBytes;
@@ -39,12 +40,12 @@ public class DecisionArtifactPackageCodec {
     }
 
     /**
-     * 迁移批量导出时优先压缩速度，保持默认解包限制。
+     * 迁移包独立设置总量上限。清单、配置和函数库仍共用原有的内存预算。
      *
      * @return 面向迁移归档的编解码器
      */
     public static DecisionArtifactPackageCodec forTransfer() {
-        return new DecisionArtifactPackageCodec(MAX_ENTRIES, MAX_UNCOMPRESSED_BYTES, java.util.zip.Deflater.BEST_SPEED);
+        return new DecisionArtifactPackageCodec(MAX_ENTRIES, MAX_TRANSFER_BYTES, java.util.zip.Deflater.BEST_SPEED);
     }
 
     /**
@@ -171,7 +172,12 @@ public class DecisionArtifactPackageCodec {
      * @throws IOException 读写或校验制品归档失败
      */
     public void encodeTo(DecisionArtifactPackage artifact, java.io.OutputStream sink) throws IOException {
-        writePackage(artifact, CanonicalJson.writeBytes(completeManifest(artifact)), sink);
+        byte[] manifest = CanonicalJson.writeBytes(completeManifest(artifact));
+        long size = manifest.length + artifact.getComponents().values().stream()
+                .mapToLong(DecisionArtifactPackage.Component::size).sum();
+        if (size > maxUncompressedBytes || artifact.getComponents().size() >= maxEntries)
+            throw new IllegalArgumentException("归档内容超过解包上限，请分批导出");
+        writePackage(artifact, manifest, sink);
     }
 
     /**
@@ -190,6 +196,10 @@ public class DecisionArtifactPackageCodec {
             output.closeEntry();
             for (DecisionArtifactPackage.Component component
                     : new TreeMap<>(artifactPackage.getComponents()).values()) {
+                // 已压缩的大模型无需再做高成本重压缩。保留 DEFLATED 以便输出流无需预读 CRC。
+                if (maxUncompressedBytes == MAX_TRANSFER_BYTES)
+                    output.setLevel(component.getPath().startsWith("model-files/") && component.size() > (16 << 20)
+                            ? java.util.zip.Deflater.NO_COMPRESSION : compressionLevel);
                 openEntry(output, component.getPath());
                 component.writeTo(output);
                 output.closeEntry();
@@ -403,7 +413,8 @@ public class DecisionArtifactPackageCodec {
                 if (catalog) artifactPackage.addModelDescriptor(path, mediaType, entry.size(), digest, componentMetadata);
                 else if (lazyModels) artifactPackage.addDeferredModel(path, mediaType, Math.toIntExact(entry.size()), digest,
                         componentMetadata, () -> file == null ? readVerifiedModel(packageBytes, path, Math.toIntExact(entry.size()), digest)
-                                : readTransferFileEntry(file, path, Math.toIntExact(entry.size()), digest));
+                                : readTransferFileEntry(file, path, Math.toIntExact(entry.size()), digest),
+                        file == null ? null : sink -> writeTransferEntry(file, path, entry.size(), digest, sink));
                 else artifactPackage.addComponent(path, mediaType, readVerifiedModel(packageBytes, path, Math.toIntExact(entry.size()), digest),
                         componentMetadata, false);
             }
@@ -456,6 +467,34 @@ public class DecisionArtifactPackageCodec {
      */
     private record VerifiedEntry(byte[] content, long size, String digest) { }
 
+    /** 从已复核的文件按需重新打开条目。再次核对实际尺寸和摘要，防止校验后原件变化。 */
+    private static void writeTransferEntry(java.nio.file.Path file, String path, long size, String digest,
+                                           java.io.OutputStream output) throws IOException {
+        try (var archive = new java.util.zip.ZipFile(file.toFile())) {
+            var entry = archive.getEntry(path);
+            if (entry == null || entry.getSize() != size) throw new IOException("迁移文件长度不匹配");
+            try (var input = archive.getInputStream(entry)) {
+                copyVerified(input, output, size, digest);
+            }
+        }
+    }
+
+    /** 按清单逐块核对，不分配原件大小的数组。输入输出流由调用方关闭。 */
+    public static void copyVerified(java.io.InputStream input, java.io.OutputStream output,
+                                    long expected, String digest) throws IOException {
+        var hash = sha256();
+        byte[] buffer = new byte[65536];
+        long done = 0;
+        for (int n; (n = input.read(buffer)) != -1;) {
+            done += n;
+            if (done > expected) throw new IllegalArgumentException("迁移原件长度超过清单声明");
+            hash.update(buffer, 0, n);
+            output.write(buffer, 0, n);
+        }
+        if (done != expected || !java.util.HexFormat.of().formatHex(hash.digest()).equals(digest))
+            throw new IllegalArgumentException("迁移原件长度或摘要与清单不符");
+    }
+
     /**
      * 从保留的迁移文件重新打开单个组件，核对实际长度与摘要，防止延迟使用期间文件被替换。
      *
@@ -466,6 +505,7 @@ public class DecisionArtifactPackageCodec {
      * @return 通过二次核验的组件字节
      */
     private static byte[] readTransferFileEntry(java.nio.file.Path file, String path, int size, String digest) {
+        if (size > MAX_UNCOMPRESSED_BYTES) throw new IllegalArgumentException("大模型原件必须流式读取");
         try (var archive = new java.util.zip.ZipFile(file.toFile())) {
             var entry = archive.getEntry(path);
             if (entry == null || entry.getSize() != size) throw new IOException("模型大小不匹配");
@@ -492,6 +532,7 @@ public class DecisionArtifactPackageCodec {
                                                    boolean catalog, MessageDigest fileHash) {
         Map<String, VerifiedEntry> entries = new TreeMap<>();
         long totalBytes = 0L;
+        long retainedBytes = 0L;
         Set<String> models = new HashSet<>();
         try (java.io.InputStream source = file == null ? new ByteArrayInputStream(packageBytes)
                      : new java.io.BufferedInputStream(new java.security.DigestInputStream(
@@ -520,6 +561,12 @@ public class DecisionArtifactPackageCodec {
                 while ((read = input.read(chunk)) != -1) {
                     if (totalBytes + size + read > maxUncompressedBytes) {
                         throw new IllegalArgumentException("决策制品包解压大小超过限制");
+                    }
+                    if (maxUncompressedBytes == MAX_TRANSFER_BYTES) {
+                        if (retain && (retainedBytes += read) > MAX_UNCOMPRESSED_BYTES)
+                            throw new IllegalArgumentException("迁移包配置和函数库合计超过 512 MiB");
+                        if (size + read > (path.startsWith("model-files/") ? 1L << 30 : MAX_UNCOMPRESSED_BYTES))
+                            throw new IllegalArgumentException("迁移包单个条目超限");
                     }
                     if (retain) entryBuffer.write(chunk, 0, read);
                     else digest.update(chunk, 0, read);
@@ -554,7 +601,7 @@ public class DecisionArtifactPackageCodec {
      *
      * @return 可增量更新的 SHA-256 实例
      */
-    private MessageDigest sha256() {
+    private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
     }

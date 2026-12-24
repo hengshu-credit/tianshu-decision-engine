@@ -43,6 +43,22 @@ public class TransferTaskStoreTest {
 
     @After public void close() { db.execute("SHUTDOWN"); }
 
+    @Test public void largeTransfersKeepUnsignedBoundariesAndTailOffsets() throws Exception {
+        long size = (5L << 30) + 3;
+        store.createUpload(id, session, size, "two-models.zip");
+        assertEquals(size, store.upload(id, session).size());
+        assertEquals(TransferTaskStore.PART_SIZE, TransferTaskStore.partSize(size, 2048));
+        assertEquals(TransferTaskStore.PART_SIZE, TransferTaskStore.partSize(size, 4096));
+        assertEquals(3, TransferTaskStore.partSize(size, 5120));
+        assertThrows(IllegalArgumentException.class, () -> TransferTaskStore.partSize(size, 5121));
+        assertThrows(IllegalArgumentException.class, () -> TransferTaskStore.partSize(size, -1));
+        store.receive(id, session, 5120, new ByteArrayInputStream(new byte[]{4,5,6}));
+        assertThrows(IllegalArgumentException.class, () ->
+                store.receive(id, session, 5120, new ByteArrayInputStream(new byte[]{4,5,7})));
+        assertThrows(IllegalArgumentException.class, () ->
+                store.writeFile(store.upload(id, session), java.io.OutputStream.nullOutputStream()));
+    }
+
     @Test public void partsAreSessionBoundImmutableAndReassembledInOrder() throws Exception {
         byte[] first = new byte[TransferTaskStore.PART_SIZE];
         Arrays.fill(first, (byte) 17);

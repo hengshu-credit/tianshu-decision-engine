@@ -4,7 +4,14 @@ services:
   upload-clamd:
     image: ${CLAMAV_IMAGE:-clamav/clamav:1.4}
     restart: unless-stopped
+    # 扫描线程与收流、更新进程共享配额，避免并发解包挤占同机 MySQL 和 Redis。
+    cpus: 1.5
+    mem_limit: 3g
+    memswap_limit: 3g
     environment:
+      CLAMD_CONF_MaxThreads: "1"
+      CLAMD_CONF_MaxQueue: "4"
+      CLAMD_CONF_ConcurrentDatabaseReload: "no"
       CLAMD_CONF_StreamMaxLength: 1536M
       CLAMD_CONF_MaxFileSize: 1536M
       CLAMD_CONF_MaxScanSize: 3072M

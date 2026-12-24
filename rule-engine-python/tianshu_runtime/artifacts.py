@@ -12,10 +12,18 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unicodedata
 import zipfile
 
 from filelock import FileLock
+
+
+# 每个运行时进程只占用一个扫描连接，第二个请求可等待，额外请求立即拒绝。
+_SCAN_ADMITTED = threading.BoundedSemaphore(2)
+_SCAN_SENDER = threading.Lock()
+_SCAN_TIMEOUT = 600
 
 
 def encoded(value):
@@ -126,8 +134,8 @@ def safe_digest(value):
 
 def scan_file(path):
     """把待入库文件以最多 64 KiB 的分块送往 ClamAV 扫描服务。
-    未配置服务或未收到明确的通过应答时抛出 ValueError，网络及文件读写问题会传递 OSError。
-    调用方应在异常时停止入库。
+    排队、发送及读取应答共用 600 秒预算。队列满、未配置服务或未收到明确的通过应答时
+    抛出 ValueError，超时、网络及文件读写问题会传递 OSError。调用方应在异常时停止入库。
 
     输入参数
         path (pathlib.Path) 待扫描的可读临时文件。按原始字节读取，不修改文件。
@@ -150,16 +158,45 @@ def scan_file(path):
     host = os.environ.get("UPLOAD_ANTIVIRUS_HOST", "")
     if not host:
         raise ValueError("未配置模型文件安全扫描服务")
-    with socket.create_connection((host, int(os.getenv("UPLOAD_ANTIVIRUS_PORT", "3310"))), timeout=20) as sock:
-        sock.settimeout(600)
-        sock.sendall(b"zINSTREAM\0")
-        with path.open("rb") as file:
-            while chunk := file.read(64 * 1024):
-                sock.sendall(struct.pack("!I", len(chunk)) + chunk)
-        sock.sendall(b"\0" * 4)
-        with sock.makefile("rb") as reply:
-            if reply.read(len(b"stream: OK\0")) != b"stream: OK\0":
-                raise ValueError("模型文件未通过安全扫描")
+    deadline = time.monotonic() + _SCAN_TIMEOUT
+
+    def remaining():
+        """返回本次扫描剩余秒数，避免每个分块重新获得完整超时。"""
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError("模型文件安全扫描超时")
+        return seconds
+
+    if not _SCAN_ADMITTED.acquire(blocking=False):
+        raise ValueError("模型文件安全扫描队列已满，请稍后重试")
+    try:
+        if not _SCAN_SENDER.acquire(timeout=remaining()):
+            raise TimeoutError("模型文件安全扫描等待超时")
+        try:
+            address = (host, int(os.getenv("UPLOAD_ANTIVIRUS_PORT", "3310")))
+            with socket.create_connection(address, timeout=min(20, remaining())) as sock:
+                sock.settimeout(remaining())
+                sock.sendall(b"zINSTREAM\0")
+                with path.open("rb") as file:
+                    while chunk := file.read(64 * 1024):
+                        sock.settimeout(remaining())
+                        sock.sendall(struct.pack("!I", len(chunk)) + chunk)
+                sock.settimeout(remaining())
+                sock.sendall(b"\0" * 4)
+                expected = b"stream: OK\0"
+                reply = bytearray()
+                while len(reply) < len(expected):
+                    sock.settimeout(remaining())
+                    data = sock.recv(len(expected) - len(reply))
+                    if not data:
+                        break
+                    reply.extend(data)
+                if reply != expected:
+                    raise ValueError("模型文件未通过安全扫描")
+        finally:
+            _SCAN_SENDER.release()
+    finally:
+        _SCAN_ADMITTED.release()
 
 
 class ArtifactStore:
@@ -419,6 +456,43 @@ class ArtifactStore:
                     if tmp.is_dir():
                         shutil.rmtree(tmp)
         return {"treeDigest": digest, "files": entries}
+
+    def preview_tree(self, filename, digest, frozen):
+        """复核本节点已扫描的冻结文件树，避免每次切换预览模型都从共享目录重读和解压大包。
+        文件树缺失时只允许从同一份已校验原件恢复。文件、路径或清单漂移时拒绝使用。
+        """
+        entries = frozen["files"]
+        identity = safe_digest(frozen["treeDigest"])
+        if len(entries) > self.max_files or hashed(encoded(entries)) != identity:
+            raise ValueError("冻结模型文件清单不匹配")
+        root = self.trees / identity
+        if root.is_symlink():
+            raise ValueError("冻结模型目录不能为链接")
+        if not root.exists():
+            restored = self.materialize(filename, digest)
+            if restored != frozen:
+                raise ValueError("恢复的文件树与冻结模型不一致")
+            return restored
+        expected = {safe_path(item["path"]): item for item in entries}
+        directories = {parent.as_posix() for path in expected for parent in PurePosixPath(path).parents}
+        pending = [root]
+        total = 0
+        while pending:
+            folder = pending.pop()
+            for child in folder.iterdir():
+                name = child.relative_to(root).as_posix()
+                attrs = child.lstat()
+                if stat.S_ISDIR(attrs.st_mode) and name in directories:
+                    pending.append(child)
+                    continue
+                item = expected.pop(name, None)
+                total += attrs.st_size
+                if (not item or not stat.S_ISREG(attrs.st_mode) or attrs.st_size != item["size"]
+                        or attrs.st_size > self.max_file or total > self.max_total or hash_file(child) != item["sha256"]):
+                    raise ValueError("预览文件与冻结模型不一致")
+        if expected:
+            raise ValueError("冻结模型缺少文件")
+        return frozen
 
     def read(self, tree, path):
         """按清单读取 UTF-8 文本预览。文件不存在、超过 1 MiB、包含空字符或无法按 UTF-8 解码时失败。

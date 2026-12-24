@@ -291,7 +291,7 @@ class Service(rpc.PythonRuntimeServicer):
         self.journal_reads = asyncio.Semaphore(2)
         self.supervisor.journal = self.preview.journal = self.journal
         self.preview.mode = "PREVIEW"
-        self.preview_control = asyncio.Semaphore(1)
+        self.preview_control = asyncio.Semaphore(self.preview.max_workers)
         self.version_queries = asyncio.Semaphore(4)
         self.store = store or ArtifactStore(local / "artifacts", exchange)
         self.jobs = root / "jobs"
@@ -946,11 +946,14 @@ class Service(rpc.PythonRuntimeServicer):
         """
         checked_scope(project, model)
         control = self.preview_control if preview else self.control
-        if control.locked():
+        if not preview and control.locked():
             raise ControlBusy("预热通道正忙，请稍后再试")
         async with control:
             env, executable = await asyncio.to_thread(self.envs.resolve, project, env_id)
-            tree = await asyncio.to_thread(self.store.materialize, filename, digest)
+            if preview and frozen is not None and frozen.get("tree"):
+                tree = await asyncio.to_thread(self.store.preview_tree, filename, digest, frozen["tree"])
+            else:
+                tree = await asyncio.to_thread(self.store.materialize, filename, digest)
             source = {"entrypoint": config["entrypoint"], "warmupCases": config.get("warmupCases", []),
                       "workers": config.get("workers", 1)}
             for k in ("inputSchema", "outputSchema", "resources", "outputName", "initialize", "warmup", "shutdown",
@@ -1556,11 +1559,11 @@ def preview_supervisor(online):
         preview = preview_supervisor(online)
         assert preview.max_pool_queue == 0
     """
-    workers = int(os.getenv("PYTHON_RUNTIME_PREVIEW_WORKERS") or 1)
+    workers = int(os.getenv("PYTHON_RUNTIME_PREVIEW_WORKERS") or 2)
     cpu = int(os.getenv("PYTHON_RUNTIME_PREVIEW_CPU_BUDGET") or online.cpu_budget)
     memory = int(os.getenv("PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES") or online.memory_budget)
     per_worker = online.default_memory or (memory // workers if workers > 0 else 0)
-    return Supervisor(max_workers=workers, max_project_workers=1, max_pool_queue=0, max_queued=0,
+    return Supervisor(max_workers=workers, max_project_workers=workers, max_pool_queue=0, max_queued=0,
                       max_input_bytes=online.max_input, max_output_bytes=online.max_output,
                       max_inflight_bytes=online.max_inflight, cpu_budget=cpu,
                       memory_budget_bytes=memory, worker_memory_bytes=per_worker)

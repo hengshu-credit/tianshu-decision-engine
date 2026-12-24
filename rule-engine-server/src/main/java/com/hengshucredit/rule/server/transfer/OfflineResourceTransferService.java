@@ -126,7 +126,7 @@ public class OfflineResourceTransferService {
         if (!request.includeSftpFiles()) {
             if (request.environment()==null) return exportPackage(request.roots(), request.recursive());
             var prepared = prepareExport(request.roots(),request.recursive(),TransferProgress.NONE,environments.writer(request.environment()));
-            return new ExportedPackage(prepared.bundle(),codec.encode(prepared.bundle(),prepared.libraries()));
+            return new ExportedPackage(prepared.bundle(),codec.encode(prepared.bundle(),prepared.libraries(), prepared.models()));
         }
         var out = new java.io.ByteArrayOutputStream();
         try {
@@ -152,7 +152,7 @@ public class OfflineResourceTransferService {
                 request.environment()==null ? null : environments.writer(request.environment()));
         var packed = sftpFiles.capture(prepared.bundle(), request.sftpBaseline(), progress);
         progress.report(95, "打包 SFTP 文件 · " + packed.descriptors().size() + " 项引用，实际写入 " + packed.bodies().size() + " 份");
-        codec.encodeTo(packed, prepared.libraries(), sink);
+        codec.encodeTo(packed, prepared.libraries(), prepared.models(), sink);
         return packed;
     }
 
@@ -178,7 +178,7 @@ public class OfflineResourceTransferService {
      */
     ExportedPackage exportPackage(List<TransferRootRequest> requests, boolean includeDependencies, TransferProgress progress) {
         var prepared = prepareExport(requests, includeDependencies, progress);
-        return new ExportedPackage(prepared.bundle(), codec.encode(prepared.bundle(), prepared.libraries()));
+        return new ExportedPackage(prepared.bundle(), codec.encode(prepared.bundle(), prepared.libraries(), prepared.models()));
     }
 
     /**
@@ -195,7 +195,7 @@ public class OfflineResourceTransferService {
     TransferBundle exportTo(List<TransferRootRequest> requests, boolean includeDependencies,
                             TransferProgress progress, java.io.OutputStream sink) throws java.io.IOException {
         var prepared = prepareExport(requests, includeDependencies, progress);
-        codec.encodeTo(prepared.bundle(), prepared.libraries(), sink);
+        codec.encodeTo(prepared.bundle(), prepared.libraries(), prepared.models(), sink);
         return prepared.bundle();
     }
 
@@ -205,7 +205,24 @@ public class OfflineResourceTransferService {
      * @param bundle 待写入的资源清单
      * @param libraries 按源函数键关联的已部署扩展库
      */
-    private record PreparedExport(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries) { }
+    /** 兼容直接下载接口，沿用任务导出的版本选择和文件流。 */
+    @Transactional(rollbackFor = Exception.class)
+    public TransferBundle writeExport(TransferExportRequest request, java.io.OutputStream sink) throws java.io.IOException {
+        if (request.includeSftpFiles()) return exportFiles(request, TransferProgress.NONE, sink).bundle();
+        return request.environment() == null
+                ? exportTo(request.roots(), request.recursive(), TransferProgress.NONE, sink)
+                : exportTo(request, TransferProgress.NONE, sink);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewFile(java.nio.file.Path file, TransferImportOptions options) {
+        var scoped = options != null ? options
+                : new TransferImportOptions(null, "PROJECT", "REUSE", "SUFFIX", "_imported", false, null, null, Map.of());
+        return preview(TransferArchivedRuleVersions.expand(codec.decodeDeferred(file)), scoped);
+    }
+
+    private record PreparedExport(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries,
+                                  Map<String,TransferBundleCodec.ModelBody> models) { }
 
     /**
      * 从起点选择已发布或指定版本，收集引用、环境复核项、附属设置及所需的函数库。
@@ -237,7 +254,7 @@ public class OfflineResourceTransferService {
     @Transactional
     TransferBundle exportTo(TransferExportRequest selection, TransferProgress progress, java.io.OutputStream sink) throws java.io.IOException {
         var prepared = prepareExport(selection.roots(),selection.recursive(),progress,environments.writer(selection.environment()));
-        codec.encodeTo(prepared.bundle(),prepared.libraries(),sink);
+        codec.encodeTo(prepared.bundle(),prepared.libraries(), prepared.models(),sink);
         return prepared.bundle();
     }
 
@@ -259,6 +276,7 @@ public class OfflineResourceTransferService {
         if (accessGuard != null) for (TransferKey root : roots) accessGuard.requireResource(root.type().name(), "view");
         if (consoleResources != null) for (TransferKey root : roots) consoleResources.requireExport(root.type().name(), root.id());
         Map<String, TransferBundle.Resource> resources = new LinkedHashMap<>();
+        var originals = new LinkedHashMap<String,TransferBundleCodec.ModelBody>();
         List<String> warnings = new ArrayList<>();
         Set<TransferKey> withPageSettings = new LinkedHashSet<>(roots);
         Deque<TransferKey> queue = new ArrayDeque<>(roots);
@@ -344,11 +362,18 @@ public class OfflineResourceTransferService {
             if (key.type() == TransferResourceType.MODEL && configuration.get("modelContent") instanceof String content
                     && ModelFileStore.isReference(content)) {
                 Long owner = configuration.get("projectId") == null ? 0L : Long.valueOf(configuration.get("projectId").toString());
-                if (configuration.get("modelFileSize") instanceof Number size && modelFiles.requiresArchiveReference(size.longValue())
-                        && TransferPythonModel.applies(configuration))
-                    throw new IllegalArgumentException("Python 模型原件超过离线制品可嵌入的大小上限，无法随包导出");
-                configuration.put("modelContent", java.util.Base64.getEncoder().encodeToString(modelFiles.model(owner,
-                        String.valueOf(configuration.get("modelFileName")), content, (String) configuration.get("modelDigest"))));
+                String digest = (String) configuration.get("modelDigest");
+                if (configuration.get("modelFileSize") instanceof Number size && size.longValue() > 0 && digest != null) {
+                    long length = size.longValue();
+                    if (length > (1L << 30)) throw new IllegalArgumentException("单个模型原件超过 1 GiB");
+                    originals.put(packed.value(), new TransferBundleCodec.ModelBody(Math.toIntExact(length), digest,
+                            sink -> modelFiles.exportOriginal(owner, content, digest, length, sink)));
+                    configuration.remove("modelContent");
+                } else {
+                    // 缺少历史元数据的旧原件仍受内存读取限额约束。
+                    configuration.put("modelContent", java.util.Base64.getEncoder().encodeToString(modelFiles.model(owner,
+                            String.valueOf(configuration.get("modelFileName")), content, digest)));
+                }
             }
             List<TransferBundle.Reference> references = new ArrayList<>();
             if (graph!=null) {
@@ -441,7 +466,7 @@ public class OfflineResourceTransferService {
         var bundle = new TransferBundle(roots.stream().map(TransferKey::value).toList(),
                 new ArrayList<>(resources.values()), warnings);
         progress.report(90, "打包 " + resources.size() + " 项配置并计算摘要");
-        return new PreparedExport(bundle, libraries);
+        return new PreparedExport(bundle, libraries, originals);
     }
 
     /**

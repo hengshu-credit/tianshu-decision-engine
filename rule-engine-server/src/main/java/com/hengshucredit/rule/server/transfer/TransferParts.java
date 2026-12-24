@@ -45,7 +45,7 @@ enum TransferParts {
      * @param out 接收完整文件内容的流
      * @throws IOException 写入目标流失败
      */
-    void read(JdbcTemplate db, Object id, int size, OutputStream out) throws IOException {
+    void read(JdbcTemplate db, Object id, long size, OutputStream out) throws IOException {
         int count = count(size);
         for (int start = 0; start < count; start += WINDOW) {
             int end = Math.min(count, start + WINDOW);
@@ -71,7 +71,7 @@ enum TransferParts {
      * @param in 原始文件输入流
      * @throws IOException 文件读取失败或实际大小不符
      */
-    void save(JdbcTemplate db, Object id, int size, InputStream in) throws IOException {
+    void save(JdbcTemplate db, Object id, long size, InputStream in) throws IOException {
         int count = count(size);
         var batch = new ArrayList<Object[]>(WINDOW);
         for (int index = 0; index < count; index++) {
@@ -93,8 +93,8 @@ enum TransferParts {
      * @param size 文件总字节数
      * @return 正数分块总数
      */
-    private static int count(int size) {
-        if (size <= 0) throw new IllegalArgumentException("配置包不能为空");
-        return (size - 1) / TransferTaskStore.PART_SIZE + 1;
+    private static int count(long size) {
+        if (size <= 0 || size > TransferTaskStore.MAX_SIZE) throw new IllegalArgumentException("配置包为空或超过 16 GiB");
+        return Math.toIntExact((size - 1) / TransferTaskStore.PART_SIZE + 1);
     }
 }

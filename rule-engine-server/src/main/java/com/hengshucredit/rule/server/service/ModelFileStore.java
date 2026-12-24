@@ -514,6 +514,22 @@ public final class ModelFileStore {
         return verifiedRead(content, expectedDigest);
     }
 
+    /** 在申请模型字节数组前核对普通模型的内存限额。 */
+    public void requireInMemorySize(long size) {
+        if (size <= 0 || size > fileLimit) throw new IllegalArgumentException("模型迁移原件超过上传大小上限或为空");
+    }
+
+    /** 直接将已固定版本的原件流写入归档。核对受管归属与绑定，拒绝变更后的内容。 */
+    public void exportOriginal(Long owner, String ref, String digest, long size, java.io.OutputStream output)
+            throws IOException {
+        if (!isReference(ref) || !ref.startsWith(PREFIX + scope(owner) + "/")
+                || !contentDigest(ref).equals(digest))
+            throw new IllegalArgumentException("迁移模型文件与作用域或摘要不符");
+        try (var in = shared == null ? Files.newInputStream(path(ref)) : shared.openBoundModel(ref, digest)) {
+            com.hengshucredit.rule.server.artifact.DecisionArtifactPackageCodec.copyVerified(in, output, size, digest);
+        }
+    }
+
     /** 超过内存原件上限的 Python 包按项目与摘要冻结，避免复制权重至每个下游制品。 */
     public boolean requiresArchiveReference(Long bytes) {
         return bytes != null && bytes > Math.min(fileLimit, 256L << 20);

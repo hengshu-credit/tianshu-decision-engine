@@ -1,4 +1,6 @@
 import path from 'node:path'
+import { Agent as HttpAgent } from 'node:http'
+import { Agent as HttpsAgent } from 'node:https'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +54,8 @@ export default defineConfig(({ mode, command }) => {
     .map(asset => [asset.url, '/' + asset.fileName]))
   // 仅用于开发服务器配置，不将根目录中的凭据注入浏览器。
   const env = loadSourceEnvironment(path.resolve(projectRoot, '..'), 'server')
+  const apiTarget = env.VITE_DEV_PROXY || `http://localhost:${env.SERVER_PORT || 8080}`
+  const ProxyAgent = apiTarget.startsWith('https:') ? HttpsAgent : HttpAgent
   const nativePortBase = Number(env.VITE_DSH_NATIVE_PORT_BASE || 18760)
   const nativePrefixes = Array.from({ length: 10 }, (_, index) => `/dsh-native/${nativePortBase + index}`)
 
@@ -177,7 +181,9 @@ export default defineConfig(({ mode, command }) => {
           changeOrigin: false
         },
         '/api': {
-          target: env.VITE_DEV_PROXY || `http://localhost:${env.SERVER_PORT || 8080}`,
+          target: apiTarget,
+          // 大包会有数千个分块。复用空闲连接，避免系统短时间内分配大量临时端口。
+          agent: new ProxyAgent({ keepAlive: true, maxFreeSockets: 16 }),
           changeOrigin: true
         }
       }

@@ -202,6 +202,44 @@ public class PythonModelLifecycleTest {
         } finally { scanner.close(); }
     }
 
+    @Test public void twoPreviewPagesRunIndependentlyAndTheSameVersionWaitsForItsWorker() throws Exception {
+        var directory = temporary.newFolder("two-previews").toPath();
+        try (var node = new PythonRuntimeFixture(directory)) {
+            RuleModel first = new RuleModel();
+            first.setId(5L); first.setProjectId(7L); first.setScope("PROJECT");
+            RuleModel other = new RuleModel();
+            other.setId(6L); other.setProjectId(7L); other.setScope("PROJECT");
+            for (var model : java.util.List.of(first,other)) {
+                byte[] original = ("def calculate(data): return {'score': 7} # " + model.getId())
+                        .getBytes(StandardCharsets.UTF_8);
+                model.setModelDigest(Sha256Digests.bytes(original));
+                model.setModelConfig(CanonicalJson.write(node.client.prepare(model, "main.py", original, PythonRuntimeFixture.controls())));
+            }
+            var entered = new java.util.concurrent.CountDownLatch(1);
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var executor = java.util.concurrent.Executors.newFixedThreadPool(3);
+            try {
+                var running = executor.submit(() -> node.client.withPreview(first, selected -> {
+                    entered.countDown();
+                    try { assertTrue(release.await(8, java.util.concurrent.TimeUnit.SECONDS)); }
+                    catch (InterruptedException failure) { throw new AssertionError(failure); }
+                    return selected.infer(Map.of(), 1000);
+                }));
+                assertTrue(entered.await(4, java.util.concurrent.TimeUnit.SECONDS));
+                var waiting = executor.submit(() -> node.client.withPreview(first, p -> p.infer(Map.of(), 1000)));
+                var parallel = executor.submit(() -> node.client.withPreview(other, p -> p.infer(Map.of(), 1000)));
+                assertEquals(7, parallel.get(4, java.util.concurrent.TimeUnit.SECONDS).get("score"));
+                assertFalse(waiting.isDone());
+                assertEquals(7, node.client.infer(first, Map.of(), 1000).get("score"));
+                release.countDown();
+                assertEquals(7, running.get(4, java.util.concurrent.TimeUnit.SECONDS).get("score"));
+                assertEquals(7, waiting.get(4, java.util.concurrent.TimeUnit.SECONDS).get("score"));
+                assertEquals(3, node.previewCalls.get());
+                assertEquals(1, node.inferenceCalls.get());
+            } finally { release.countDown(); executor.shutdownNow(); }
+        }
+    }
+
     @Test public void everyNodeMustBeReadyAndUncertainInferenceIsNeverResentToAnotherNode() throws Exception {
         var directory = temporary.newFolder("two-nodes").toPath();
         try (var first = new PythonRuntimeFixture(directory); var second = new PythonRuntimeFixture(directory)) {

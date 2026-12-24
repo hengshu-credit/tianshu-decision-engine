@@ -2397,15 +2397,9 @@ export default {
       const digest = response.headers && response.headers['x-artifact-digest']
       this.$message.success(digest ? `制品已下载：${digest}` : '制品已下载')
     },
-    async downloadArtifactMigration(artifactId) {
-      const response = await artifactApi.downloadArtifactMigration(artifactId, true)
-      const url = window.URL.createObjectURL(response.data)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = `tianshu-resource-transfer-${artifactId}.zip`
-      anchor.click()
-      window.URL.revokeObjectURL(url)
-      this.$message.success('配置迁移包已下载，可在离线迁移页面继续选择内容和关联目标')
+    downloadArtifactMigration(artifactId) {
+      artifactApi.downloadArtifactMigration(artifactId, true)
+      this.$message.success('已提交浏览器下载，请在下载列表查看迁移包进度')
     },
     async handleArtifactFile(uploadFile) {
       try {

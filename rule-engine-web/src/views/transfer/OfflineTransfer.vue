@@ -92,7 +92,7 @@
           <div class="upload-copy">
             <strong>{{ importFile ? importFile.name : '拖入配置包，或点击选择 ZIP' }}</strong>
             <span v-if="importFile">{{ transferSize(importFile.size) }} · {{ isProjectSet ? '项目合集' : '普通配置包' }} · 点击更换文件</span>
-            <span v-else>普通 ZIP 或 .project-set.zip 项目合集，最大 512 MiB</span>
+            <span v-else>普通 ZIP 或 .project-set.zip 项目合集，支持分块上传</span>
           </div>
         </el-upload>
         <transfer-activity :activity="importActivity" :active="pageActive" />
@@ -436,7 +436,7 @@ import request from '@/api/request'
 import TransferEnvironmentDialog from '@/components/transfer/TransferEnvironmentDialog.vue'
 import TransferImportReview from '@/components/transfer/TransferImportReview.vue'
 import TransferSkippedResources from '@/components/transfer/TransferSkippedResources.vue'
-import { startActivity, endActivity, executeTransferTask, downloadTransfer, transferSize } from '@/api/transferTask'
+import { startActivity, endActivity, executeTransferTask, downloadTransfer, saveTransferDownload, transferSize } from '@/api/transferTask'
 
 const RESOURCE_TYPES = [
   { value: 'PROJECT', label: '项目' },
@@ -954,10 +954,10 @@ export default {
       return this.savePackage('加密导出', activity => exportResourceTransfer(roots, { ...options, environment }, activity))
     },
     downloadAgain() {
-      const id = this.exportActivity?.downloadId
-      if (!id || this.exporting) return
+      const { downloadId, downloadSize } = this.exportActivity || {}
+      if (!downloadId || this.exporting) return
       this.exportError = ''
-      return this.savePackage('重新下载', activity => downloadTransfer(id, activity))
+      return this.savePackage('重新下载', activity => downloadTransfer(downloadId, activity, downloadSize))
     },
     async savePackage(title, fetchPackage) {
       this.exporting = true
@@ -966,13 +966,12 @@ export default {
         const response = await fetchPackage(activity)
         activity.controller.signal.throwIfAborted()
         if (activity.sftp) this.sftpSummary = activity.sftp
-        const url = URL.createObjectURL(response.data)
-        const anchor = document.createElement('a')
-        anchor.href = url
-        anchor.download = 'tianshu-resource-transfer.zip'
-        anchor.click()
-        URL.revokeObjectURL(url)
-        endActivity(activity, 'success', '导出完成，已开始下载配置包')
+        const saved = saveTransferDownload(response, { onError: message => {
+          if (activity !== this.exportActivity || activity.controller.signal.aborted) return
+          this.exportError = message
+          endActivity(activity, 'failed', message)
+        } })
+        endActivity(activity, 'success', saved.message ? `${transferSize(saved.size)} · ${saved.message}` : '导出完成，已开始下载配置包')
       } catch (error) {
         if (activity.controller.signal.aborted) return
         this.exportError = error.message || (activity.downloadId ? '下载失败，请重新下载原包' : '配置包生成失败，请重试')

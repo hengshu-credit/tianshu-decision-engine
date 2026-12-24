@@ -8,6 +8,45 @@ import java.util.List;
 import java.util.Map;
 
 public class TransferBundleCodecTest {
+    @Test public void fileBackedModelsStreamAgainWithDigestChecksBeforePublishing() throws Exception {
+        byte[] content = new byte[2 * 1024 * 1024 + 137];
+        new java.util.Random(23).nextBytes(content);
+        String digest = com.hengshucredit.rule.server.artifact.Sha256Digests.bytes(content);
+        var config = Map.<String,Object>of("modelFormat","PYTHON_PACKAGE","modelFileSize",content.length,"modelDigest",digest);
+        var model = new TransferBundle.Resource("MODEL:23",config,List.of(),List.of());
+        var bundle = new TransferBundle(List.of(model.key()),List.of(model),List.of());
+        var source = new TransferBundleCodec.ModelBody(content.length, digest,
+                output -> com.hengshucredit.rule.server.artifact.DecisionArtifactPackageCodec.copyVerified(
+                        new java.io.ByteArrayInputStream(content), output, content.length, digest));
+        var path = java.nio.file.Files.createTempFile("model-stream-", ".zip");
+        try {
+            try (var out = java.nio.file.Files.newOutputStream(path)) {
+                codec.encodeTo(bundle, Map.of(), Map.of(model.key(),source), out);
+            }
+            var decoded = codec.decodeDeferred(path);
+            Assert.assertFalse(decoded.bundle().resources().get(0).configuration().containsKey("modelContent"));
+            var file = decoded.modelFiles().get(model.key());
+            var counted = new java.io.OutputStream() {
+                int count;
+                @Override public void write(int value) { throw new AssertionError("要求分块写入"); }
+                @Override public void write(byte[] bytes, int offset, int length) {
+                    Assert.assertTrue(length <= 65536);
+                    count += length;
+                }
+            };
+            file.writeTo(counted);
+            Assert.assertEquals(content.length,counted.count);
+            Assert.assertEquals(digest,file.digest());
+            // 预检后同长度文件被替换，写入阶段不能信任首次读取的原件。
+            content[0] ^= 1;
+            try (var zip = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(path))) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(file.getPath()));
+                zip.write(content);
+            }
+            Assert.assertThrows(IllegalArgumentException.class, () -> file.writeTo(java.io.OutputStream.nullOutputStream()));
+        } finally { java.nio.file.Files.deleteIfExists(path); }
+    }
+
     @org.junit.Test
     public void base64ModelKeepsItsOriginalBytesAcrossPackingBlocks() {
         byte[] payload = new byte[150_007];

@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import zipfile
 
-LIMIT = 512 * 1024 * 1024
+LIMIT = 16 * 1024 ** 3
 
 
 def digest(path):
@@ -36,7 +36,7 @@ def pack(target, inputs, *, restore_published=False):
     if not target.name.endswith(".project-set.zip") or not 1 <= len(inputs) <= 16:
         raise ValueError("指定 .project-set.zip 输出文件及 1 至 16 个单项目包")
     if sum(path.stat().st_size for path in inputs) > LIMIT:
-        raise ValueError("项目合集超过 512 MiB")
+        raise ValueError("项目合集超过 16 GiB")
     members = [describe(path) for path in inputs]
     if len({row["code"] for row in members}) != len(inputs):
         raise ValueError("项目编码重复")
@@ -50,10 +50,12 @@ def pack(target, inputs, *, restore_published=False):
             header = {"format": "TIANSHU_PROJECT_SET_V1", "projects": members}
             bundle.writestr(zipfile.ZipInfo("project-set.json"), json.dumps(header, ensure_ascii=False).encode())
             for i, source in enumerate(inputs, 1):
-                with bundle.open(zipfile.ZipInfo(f"projects/{i}.zip"), "w") as out, source.open("rb") as stream:
+                entry = zipfile.ZipInfo(f"projects/{i}.zip")
+                entry.file_size = source.stat().st_size
+                with bundle.open(entry, "w", force_zip64=entry.file_size >= zipfile.ZIP64_LIMIT) as out, source.open("rb") as stream:
                     shutil.copyfileobj(stream, out, length=1024 * 1024)
         if archive.stat().st_size > LIMIT:
-            raise ValueError("项目合集超过 512 MiB")
+            raise ValueError("项目合集超过 16 GiB")
         with zipfile.ZipFile(archive) as bundle:
             for i, member in enumerate(members, 1):
                 with bundle.open(f"projects/{i}.zip") as stream:

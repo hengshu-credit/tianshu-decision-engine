@@ -1,4 +1,5 @@
 import request from './request'
+import { nativeDownload } from './transferTask'
 import { metadataResponse } from '@/utils/metadataResponse'
 
 export function getArtifactDetail(artifactId) {
@@ -35,12 +36,7 @@ export function downloadArtifact(artifactId) {
 }
 
 export function downloadArtifactMigration(artifactId, includeDependencies = true) {
-  return request({
-    url: `/rule/artifact/${artifactId}/migration-download`,
-    method: 'get',
-    params: { includeDependencies },
-    responseType: 'blob',
-  })
+  nativeDownload(`/rule/artifact/${encodeURIComponent(artifactId)}/migration-download?includeDependencies=${!!includeDependencies}`)
 }
 
 export function importArtifact(file, expectedPackageDigest) {

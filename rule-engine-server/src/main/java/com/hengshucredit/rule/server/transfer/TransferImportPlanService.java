@@ -5,6 +5,7 @@ import com.hengshucredit.rule.model.dto.GovernanceDraftRequest;
 import com.hengshucredit.rule.model.dto.GovernanceSubmitRequest;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
+import com.hengshucredit.rule.server.service.python.PythonUploadStore;
 import com.hengshucredit.rule.server.governance.*;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.service.OfflineTransferLogService;
@@ -57,6 +58,7 @@ public class TransferImportPlanService {
     @jakarta.annotation.Resource
     private com.hengshucredit.rule.server.security.ConsoleResourceAccess resourceAccess;
 
+    @jakarta.annotation.Resource private TransferPythonModel pythonModels;
     @jakarta.annotation.Resource private TransferProduction production;
     @jakarta.annotation.Resource private TransferPlanPublication publication;
     @jakarta.annotation.Resource @Lazy private TransferTaskService tasks;
@@ -322,6 +324,11 @@ public class TransferImportPlanService {
      */
     private Review review(Path file, boolean set, TransferImportOptions options, TransferPackageInventory inventory)
             throws IOException {
+        return review(file, set, options, inventory, null);
+    }
+
+    private Review review(Path file, boolean set, TransferImportOptions options, TransferPackageInventory inventory,
+                          TransferBundleCodec.Decoded verified) throws IOException {
         var targetProjects = new LinkedHashSet<Long>();
         if (options.targetProjectId() != null) targetProjects.add(options.targetProjectId());
         if (options.projectBindings() != null)
@@ -341,7 +348,7 @@ public class TransferImportPlanService {
             var result =
                     sets.process(
                             Files.newInputStream(file),
-                            Math.toIntExact(Files.size(file)),
+                            Files.size(file),
                             null,
                             null,
                             options.updateFunctions(),
@@ -366,8 +373,8 @@ public class TransferImportPlanService {
         }
         options.requireSinglePackageOptions();
         if (Boolean.TRUE.equals(options.createProject())) targetProjects.add(-1L);
-        var decoded =
-                TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(file));
+        var decoded = verified != null ? verified
+                : TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(file));
         if (inventory != null) inventory.capture("",decoded.bundle());
         var report = previewSingle(decoded, options, TransferProgress.NONE);
         for (String field : List.of("permissionIssues", "missingFunctionLibraries", "missingPythonEnvironments"))
@@ -533,6 +540,64 @@ public class TransferImportPlanService {
         return Sha256Digests.text(plan.reviewDigest()+":"+plan.id()+":"+CanonicalJson.write(plan.result()));
     }
 
+    private record ApprovedArchive(Path archive, TransferBundleCodec.Decoded single,
+                                   Map<String,PythonUploadStore.Verified> scans) implements AutoCloseable {
+        @Override public void close() {
+            if (archive == null) return;
+            try { Files.deleteIfExists(archive); }
+            catch (IOException failure) { archive.toFile().deleteOnExit(); }
+        }
+    }
+
+    /** 重组、摘要核对和扫描不占用业务事务或行锁。写入前仍须在锁内按原审批基准复核。 */
+    private ApprovedArchive prepareArchive(TransferImportPlanStore.Plan plan) {
+        requireScopes(projectIds(plan), "transfer:import");
+        if ("APPLIED".equals(plan.status()) || plan.result().containsKey("completedSteps"))
+            return new ApprovedArchive(null, null, Map.of());
+        Path archive = null;
+        boolean ready = false;
+        try {
+            archive = Files.createTempFile("approved-import-", ".zip");
+            store.progress(plan.id(), 1, "分块读取已审批制品");
+            store.writeFile(plan, archive);
+            var scans = new LinkedHashMap<String,PythonUploadStore.Verified>();
+            TransferBundleCodec.Decoded single = null;
+            if (Boolean.TRUE.equals(plan.intent().get("set"))) {
+                if (!plan.fileDigest().equals(digest(archive))) throw new IllegalArgumentException("迁移制品摘要不符");
+                TransferProjectSetService.visitMembers(archive, (code, decoded) -> scanSelected(plan, code, decoded, scans));
+            } else {
+                single = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(archive));
+                if (!plan.fileDigest().equals(single.packageDigest())) throw new IllegalArgumentException("迁移制品摘要不符");
+                scanSelected(plan, null, single, scans);
+                single = single.withScans(scans);
+            }
+            ready = true;
+            return new ApprovedArchive(archive, single, Map.copyOf(scans));
+        } catch (IOException error) {
+            throw new UncheckedIOException("读取审批制品失败", error);
+        } finally {
+            if (!ready && archive != null) new ApprovedArchive(archive, null, Map.of()).close();
+        }
+    }
+
+    private void scanSelected(TransferImportPlanStore.Plan plan, String member, TransferBundleCodec.Decoded decoded,
+                              Map<String,PythonUploadStore.Verified> scans) {
+        if (decoded.modelFiles().isEmpty()) return;
+        var keys = new HashSet<String>();
+        for (Object raw : reviewRows(plan)) {
+            if (!(raw instanceof Map<?,?> row) || member != null && !member.equals(row.get("member"))
+                    || "REUSE".equals(row.get("plannedAction")) || Boolean.TRUE.equals(row.get("reused"))) continue;
+            keys.add(String.valueOf(row.get("key")));
+        }
+        for (var resource : decoded.bundle().resources()) {
+            var file = decoded.modelFiles().get(resource.key());
+            if (file == null || !keys.contains(resource.key()) || scans.containsKey(file.digest())
+                    || !TransferPythonModel.applies(resource.configuration())) continue;
+            store.progress(plan.id(), 2, "扫描 Python 模型原件 · " + resource.key());
+            scans.put(file.digest(), pythonModels.scan(file));
+        }
+    }
+
     /**
      * 在独立事务中复核原包和生产基线，先暂存资源，再逐步执行交付并记录进度。失败时保存可定位的问题。
      *
@@ -546,7 +611,7 @@ public class TransferImportPlanService {
         if (!Set.of("READY", "STAGED", "FAILED", "APPLIED").contains(authorized.status()))
             throw new IllegalStateException("迁移方案尚未审批通过");
         store.ensureProgress(id);
-        try {
+        try (var verified = projects.withImportApplicant(authorized.actor(), () -> prepareArchive(authorized))) {
             var prepared =
                     independent.execute(
                             tx -> projects.withImportApplicant(authorized.actor(), () -> {
@@ -557,14 +622,13 @@ public class TransferImportPlanService {
                                 if ("APPLIED".equals(plan.status())) return receipt(plan);
                                 if (!Set.of("READY", "FAILED").contains(plan.status()))
                                     throw new IllegalStateException("迁移方案状态已变化");
-                                Path archive = null;
+                                if (!plan.fileDigest().equals(authorized.fileDigest()) || !plan.reviewDigest().equals(authorized.reviewDigest())
+                                        || verified.archive() == null)
+                                    throw new IllegalArgumentException("审批方案已变化，请重新核对");
+                                Path archive = verified.archive();
                                 Long priorGlobal = null;
                                 boolean createdGlobal = false;
                                 try {
-                                    archive = Files.createTempFile("approved-import-", ".zip");
-                                    store.writeFile(plan, archive);
-                                    if (!plan.fileDigest().equals(digest(archive)))
-                                        throw new IllegalArgumentException("迁移制品摘要不符");
                                     var options =
                                             json.convertValue(
                                                     plan.intent().get("options"),
@@ -572,8 +636,8 @@ public class TransferImportPlanService {
                                     boolean set = Boolean.TRUE.equals(plan.intent().get("set"));
                                     TransferProgress progress = TransferProgress.latest(
                                             (percent, message) -> store.progress(id, percent, message));
-                                    progress.report(1, "重新校验已审批制品和目标版本");
-                                    var current = review(archive, set, options, null);
+                                    progress.report(3, "重新校验已审批制品和目标版本");
+                                    var current = review(archive, set, options, null, verified.single());
                                     if (!Objects.equals(
                                                     plan.intent().get("confirmation"),
                                                     current.digest())
@@ -614,7 +678,7 @@ public class TransferImportPlanService {
                                                         options.setOverwriteSelections(),
                                                         options.skipTestCases(),
                                                         progress.range(3, 70, ""),
-                                                        options.decisions());
+                                                        options.decisions(), null, verified.scans());
                                         result =
                                                 CanonicalJson.readMap(CanonicalJson.write(applied));
                                     } else {
@@ -666,12 +730,6 @@ public class TransferImportPlanService {
                                 } finally {
                                     if (createdGlobal)
                                         TransferImportScope.leaveGlobalTarget(priorGlobal);
-                                    if (archive != null)
-                                        try {
-                                            Files.deleteIfExists(archive);
-                                        } catch (IOException e) {
-                                            archive.toFile().deleteOnExit();
-                                        }
                                 }
                             }));
             if (prepared == null) throw new IllegalStateException("迁移事务未返回结果");

@@ -1,10 +1,14 @@
 import { reactive } from 'vue'
+import { ElMessage } from 'element-plus'
 import request from './request'
 import { metadataResponse } from '@/utils/metadataResponse'
 import { newApiId } from '@/utils/apiExecution'
+import { platformResponseMessage } from '@/utils/platformResponse'
 
 const base = '/rule/transfer'
 const MiB = 1024 * 1024
+const packageName = 'tianshu-resource-transfer.zip'
+const maxBlobSize = 8 * MiB
 const uploadConcurrency = 3
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const temporary = error => ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error.code)
@@ -35,6 +39,7 @@ export function endActivity(activity, status, message) {
 
 export function transferSize(bytes) {
   if (bytes < 1024) return bytes + ' B'
+  if (bytes >= 1024 * MiB) return (bytes / (1024 * MiB)).toFixed(1) + ' GiB'
   return bytes < MiB ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / MiB).toFixed(1) + ' MiB'
 }
 
@@ -60,7 +65,7 @@ async function retryRequest(send, activity, attempts, message) {
 }
 
 async function stageFile(file, activity, config) {
-  if (!file.size || file.size > 512 * MiB) throw new Error('配置包为空或超过 512 MiB')
+  if (!Number.isSafeInteger(file.size) || file.size <= 0) throw new Error('配置包为空或大小无效')
   const session = uploads
   let upload = session.get(file)
   if (!upload || Date.now() - upload.touched >= 23 * 3600000) {
@@ -109,10 +114,13 @@ async function stageFile(file, activity, config) {
   return upload.uploadId
 }
 
-export async function downloadTransfer(taskId, activity) {
+export async function downloadTransfer(taskId, activity, size) {
   const signal = activity.controller.signal
   activity.downloadId = taskId
+  activity.downloadSize = size
   recordAction(activity, activity.percent, '正在下载已生成的配置包')
+  // 小包和旧服务端回执保留页面内进度。大包等调用方复核当前身份后交给浏览器。
+  if (size > maxBlobSize) return { taskId, size }
   const start = activity.percent
   return retryRequest(() => {
     const track = trackBytes(activity, '下载文件')
@@ -125,6 +133,51 @@ export async function downloadTransfer(taskId, activity) {
       },
     })
   }, activity, 3, '正在重新下载同一份配置包')
+}
+
+// 同源附件由浏览器直接保存，权限和任务归属仍在下载请求中复核。
+// 成功时不会加载文档，只有返回 JSON 等错误页时才在页面内提示。
+export function nativeDownload(url, onError = message => ElMessage.error(message)) {
+  const frame = document.createElement('iframe')
+  frame.hidden = true
+  frame.setAttribute('sandbox', 'allow-downloads allow-same-origin')
+  frame.referrerPolicy = 'no-referrer'
+  frame.src = '/api' + url
+  const cleanup = () => {
+    clearTimeout(timer)
+    window.removeEventListener('tianshu:identity-change', cleanup)
+    frame.remove()
+  }
+  const timer = setTimeout(cleanup, 30 * 60000)
+  window.addEventListener('tianshu:identity-change', cleanup)
+  frame.onload = () => {
+    const doc = frame.contentDocument
+    if (doc?.URL === 'about:blank') return
+    let message = '配置包下载失败，请重新下载'
+    try {
+      message = platformResponseMessage(JSON.parse(doc.body.textContent), message)
+    } catch { /* 网关错误等非平台响应使用通用提示。 */ }
+    cleanup()
+    onError(message)
+  }
+  document.body.appendChild(frame)
+}
+
+export function saveTransferDownload(response, { file = packageName, onError = message => ElMessage.error(message) } = {}) {
+  if (response.taskId) {
+    const url = base + '/tasks/' + encodeURIComponent(response.taskId) + '/download'
+      + (file === packageName ? '' : '?versionFile=' + encodeURIComponent(file))
+    nativeDownload(url, onError)
+    return { file, size: response.size, message: '已提交浏览器下载，请在下载列表查看进度' }
+  }
+  if (!(response.data instanceof Blob) || !response.data.size) throw new Error('没有收到迁移文件')
+  const url = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = file
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 30000)
+  return { file, size: response.data.size }
 }
 
 const phases = {
@@ -164,7 +217,7 @@ export async function executeTransferTask(payload, file, activity, serverEnd = 9
       if (payload.operation !== 'EXPORT') return { data: data.result }
       if (data.result?.sftp) activity.sftp = data.result.sftp
       activity.percent = Math.max(98, activity.percent)
-      return downloadTransfer(taskId, activity)
+      return downloadTransfer(taskId, activity, data.result?.size)
     }
     await wait(after === '0' ? 250 : 750)
   }

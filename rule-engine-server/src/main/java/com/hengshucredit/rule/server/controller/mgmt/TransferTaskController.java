@@ -42,7 +42,7 @@ public class TransferTaskController {
     }
 
     /**
-     * 为非空且不超过 512 MiB 的迁移包建立分片上传记录。需 {@code transfer:import} 权限。
+     * 为满足服务端大小限制的迁移包建立分片上传记录。需 {@code transfer:import} 权限。
      *
      * @param size 整个配置包的字节数
      * @param name 可选的原始文件名
@@ -51,8 +51,10 @@ public class TransferTaskController {
      */
     @PostMapping("/uploads")
     @RequirePermission("transfer:import")
-    public ApiResponse<Map<String, Object>> upload(@RequestParam int size, @RequestParam(required=false) String name, HttpSession session) {
-        if (size <= 0 || size > TransferTaskStore.MAX_SIZE) throw new IllegalArgumentException("配置包为空或超过 512 MiB");
+    public ApiResponse<Map<String, Object>> upload(@RequestParam long size, @RequestParam(required=false) String name, HttpSession session) {
+        if (size <= 0) throw new IllegalArgumentException("配置包为空");
+        if (size > TransferTaskStore.MAX_SIZE)
+            throw new IllegalArgumentException("配置包超过 " + (TransferTaskStore.MAX_SIZE >> 30) + " GiB");
         UUID id = UUID.randomUUID();
         store.createUpload(id, owner(session), size, name);
         return ApiResponse.ok(Map.of("uploadId", id, "partSize", TransferTaskStore.PART_SIZE));
@@ -105,18 +107,23 @@ public class TransferTaskController {
      * 确认可下载后将导出的 ZIP 直接写入响应流，设置附件名称并禁用缓存。需 {@code transfer:export} 权限。
      *
      * @param id 迁移任务的唯一标识
+     * @param versionFile 可选的版本管理附件名，仅接受资源类型、数字标识和版本号
      * @param session 发起操作的控制台会话，用于确认任务归属
      * @param response 用于写入响应头和响应体的 HTTP 响应
      * @throws IOException 传输迁移文件失败
      */
     @GetMapping("/tasks/{id}/download")
     @RequirePermission("transfer:export")
-    public void download(@PathVariable UUID id, HttpSession session, HttpServletResponse response) throws IOException {
+    public void download(@PathVariable UUID id, @RequestParam(required=false) String versionFile,
+                         HttpSession session, HttpServletResponse response) throws IOException {
         var file = tasks.downloadable(id, owner(session));
+        String filename = versionFile != null && versionFile.matches("[A-Z_]{1,40}-[0-9]{1,20}-v[0-9]{1,20}\\.zip")
+                ? versionFile : "tianshu-resource-transfer.zip";
         response.setContentType("application/zip");
-        response.setContentLength(file.size());
+        response.setContentLengthLong(file.size());
         response.setHeader("Cache-Control", "no-store");
-        response.setHeader("Content-Disposition", "attachment; filename=tianshu-resource-transfer.zip");
+        response.setHeader("X-Accel-Buffering", "no");
+        response.setHeader("Content-Disposition", "attachment; filename=" + filename);
         store.writeFile(file, response.getOutputStream());
     }
 
