@@ -12,7 +12,12 @@ import java.util.Set;
  * @param sftpBaseline 增量导出时目标已有的文件摘要集合
  */
 public record TransferExportRequest(List<TransferRootRequest> roots, Boolean includeDependencies,
-                                    boolean includeSftpFiles, Set<String> sftpBaseline) {
+                                    boolean includeSftpFiles, Set<String> sftpBaseline,
+                                    TransferEnvironment.Export environment) {
+    public TransferExportRequest(List<TransferRootRequest> roots, Boolean includeDependencies,
+                                 boolean includeSftpFiles, Set<String> sftpBaseline) {
+        this(roots, includeDependencies, includeSftpFiles, sftpBaseline, null);
+    }
     /**
      * 以不包含 SFTP 文件的方式构造普通导出请求。
      *

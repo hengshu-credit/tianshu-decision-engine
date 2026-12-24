@@ -36,6 +36,7 @@ final class TransferFreeze {
 
     static void strip(Map<String,Object> config) {
         config.remove(META);
+        config.remove(TransferEnvironment.META);
         config.remove("_transferSourceGovernedSnapshot");
         config.remove("_transferSourceRuleBinding");
     }

@@ -79,6 +79,8 @@ public final class ConsolePermissionCodes {
         definitions.add(new PermissionDefinition(
                 "transfer:overwrite", "允许迁移后切换生产版本", "离线迁移", "ACTION", null, 883));
         definitions.add(new PermissionDefinition(
+                "transfer:export-credentials", "加密导出连接凭据", "离线迁移", "ACTION", null, 884));
+        definitions.add(new PermissionDefinition(
                 "approval:view", "查看审批", "审批管理", "MENU", "/approval", 900));
         definitions.add(new PermissionDefinition(
                 "approval:submit", "提交审批", "审批管理", "ACTION", null, 901));

@@ -429,12 +429,34 @@ public class OfflineResourceImportService {
             if (options.fixedImport(resource) && existingId != null) {
                 boolean selectedOverwrite = options.overwritesFixed(resource.key(), preserveSourceScope);
                 if (selectedOverwrite) throw new IllegalArgumentException("迁移不能覆盖生产指定版本");
-                fixed = fixedVersions.compare(resource, existingId, configuration, originalModel,true);
+                fixed = fixedVersions.compare(resource, existingId, configuration, originalModel,true,decision);
                 if (decision != null && decision.targetVersion()!=null && fixed.numbered()==null)
                     throw new IllegalArgumentException("目标业务版本已变化，请重新预检");
                 if (decision != null && "REUSE".equals(decision.action()) && (fixed.same()==null
                         || decision.targetVersion()!=null && !fixed.same().getId().equals(fixed.numbered().getId())))
                     throw new IllegalArgumentException("指定版本与重绑后的配置不一致，请选择新增独立版本");
+                if (fixed.draftId()!=null) {
+                    idMap.put(resource.key(),existingId);
+                    var reusedDraft = row(resource,existingId,"DRAFT_REUSED","复用相同内容的草稿，保持未发布");
+                    if (decision!=null && !"DRAFT".equals(decision.delivery()) && TransferEnvironment.supported(sourceKey.type())) {
+                        approvalService.submit(fixed.draftId(),new GovernanceSubmitRequest(),actor);
+                        reusedDraft.put("status","PENDING");
+                        reusedDraft.put("message","复用已有草稿并提交审核");
+                        if ("PUBLISH".equals(decision.delivery())) {
+                            var approved=approvalService.approve(fixed.draftId(),new GovernanceReviewRequest(),actor);
+                            if (!"APPROVED".equals(approved.getStatus())) throw new IllegalArgumentException("复用的草稿未通过发布校验");
+                            importedHeads.put(resource.key(),fixedVersions.applied(fixed.draftId()).getId());
+                            reusedDraft.put("status","PUBLISHED");
+                            reusedDraft.put("message","复用已有草稿并发布");
+                        }
+                    }
+                    if (sourceKey.type()==TransferResourceType.RULE) {
+                        reusedDraft.put("revisionId",fixed.draftId());
+                        newRuleDrafts.add(existingId);
+                    } else reusedDraft.put("approvalRequestId",fixed.draftId());
+                    result.add(reusedDraft);
+                    continue;
+                }
                 if (fixed.same() != null) {
                     idMap.put(resource.key(), existingId);
                     importedHeads.put(resource.key(), sourceKey.type() == TransferResourceType.RULE
@@ -451,6 +473,11 @@ public class OfflineResourceImportService {
                     result.add(reuse);
                     continue;
                 }
+            }
+            if (fixed==null && TransferEnvironment.supported(sourceKey.type()) && fixedVersions!=null) {
+                var prepared = fixedVersions.prepareNew(resource,decision,configuration);
+                if (!prepared.missing().isEmpty() && (decision==null || !"DRAFT".equals(decision.delivery())))
+                    throw new IllegalArgumentException("缺少"+String.join("、",prepared.missing())+"，只能保存草稿");
             }
             boolean identical = false;
             if (decision == null && fixed == null && updatingProject && existing != null) {
@@ -681,7 +708,10 @@ public class OfflineResourceImportService {
                 pending.put("approvalRequestId", resourceApprovals.get(resource.key()));
                 result.add(pending);
             } else {
-                result.add(row(resource, targetId, existingId == null || generatedHere ? "CREATED" : "FIXED_CREATED", null));
+                var appliedRow = row(resource,targetId,decision!=null && !approves ? submits ? "PENDING" : "DRAFT"
+                        : existingId==null || generatedHere ? "CREATED" : "FIXED_CREATED",null);
+                if (!approves && existingId==null) appliedRow.put("newResource",true);
+                result.add(appliedRow);
             }
             } catch (IllegalArgumentException | IllegalStateException error) {
                 var choice=options.decision(resource.key());

@@ -157,7 +157,29 @@ public class RuleDraftService {
      * @return 是否一致、比较标识及需处理的差异
      */
     public ImportComparison compareImport(long definitionId, Map<String,Object> configuration, boolean allowDraft) {
+        return compareImport(definitionId,configuration,allowDraft,null);
+    }
+
+    /** 对同一规则的各个可见草稿核对字段标签、设计、API 契约和当前依赖摘要。 */
+    public Long matchingImportDraft(long definitionId, Map<String,Object> configuration, boolean lock) {
+        if (revisionMapper==null) return null;
+        var drafts = revisionMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<RuleRevision>()
+                .eq(RuleRevision::getDefinitionId,definitionId).eq(RuleRevision::getState,RuleRevisionState.DRAFT.name())
+                .orderByDesc(RuleRevision::getRevisionNo).last(lock,"FOR UPDATE"));
+        if (drafts.isEmpty()) return null;
+        String labels = ImportedRuleFieldLabels.capture(configuration);
+        for (var draft : drafts) {
+            if (!java.util.Objects.equals(labels,draft.getImportFieldLabelsJson())) continue;
+            if (compareImport(definitionId,configuration,true,draft).same()) return draft.getId();
+        }
+        return null;
+    }
+
+    private ImportComparison compareImport(long definitionId, Map<String,Object> configuration, boolean allowDraft,
+                                           RuleRevision candidate) {
         RuleDefinition definition = loadDefinition(definitionId);
+        if (candidate!=null && !java.util.Objects.equals(definition.getModelType(),configuration.get("modelType")))
+            return new ImportComparison(false,"TYPE_CONFLICT");
         var content = configuration.get("content") instanceof Map<?,?> map ? map : Map.of();
         Object design = content.get("modelJson");
         String model = design == null ? "{}" : design instanceof String text ? text : CanonicalJson.write(design);
@@ -182,9 +204,9 @@ public class RuleDraftService {
         fields.getDiagnostics().forEach(issue -> differences.add(issue.getPath() + " " + issue.getMessage()));
         closure.getIssues().forEach(issue -> differences.add(issue.getPath() + " " + issue.getMessage()));
         if (differences.isEmpty()) differences.addAll(lifecycleService.publicationDifferences(revision,closure.getDependencyDigest(),fieldDigest));
-        boolean same = differences.isEmpty();
+        boolean same = candidate==null && differences.isEmpty();
         if (!same && allowDraft && fields.getDiagnostics().isEmpty() && closure.getIssues().isEmpty()) {
-            var draft = lifecycleService.currentDraft(definitionId);
+            var draft = candidate==null ? lifecycleService.currentDraft(definitionId) : candidate;
             if (draft != null && CanonicalJson.sameDocument(draft.getModelJson(), model)
                     && CanonicalJson.sameDocument(draft.getOpenApiConfigJson(), revision.getOpenApiConfigJson())) {
                 revision.setId(draft.getId());

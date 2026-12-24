@@ -33,6 +33,7 @@ public class TransferTaskService {
     private static final Logger log = LoggerFactory.getLogger(TransferTaskService.class);
     @jakarta.annotation.Resource private TransferImportPlanService importPlans;
     @jakarta.annotation.Resource private TransferSftpFiles sftpFiles;
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess transferResources;
     private final TransferTaskStore store;
     private final OfflineResourceTransferService transfer;
     private final TransferProjectSetService projectSets;
@@ -250,10 +251,24 @@ public class TransferTaskService {
                         var packed = transfer.exportFiles(selection, progress.range(0, 95, ""), sink);
                         bundle = packed.bundle();
                         result.put("sftp", packed.summary());
+                    } else if (selection.environment()!=null) {
+                        bundle = transfer.exportTo(selection,progress.range(0,95,""),sink);
                     } else bundle = transfer.exportTo(selection.roots(), selection.recursive(), progress.range(0, 95, ""), sink);
                     progress.report(96, "保存配置包和导出审计记录");
                     progress.flush();
                     var saved = store.saveExport(id, archive);
+                    if (selection.environment()!=null) {
+                        var sensitive = new java.util.ArrayList<String>();
+                        for (var row : bundle.resources()) {
+                            if (!row.configuration().containsKey(TransferEnvironment.META)) continue;
+                            var source = TransferKey.parse(row.key());
+                            Object frozen = row.configuration().get(TransferFreeze.META);
+                            long owner = frozen instanceof Map<?,?> meta
+                                    ? TransferVersionReferences.positive(meta.get("resourceId")) : source.id();
+                            sensitive.add(new TransferKey(source.type(),owner).value());
+                        }
+                        result.put("encryptedCredentials",sensitive);
+                    }
                     Long logId = audit.recordExport(selection.roots(), bundle, saved.digest(), actor);
                     result.put("logId", logId);
                     store.finish(id, "SUCCESS", saved.size(), result);
@@ -337,7 +352,7 @@ public class TransferTaskService {
         try {
             if (request.operation().singleImport()) {
                 audit.recordDecodedImport(decoded, decoded == null ? null : decoded.packageDigest(),
-                        Map.of("taskId", request.taskId().toString(), "options", request.options()), actor,
+                        Map.of("taskId", request.taskId().toString(), "options", request.options().withDecisions(null)), actor,
                         java.util.Objects.toString(failure.getMessage(), "导入失败"));
             } else if (request.operation() == Operation.EXPORT || request.operation() == Operation.SET_IMPORT) {
                 audit.recordFailure(request.operation() == Operation.EXPORT ? "EXPORT" : "IMPORT",
@@ -361,6 +376,12 @@ public class TransferTaskService {
         if (!(task.result().get("logId") instanceof Number logId) || audit.getById(logId.longValue()) == null)
             throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("无权下载该配置包");
         audit.requireExportPermissions(logId.longValue());
+        if (task.result().get("encryptedCredentials") instanceof java.util.List<?> encrypted) {
+            for (Object entry : encrypted) {
+                var source = TransferKey.parse(String.valueOf(entry));
+                transferResources.requirePermission(source.type().name(),source.id(),TransferEnvironment.PERMISSION);
+            }
+        }
         if (task.result().get("sftp") instanceof Map<?, ?> summary) sftpFiles.recheck(summary);
         return task;
     }

@@ -5,7 +5,7 @@
       <el-form-item label="审批单号">{{ request?.requestNo }}</el-form-item>
       <latest-version-checkbox v-if="action === 'submit' && canChooseLatest(request)" v-model="setLatest" :disabled="loading" />
       <el-alert v-else-if="['submit', 'approve'].includes(action) && isOverwrite(request)" type="warning" :closable="false" :title="overwriteImpact()" />
-      <el-alert v-else-if="request?.publishMode === 'NEW_FIXED'" type="info" :closable="false" title="新增独立版本，保留当前最新版及其引用" />
+      <el-alert v-else-if="request?.publishMode === 'NEW_FIXED'" type="info" :closable="false" title="首次发布会成为生产最新版。已有生产版本时，新增独立版本并保留现有生产指向。" />
       <el-form-item :label="action === 'reject' ? '驳回原因' : '操作说明'" :required="action === 'reject'">
         <el-input v-model="comment" type="textarea" :rows="4" :disabled="loading"
           :placeholder="action === 'reject' ? '请说明需要修改的具体内容' : '填写本次操作说明（可选）'" />
@@ -78,7 +78,7 @@ export default {
         } else if (this.action === 'approve' && response.data?.status === 'PENDING') {
           ElMessage.success('审核决定已记录，正在等待候选版本就绪')
         } else if (this.action === 'approve' && this.request?.publishMode === 'NEW_FIXED') {
-          ElMessage.success('独立版本已发布，最新版保持不变')
+          ElMessage.success('版本已发布，首次发布的资源已生效，已有生产版本的资源保持原指向')
         } else {
           ElMessage.success({ submit: '已提交审批', approve: '已通过并生效', cancel: '已取消申请' }[this.action])
         }

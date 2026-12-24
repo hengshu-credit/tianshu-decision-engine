@@ -42,6 +42,7 @@ public class OfflineResourceTransferService {
     @Resource private ModelFileStore modelFiles;
     @Resource private TransferPythonModel pythonModels;
     @Resource private TransferSftpFiles sftpFiles;
+    @Resource private TransferEnvironment environments;
     @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess consoleResources;
     @Resource
     private com.hengshucredit.rule.server.security.ConsoleAccessGuard accessGuard;
@@ -122,7 +123,11 @@ public class OfflineResourceTransferService {
      */
     @Transactional
     public ExportedPackage exportPackage(TransferExportRequest request) {
-        if (!request.includeSftpFiles()) return exportPackage(request.roots(), request.recursive());
+        if (!request.includeSftpFiles()) {
+            if (request.environment()==null) return exportPackage(request.roots(), request.recursive());
+            var prepared = prepareExport(request.roots(),request.recursive(),TransferProgress.NONE,environments.writer(request.environment()));
+            return new ExportedPackage(prepared.bundle(),codec.encode(prepared.bundle(),prepared.libraries()));
+        }
         var out = new java.io.ByteArrayOutputStream();
         try {
             var file = exportFiles(request, TransferProgress.NONE, out);
@@ -143,7 +148,8 @@ public class OfflineResourceTransferService {
      */
     TransferSftpFiles.Packed exportFiles(TransferExportRequest request, TransferProgress progress,
                                          java.io.OutputStream sink) throws java.io.IOException {
-        var prepared = prepareExport(request.roots(), request.recursive(), progress);
+        var prepared = prepareExport(request.roots(), request.recursive(), progress,
+                request.environment()==null ? null : environments.writer(request.environment()));
         var packed = sftpFiles.capture(prepared.bundle(), request.sftpBaseline(), progress);
         progress.report(95, "打包 SFTP 文件 · " + packed.descriptors().size() + " 项引用，实际写入 " + packed.bodies().size() + " 份");
         codec.encodeTo(packed, prepared.libraries(), sink);
@@ -209,7 +215,38 @@ public class OfflineResourceTransferService {
      * @param progress 接收阶段进度和说明的回调
      * @return 待编码的清单与函数扩展
      */
+    @Transactional
+    public List<Map<String,Object>> exportEnvironment(TransferExportRequest request) {
+        var prepared = prepareExport(request.roots(),request.recursive(),TransferProgress.NONE);
+        var result = new ArrayList<Map<String,Object>>();
+        for (var resource : prepared.bundle().resources()) {
+            var type = TransferKey.parse(resource.key()).type();
+            if (!TransferEnvironment.supported(type)) continue;
+            var row = new LinkedHashMap<String,Object>();
+            row.put("key",resource.key());
+            row.put("resourceType",type.name());
+            row.put("resourceCode",resource.configuration().get(type.codeField));
+            row.put("resourceName",resource.configuration().get(type.nameField));
+            TransferFreeze.describe(resource.configuration(),row);
+            TransferEnvironment.describe(resource,row);
+            result.add(row);
+        }
+        return result;
+    }
+
+    @Transactional
+    TransferBundle exportTo(TransferExportRequest selection, TransferProgress progress, java.io.OutputStream sink) throws java.io.IOException {
+        var prepared = prepareExport(selection.roots(),selection.recursive(),progress,environments.writer(selection.environment()));
+        codec.encodeTo(prepared.bundle(),prepared.libraries(),sink);
+        return prepared.bundle();
+    }
+
     private PreparedExport prepareExport(List<TransferRootRequest> requests, boolean includeDependencies, TransferProgress progress) {
+        return prepareExport(requests,includeDependencies,progress,null);
+    }
+
+    private PreparedExport prepareExport(List<TransferRootRequest> requests, boolean includeDependencies, TransferProgress progress,
+                                         TransferEnvironment.Writer writer) {
         progress.report(1, "检查导出起点和版本");
         List<TransferKey> roots = normalizeRoots(requests);
         Map<String, TransferRootRequest> selectedVersions = new LinkedHashMap<>();
@@ -286,7 +323,9 @@ public class OfflineResourceTransferService {
             Map<String, Object> configuration = CanonicalJson.readMap(snapshot.snapshotJson());
             if (key.type() == TransferResourceType.FUNCTION) TransferResourceComparison.removeInactiveFunctionFields(configuration);
             // 模型文件不是凭据：还原后打入迁移包，目标治理适配器会再次加密保存。
-            // 外数/数据库/鉴权敏感字段不还原，必须在目标环境重新配置。
+            // 凭据只在显式选择且通过权限检查后进入独立的加密载荷。
+            configuration.remove(TransferEnvironment.META);
+            if (writer!=null) writer.attach(key,packed.value(),snapshot,configuration);
             if (key.type() == TransferResourceType.MODEL && secretCodec != null) {
                 configuration = secretCodec.restore(snapshot);
                 Long snapshotId = graph == null ? selectedModelSnapshot(key, selection, snapshot) : version.getId();
@@ -384,6 +423,7 @@ public class OfflineResourceTransferService {
                     pageSettings == null || !packed.equals(key) || !withPageSettings.contains(key) || selectedVersions.containsKey(key.value()) && "FIXED".equals(selectedVersions.get(key.value()).versionMode())
                             ? List.of() : pageSettings.export(key)));
         }
+        if (writer!=null) writer.finish();
         progress.report(82, "核对随包函数扩展");
         Map<String,TransferFunctionLibraries.Library> libraries = new LinkedHashMap<>();
         var jarCache = new java.util.HashMap<java.nio.file.Path,TransferFunctionLibraries.Library>();
@@ -609,6 +649,7 @@ public class OfflineResourceTransferService {
             var requiredFields = requirement == null ? resource.requiredEnvironmentFields()
                     : resource.requiredEnvironmentFields().stream().filter(field -> !"目标环境需提供同名 Java 类或 Spring Bean".equals(field)).toList();
             item.put("requiredEnvironmentFields", requiredFields);
+            TransferEnvironment.describe(resource,item);
             item.put("environmentChecks", TransferEnvironmentReview.check(requiredFields, null));
             if (requirement != null) item.put("functionJar", requirement.path());
             item.put("configurationOnly", DATA_FREE_TYPES.contains(key.type()));
@@ -722,6 +763,25 @@ public class OfflineResourceTransferService {
                             item.put("differences",TransferResourceComparison.reviewValues(type,originalResources.get(key).configuration(),live));
                         }
                     }
+                }
+            }
+            var comparison = review.comparisons.get(key);
+            if (fixedVersions!=null && comparison==null && TransferEnvironment.supported(TransferKey.parse(key).type())
+                    && (target==null || choice!=null && "CREATE".equals(choice.action()))) {
+                comparison = fixedVersions.prepareNew(source,choice,TransferBundle.copyConfiguration(source.configuration()));
+            }
+            if (comparison!=null) {
+                if (comparison.workspace()) item.put("draftOnlyTarget",true);
+                if (comparison.draftId()!=null) {
+                    item.put("matchedDraftId",comparison.draftId());
+                    item.put("reusedDraft",true);
+                }
+                if (TransferEnvironment.supported(TransferKey.parse(key).type())) {
+                    item.put("configuredPaths",comparison.configured());
+                    item.put("credentialMissing",comparison.missing());
+                    if (choice!=null && !"DRAFT".equals(choice.delivery()) && comparison.same()==null
+                            && !comparison.missing().isEmpty() && !preserveSourceScope)
+                        throw TransferPlanIssue.resource(choice,item,"delivery","缺少"+String.join("、",comparison.missing())+"，只能保存草稿");
                 }
             }
             var candidate = overwrites.get(key);
@@ -1579,7 +1639,8 @@ public class OfflineResourceTransferService {
                     desired.remove("scope");
                 }
                 TransferProjectUpdate.preserveConnection(key.type(),desired,existing.configuration());
-                var plan = fixedVersions.compare(resource, existing.id(), desired, modelFile, review.lock);
+                var plan = fixedVersions.compare(resource, existing.id(), desired, modelFile, review.lock, selectedAction);
+                review.comparisons.put(resource.key(),plan);
                 if (selectedAction!=null && "REUSE".equals(selectedAction.action()) && (plan.same()==null
                         || selectedAction.targetVersion()!=null && !Objects.equals(plan.same(),plan.numbered())))
                     throw TransferPlanIssue.resource(selectedAction,Map.of("resourceCode",code),"targetVersion",
@@ -1959,6 +2020,7 @@ public class OfflineResourceTransferService {
         final List<TransferOverwriteCandidate> items = new ArrayList<>();
         final Map<String,String> desiredSignatures = new LinkedHashMap<>();
         final Map<String,Long> fixedHeads = new LinkedHashMap<>();
+        private final Map<String,TransferFixedVersionPlan.Choice> comparisons = new LinkedHashMap<>();
         private final Map<String,Long> matchedHeads = new LinkedHashMap<>();
 
         /**

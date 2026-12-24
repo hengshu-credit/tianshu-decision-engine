@@ -265,6 +265,12 @@ public class GovernanceApprovalService {
         var issues = impactService.analyze(resourceType, id, "DELETE", snapshot);
         if (!issues.isEmpty()) throw new GovernanceStateException("GOVERNANCE_PREFLIGHT_FAILED", issues.get(0).message());
         if (isWorkspace(resource)) {
+            if (requestMapper!=null && requestMapper.selectCount(new LambdaQueryWrapper<GovernanceApprovalRequest>()
+                    .eq(GovernanceApprovalRequest::getResourceType,resourceType)
+                    .eq(GovernanceApprovalRequest::getResourceId,id)
+                    .eq(GovernanceApprovalRequest::getPublishMode,"NEW_FIXED")
+                    .in(GovernanceApprovalRequest::getStatus,"EDITING","PENDING"))>0)
+                throw new IllegalArgumentException("还有其他独立草稿，请先处理后再删除未发布资源");
             GovernanceApprovalRequest active = findActiveRequest(resourceType + ":" + id);
             if (active != null && !isTerminalRequest(active)) cancelForDeletion(active, operator);
             adapter.apply(new ApprovalApplyContext(null, id, 0, "DRAFT_DELETE", snapshot, operator, null));
@@ -496,14 +502,17 @@ public class GovernanceApprovalService {
         GovernedResourceAdapter adapter = requireAdapter(resourceType);
         GovernedResource resource = draft.getResourceId() == null
                 ? null : findResource(resourceType, draft.getResourceId());
-        if (isWorkspace(resource) && (action == GovernanceAction.UPDATE || action == GovernanceAction.ENABLE)) {
+        // 同码未首发的资源可持有多份独立申请。附加草稿不能写回首份草稿的业务表投影。
+        boolean parallelDraft = importing && isWorkspace(resource) && action==GovernanceAction.UPDATE
+                && "NEW_FIXED".equals(draft.getPublishMode()) && ResourceVersionLines.canPublishIndependent(resourceType);
+        if (!parallelDraft && isWorkspace(resource) && (action == GovernanceAction.UPDATE || action == GovernanceAction.ENABLE)) {
             action = GovernanceAction.CREATE;
         }
-        validateDraftTarget(action, draft.getResourceId(), resource);
+        if (!parallelDraft) validateDraftTarget(action, draft.getResourceId(), resource);
         String publishMode = draft.getPublishMode();
         if (publishMode != null && !Set.of("NEW", "OVERWRITE", "NEW_FIXED").contains(publishMode))
             throw new IllegalArgumentException("发布方式无效");
-        if (publishMode != null && (resource == null || resource.getEffectiveVersionId() == null))
+        if (!parallelDraft && publishMode != null && (resource == null || resource.getEffectiveVersionId() == null))
             throw new IllegalArgumentException("请先完成资源首次发布，再创建并行版本草稿");
         if (publishMode != null && !Set.of(GovernanceAction.UPDATE, GovernanceAction.RESTORE).contains(action))
             throw new IllegalArgumentException("并行版本草稿只支持配置编辑");
@@ -571,6 +580,7 @@ public class GovernanceApprovalService {
                                 active.getSecretDigest()));
             }
         }
+        if (active!=null) normalized = ConnectionRequirements.inherit(resourceType,active.getDraftSnapshotJson(),normalized);
         if (active != null && importing && !isTerminalRequest(active))
             throw new GovernanceStateException("IMPORT_DRAFT_EXISTS", "目标配置已有编辑或审批中的草稿，请先处理现有草稿");
         if (active != null && isTerminalRequest(active)) {
@@ -787,6 +797,7 @@ public class GovernanceApprovalService {
                         firstNotBlank(draft.getSecretDigest(),
                                 request.getSecretDigest())));
         if (consoleResources != null) request.setProjectId(consoleResources.draftProject(request.getResourceType(), request.getResourceId(), normalized.snapshotJson(), draftPermission(request.getAction())));
+        normalized = ConnectionRequirements.inherit(request.getResourceType(),request.getDraftSnapshotJson(),normalized);
         if (!copying && unchangedDraft(request, normalized, draft.getChangeSummary())) return request;
         normalized = saveWorkspace(request, normalized, actor);
         request.setDraftSnapshotJson(normalized.snapshotJson());
@@ -1087,7 +1098,22 @@ public class GovernanceApprovalService {
         int nextVersionNo = nextVersionNumber(request.getResourceType(), request.getResourceId(), resource);
         int businessVersion = reusedVersion != null ? reusedVersion.getDisplayVersion()
                 : nextBusinessVersion(request.getResourceType(), request.getResourceId(), resource);
-        boolean keepLatest = resource != null && ("NEW_FIXED".equals(request.getPublishMode())
+        boolean firstIndependent = isWorkspace(resource) && "NEW_FIXED".equals(request.getPublishMode())
+                && request.getBaseVersionId()==null;
+        if (firstIndependent) {
+            // 先发布后导入的完整草稿时，将原创建草稿保留为独立申请，不能让后续审批覆盖首发版本。
+            var original = findActiveRequest(request.getResourceType()+":"+request.getResourceId());
+            if (original!=null && !isTerminalRequest(original)) {
+                if (!"EDITING".equals(original.getStatus()) || !"CREATE".equals(original.getAction()))
+                    throw new IllegalArgumentException("原草稿已进入审批，请先处理");
+                original.setAction("UPDATE");
+                original.setPublishMode("NEW_FIXED");
+                original.setActiveResourceKey(original.getActiveResourceKey()+":VERSION:"+UUID.randomUUID());
+                persistRequest(original);
+                appendEvent(original,"SAVE_DRAFT","EDITING",actor,"另一草稿已首次发布，本草稿保留为独立版本",null);
+            }
+        }
+        boolean keepLatest = !firstIndependent && resource != null && ("NEW_FIXED".equals(request.getPublishMode())
                 || reusedVersion != null && businessVersion != defaultVersionNo(resource));
         // 计价独立版本只登记审批快照，不能先写生产账单再回退。
         boolean billingSnapshotOnly = keepLatest && GovernanceResourceTypes.BILLING_POLICY.equals(request.getResourceType());
@@ -1998,6 +2024,11 @@ public class GovernanceApprovalService {
         List<GovernanceIssue> issues = new ArrayList<>(reviewed != null && adapter instanceof RuleGovernedResourceAdapter rules
                 ? rules.validateSubmitted(snapshot, request.getAction(), reviewed)
                 : adapter.validate(snapshot, request.getAction()));
+        if (ConnectionRequirements.supports(request.getResourceType()) && !Set.of("DELETE","DISABLE").contains(request.getAction())) {
+            var missing = ConnectionRequirements.missing(request.getResourceType(), CanonicalJson.readMap(snapshot.snapshotJson()));
+            if (!missing.isEmpty()) issues.add(GovernanceIssue.error("CONNECTION_CREDENTIALS_REQUIRED",
+                    "缺少"+String.join("、",missing)+"，只能保存草稿，请补齐后再发布",request.getResourceType(),request.getResourceId(),"$"));
+        }
         for (var issue : codeIssues(request, snapshot))
             issues.add(GovernanceIssue.error("RESERVED_CONTENT_CODE", issue.message(), request.getResourceType(),
                     request.getResourceId(), issue.path()));
@@ -2313,6 +2344,7 @@ public class GovernanceApprovalService {
             if (resource == null || "DELETED".equals(resource.getEffectiveStatus())) return true;
             if ("NEW".equals(request.getPublishMode())) return false;
             if ("NEW_FIXED".equals(request.getPublishMode())) {
+                if (isWorkspace(resource) && request.getBaseVersionId()==null) return false;
                 // 审批期间允许另一版本成为最新版，但不允许悄悄将已下线的资源重新上线。
                 return resource.getEffectiveVersionId() == null || "DISABLED".equals(resource.getEffectiveStatus());
             }
@@ -2691,8 +2723,9 @@ public class GovernanceApprovalService {
         Map<String, Object> submitted = CanonicalJson.readMap(snapshot.snapshotJson());
         // status=0 isolates the workspace projection; the approval must still show the requested configuration.
         if (submitted.containsKey("status")) saved.put("status", submitted.get("status"));
-        return new ResourceSnapshot(CanonicalJson.write(saved), snapshot.effectiveStatus(),
-                stored.secretPayloadCiphertext(), stored.secretDigest());
+        return ConnectionRequirements.inherit(request.getResourceType(), snapshot.snapshotJson(),
+                new ResourceSnapshot(CanonicalJson.write(saved), snapshot.effectiveStatus(),
+                        stored.secretPayloadCiphertext(), stored.secretDigest()));
     }
 
     /**

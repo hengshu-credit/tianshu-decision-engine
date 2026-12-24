@@ -44,11 +44,12 @@
           只迁移所选内容，不带出上游依赖
         </el-checkbox>
         <transfer-sftp-options :busy="exporting" :summary="sftpSummary" @change="sftpOptions = $event" @reading="readingBaseline = $event" />
-        <p class="import-hint">Python 模型自动携带环境定义和依赖清单。源环境的连接凭据、私钥和包源认证不随包迁移。</p>
+        <el-checkbox v-permission="'transfer:export-credentials'" v-model="includeCredentials" :disabled="exporting">加密导出敏感信息</el-checkbox>
+        <p class="import-hint">默认移除连接凭据。勾选后可逐项选择源值或替代值。Python 模型携带环境定义和依赖清单，不包含包源认证。</p>
         <div class="card-actions">
           <span class="selection-count">已选 {{ exportLineageRoots.length }} / {{ roots.length }} 项</span>
           <el-button size="small" :disabled="exporting" @click="addRoot">添加根资源</el-button>
-          <el-button v-permission="'transfer:export'" type="primary" :loading="exporting" :disabled="readingBaseline" @click="exportPackage">生成并下载配置包</el-button>
+          <el-button v-permission="'transfer:export'" type="primary" :loading="exporting" :disabled="readingBaseline" @click="exportPackage">{{ includeCredentials ? '配置敏感信息并导出' : '生成并下载配置包' }}</el-button>
         </div>
         <transfer-activity :activity="exportActivity" :active="pageActive" />
         <div v-if="exportActivity?.downloadId && !exporting" class="download-again">
@@ -96,7 +97,7 @@
         </el-upload>
         <transfer-activity :activity="importActivity" :active="pageActive" />
         <el-button v-if="inspectFailed" type="primary" link @click="inspectFile">重试上传与清单读取</el-button>
-        <p v-if="importFile" class="import-hint">请在目标环境重新配置凭据。SFTP 快照将按摘要复用或写入目标项目内置 SFTP。</p>
+        <p v-if="importFile" class="import-hint">可在核对表中配置目标环境凭据，或解密选用包内凭据。SFTP 快照将按摘要复用或写入目标项目内置 SFTP。</p>
         <transfer-python-setup v-for="env in pythonEnvironments" :key="env.envDigest + ':' + env.projectId"
           :definition="env" :busy="applying || previewing" @recheck="isProjectSet ? reviewSet() : previewPackage()" />
         <p v-if="fileSnapshots.length" class="import-hint">
@@ -386,6 +387,7 @@
       </el-tab-pane>
     </el-tabs>
 
+    <transfer-environment-dialog ref="exportCredentials" @export="exportWithCredentials" />
     <transfer-import-review ref="resourceReview" :busy="applying" :activity="importActivity" @submit="submitReview" @search="searchAssociationCandidates" />
     <el-dialog v-if="pageActive" v-model="planVisible" title="迁移申请详情" width="min(960px, 94vw)" destroy-on-close>
       <transfer-plan-receipt v-if="planVisible && planId" :id="planId" />
@@ -430,6 +432,8 @@ import { resourceViewPermission } from '@/security/pickerAccess'
 import TransferActivity from '@/components/transfer/TransferActivity.vue'
 import TransferPlanHistory from '@/components/transfer/TransferPlanHistory.vue'
 import TransferPlanReceipt from '@/components/transfer/TransferPlanReceipt.vue'
+import request from '@/api/request'
+import TransferEnvironmentDialog from '@/components/transfer/TransferEnvironmentDialog.vue'
 import TransferImportReview from '@/components/transfer/TransferImportReview.vue'
 import TransferSkippedResources from '@/components/transfer/TransferSkippedResources.vue'
 import { startActivity, endActivity, executeTransferTask, downloadTransfer, transferSize } from '@/api/transferTask'
@@ -465,12 +469,14 @@ export default {
   created() { if (this.activeTab === 'logs') this.loadLogs() },
   mixins: [pageTabState('activeTab', vm => vm.canManagePython ? ['transfer', 'python', 'logs'] : ['transfer', 'logs'])],
   name: 'OfflineTransfer',
-  components: { TransferPythonEnvironments, TransferPythonSetup, TransferSftpOptions, TransferPlanHistory, TransferPlanReceipt, TransferImportReview, TransferActivity, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, TransferEnvironmentReview, ResourceVersionSelect },
+  components: { TransferEnvironmentDialog, TransferPythonEnvironments, TransferPythonSetup, TransferSftpOptions, TransferPlanHistory, TransferPlanReceipt, TransferImportReview, TransferActivity, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, TransferEnvironmentReview, ResourceVersionSelect },
   data() {
     return {
       roots: [newRoot(1, this.fetchRootOptionsByKey)],
       nextRootKey: 2,
       exporting: false,
+      includeCredentials: false,
+      pendingExport: null,
       exportActivity: null,
       importActivity: null,
       pageActive: true,
@@ -930,7 +936,22 @@ export default {
         return
       }
       this.sftpSummary = null
-      return this.savePackage('导出配置', activity => exportResourceTransfer(roots, { includeDependencies: !this.exportOnlySelected, ...this.sftpOptions }, activity))
+      const options = { includeDependencies: !this.exportOnlySelected, ...this.sftpOptions }
+      if (!this.includeCredentials) return this.savePackage('导出配置', activity => exportResourceTransfer(roots, options, activity))
+      this.exporting = true
+      try {
+        const { data } = await request({ url: '/rule/transfer/environment/export', method: 'post', data: { roots, ...options }, inlineError: true, timeout: 1800000 })
+        if (!data?.length) { this.exportError = '所选内容没有可导出的连接凭据，请取消加密导出或调整资源范围'; return }
+        this.pendingExport = { roots, options }
+        this.$refs.exportCredentials.open(data, true)
+      } catch (error) { this.exportError = error.message || '读取可导出字段失败' }
+      finally { this.exporting = false }
+    },
+    exportWithCredentials(environment) {
+      const { roots, options } = this.pendingExport
+      this.pendingExport = null
+      this.includeCredentials = false
+      return this.savePackage('加密导出', activity => exportResourceTransfer(roots, { ...options, environment }, activity))
     },
     downloadAgain() {
       const id = this.exportActivity?.downloadId

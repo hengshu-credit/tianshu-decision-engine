@@ -156,6 +156,7 @@ export default {
               issues.push(outcome.businessVersion == null ? '未记录实际版本' : '实际版本与计划不符')
             }
             if (outcome.status === 'DRAFT') issues.push('草稿待提交')
+            if (outcome.status === 'DRAFT_REUSED') issues.push('已复用相同草稿，尚未发布')
             if (outcome.status === 'PENDING') issues.push('待审批生效')
             if (!outcome.status || ['FAILED', 'ERROR', 'SKIPPED'].includes(outcome.status)) issues.push('请核对执行状态')
           }
@@ -166,7 +167,7 @@ export default {
           versionPlan: boundProject ? '绑定已有项目' : autoMatch
             ? row.plannedVersion == null ? '自动匹配' : '优先对照 v' + row.plannedVersion
             : row.plannedVersion ?? '—',
-          switchPlan: row.latestRequested ? '验证后手动切换' : row.targetId == null ? '首次发布自动最新' : '保持现状',
+          switchPlan: row.latestRequested ? '验证后手动切换' : row.targetId == null || row.draftOnlyTarget ? '首次发布自动最新' : '保持现状',
           plannedAction: actions[row.plannedAction] || row.plannedAction || '—',
           deliveryLabel: row.plannedAction === 'REUSE' ? '复用' : row.resourceType === 'PROJECT' ? '绑定或新建项目' : deliveries[row.delivery] || '—',
           actualId: outcome?.targetId || '—',

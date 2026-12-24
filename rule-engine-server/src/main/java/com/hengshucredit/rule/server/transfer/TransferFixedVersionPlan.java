@@ -25,20 +25,15 @@ import java.util.*;
 final class TransferFixedVersionPlan {
     @Resource private GovernedResourceVersionMapper versions;
     @Resource private TransferPythonModel pythonModels;
+    @Resource private TransferEnvironment environments;
+    @Resource @org.springframework.context.annotation.Lazy
+    private com.hengshucredit.rule.server.service.RuleDraftService ruleDrafts;
+    @Resource private com.hengshucredit.rule.server.mapper.GovernanceApprovalRequestMapper requests;
     @Resource private com.hengshucredit.rule.server.governance.GovernedResourceAdapterRegistry adapters;
     @Resource private com.hengshucredit.rule.server.governance.GovernanceSecretCodec secrets;
 
-    /** 环境配置使用显式选定的本机版本。禁止以源端同号主键推测凭据或本机路径。 */
-    private void preserveSelectedConnection(TransferResourceType type, Map<String,Object> incoming,
-                                            GovernedResourceVersion selected) {
-        if (selected==null || !Set.of(TransferResourceType.DATABASE,TransferResourceType.SFTP,
-                TransferResourceType.EXTERNAL_DATASOURCE,TransferResourceType.EXTERNAL_API).contains(type)) return;
-        var config = secrets.restore(ResourceVersionLines.snapshot(selected));
-        TransferProjectUpdate.preserveConnection(type,incoming,config);
-    }
-
     private boolean sameConfiguration(TransferResourceType type, Map<String,Object> incoming, Map<String,Object> existing,
-            GovernedResourceVersion head, GovernedResourceVersion local, DecisionArtifactPackage.Component file) {
+            GovernedResourceVersion head, DecisionArtifactPackage.Component file) {
         if (type==TransferResourceType.MODEL && TransferPythonModel.applies(incoming)) {
             if (!TransferPythonModel.applies(existing) || !TransferProjectUpdate.sameModelFile(existing,file)) return false;
             var left = TransferBundle.copyConfiguration(incoming);
@@ -47,19 +42,6 @@ final class TransferFixedVersionPlan {
             TransferPythonModel.normalizeForComparison(left);
             TransferPythonModel.normalizeForComparison(right);
             return "IDENTICAL".equals(TransferResourceComparison.conflict(type,left,right,head.getEffectiveStatus(),file));
-        }
-        if (local!=null && Set.of(TransferResourceType.DATABASE,TransferResourceType.SFTP,
-                TransferResourceType.EXTERNAL_DATASOURCE,TransferResourceType.EXTERNAL_API).contains(type)) {
-            if (!Objects.equals(local.getSecretDigest(),head.getSecretDigest())) return false;
-            var normalized = adapters.require(type.name()).normalizeDraft(new com.hengshucredit.rule.server.governance.ResourceSnapshot(
-                    CanonicalJson.write(incoming),local.getEffectiveStatus(),local.getSecretPayloadCiphertext(),local.getSecretDigest()));
-            if (com.hengshucredit.rule.server.governance.ResourceSnapshot.sameConfiguration(type.name(),
-                    ResourceVersionLines.snapshot(head),normalized)) return true;
-            var left = TransferBundle.copyConfiguration(incoming);
-            TransferProjectUpdate.preserveConnection(type,left,CanonicalJson.readMap(local.getSnapshotJson()));
-            left.remove("_secretConfigured");
-            existing.remove("_secretConfigured");
-            return "IDENTICAL".equals(TransferResourceComparison.conflict(type,left,existing,head.getEffectiveStatus(),file));
         }
         return "IDENTICAL".equals(TransferResourceComparison.conflict(type,incoming,existing,head.getEffectiveStatus(),file));
     }
@@ -95,7 +77,69 @@ final class TransferFixedVersionPlan {
      * @param numbered 与来源业务版本号一致的目标快照
      */
     record Choice(
-            GovernedResourceVersion same, GovernedResourceVersion numbered) {}
+            GovernedResourceVersion same, GovernedResourceVersion numbered, Long draftId, boolean workspace,
+            List<String> missing, List<String> configured) {
+        Choice(GovernedResourceVersion same, GovernedResourceVersion numbered) {
+            this(same,numbered,null,false,List.of(),List.of());
+        }
+    }
+
+    /** 按同一资源的活动申请核对公开业务字段与受保护内容，禁止对待审版本追加修改。 */
+    private Long matchingDraft(TransferResourceType type, long target, Map<String,Object> incoming,
+                               com.hengshucredit.rule.server.governance.ResourceSnapshot normalized, boolean lock,
+                               DecisionArtifactPackage.Component file) {
+        if (requests==null || Boolean.TRUE.equals(incoming.get("_unresolvedTransferVersion"))) return null;
+        var candidates = requests.selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.hengshucredit.rule.model.entity.GovernanceApprovalRequest>()
+                .eq("resource_type",type.name()).eq("resource_id",target).in("status","EDITING","PENDING")
+                .orderByDesc("id").last(lock,"FOR UPDATE"));
+        if (candidates.stream().anyMatch(d -> "PENDING".equals(d.getStatus())))
+            throw new IllegalArgumentException("目标资源已有待审批版本，请先完成审批");
+        if (type==TransferResourceType.RULE)
+            return ruleDrafts==null ? null : ruleDrafts.matchingImportDraft(target,incoming,lock);
+        for (var candidate : candidates) {
+            if (!Set.of("CREATE","UPDATE").contains(candidate.getAction())) continue;
+            if (normalized!=null) {
+                if (!Objects.equals(normalized.secretDigest(),candidate.getSecretDigest())) continue;
+                if (samePublic(type,CanonicalJson.readMap(normalized.snapshotJson()),CanonicalJson.readMap(candidate.getDraftSnapshotJson())))
+                    return candidate.getId();
+            } else if (type==TransferResourceType.MODEL) {
+                var restored = secrets.restore(new com.hengshucredit.rule.server.governance.ResourceSnapshot(
+                        candidate.getDraftSnapshotJson(),"ACTIVE",candidate.getSecretPayloadCiphertext(),candidate.getSecretDigest()));
+                if ("IDENTICAL".equals(TransferResourceComparison.conflict(type,incoming,restored,"ACTIVE",file)))
+                    return candidate.getId();
+            } else {
+                if ("IDENTICAL".equals(TransferResourceComparison.conflict(type,incoming,
+                        CanonicalJson.readMap(candidate.getDraftSnapshotJson()),"ACTIVE"))) return candidate.getId();
+            }
+        }
+        return null;
+    }
+
+    private static boolean samePublic(TransferResourceType type, Map<String,Object> left, Map<String,Object> right) {
+        for (var map : List.of(left,right)) {
+            map.remove("_secretConfigured");
+            map.remove(com.hengshucredit.rule.server.governance.ConnectionRequirements.KEY);
+            map.values().removeIf(Objects::isNull);
+        }
+        return "IDENTICAL".equals(TransferResourceComparison.conflict(type,left,right,"ACTIVE"));
+    }
+
+    Choice prepareNew(TransferBundle.Resource resource, TransferImportDecisions.Row choice, Map<String,Object> incoming) {
+        var type = TransferKey.parse(resource.key()).type();
+        environments.apply(resource,choice,incoming);
+        var normalized = adapters.require(type.name()).normalizeDraft(
+                com.hengshucredit.rule.server.governance.ResourceSnapshot.ofJson(CanonicalJson.write(incoming)));
+        return connectionResult(type,normalized,null,null,null,false);
+    }
+
+    private Choice connectionResult(TransferResourceType type, com.hengshucredit.rule.server.governance.ResourceSnapshot normalized,
+                                    GovernedResourceVersion same, GovernedResourceVersion numbered, Long draftId, boolean workspace) {
+        var config = CanonicalJson.readMap(normalized.snapshotJson());
+        List<String> configured = config.get("_secretConfigured") instanceof Map<?,?> fields
+                ? fields.entrySet().stream().filter(e->Boolean.TRUE.equals(e.getValue())).map(e->e.getKey().toString()).toList() : List.of();
+        return new Choice(same,numbered,draftId,workspace,
+                com.hengshucredit.rule.server.governance.ConnectionRequirements.missing(type.name(),config),configured);
+    }
 
     GovernedResourceVersion requirePublished(TransferResourceType type, long target, int business, boolean lock) {
         var rows = readPublished(() -> versions.selectList(new LambdaQueryWrapper<GovernedResourceVersion>()
@@ -122,7 +166,7 @@ final class TransferFixedVersionPlan {
             long target,
             Map<String, Object> incoming,
             DecisionArtifactPackage.Component file,
-            boolean lock) {
+            boolean lock, TransferImportDecisions.Row choice) {
         var type = TransferKey.parse(source.key()).type();
         var history =
                 readPublished(
@@ -138,20 +182,30 @@ final class TransferFixedVersionPlan {
         GovernedResourceVersion numbered = null, same = null;
         var heads = ResourceVersionLines.heads(history);
         GovernedResourceVersion local = null;
-        if (Set.of(TransferResourceType.DATABASE,TransferResourceType.SFTP,
-                TransferResourceType.EXTERNAL_DATASOURCE,TransferResourceType.EXTERNAL_API).contains(type)) {
-            var owner = owners.selectOne(new LambdaQueryWrapper<GovernedResource>()
-                    .eq(GovernedResource::getResourceType,type.name()).eq(GovernedResource::getResourceId,target).last(lock,"FOR UPDATE"));
+        boolean workspace = false;
+        com.hengshucredit.rule.server.governance.ResourceSnapshot normalized = null;
+        var owner = owners!=null && (TransferEnvironment.supported(type) || heads.isEmpty())
+                ? owners.selectOne(new LambdaQueryWrapper<GovernedResource>()
+                    .eq(GovernedResource::getResourceType,type.name()).eq(GovernedResource::getResourceId,target).last(lock,"FOR UPDATE")) : null;
+        workspace = owner!=null && owner.getEffectiveVersionId()==null && "DRAFT".equals(owner.getEffectiveStatus());
+        if (TransferEnvironment.supported(type)) {
             local = heads.stream().filter(ResourceVersionLines::published)
                     .filter(h -> source.fixedBusinessVersion()==null ? owner!=null && Objects.equals(h.getId(),owner.getEffectiveVersionId())
                             : Objects.equals(source.fixedBusinessVersion(),h.getDisplayVersion())).findFirst().orElse(null);
-            if (local==null) throw new IllegalArgumentException("缺少已核对的连接版本：" + source.key());
-            preserveSelectedConnection(type,incoming,local);
+            if (local==null && (!workspace || source.fixedBusinessVersion()!=null))
+                throw new IllegalArgumentException("缺少已核对的连接版本：" + source.key());
+            var baseline = workspace ? adapters.require(type.name()).loadEffective(target) : ResourceVersionLines.snapshot(local);
+            var restored = secrets.restore(baseline);
+            TransferProjectUpdate.preserveConnection(type,incoming,restored);
+            if (type==TransferResourceType.EXTERNAL_API) TransferEnvironment.preserveCallbacks(incoming,restored);
+            environments.apply(source,choice,incoming);
             incoming.put("id",target);
             if (type==TransferResourceType.EXTERNAL_API) {
                 incoming.remove("projectId");
                 incoming.remove("scope");
             }
+            normalized = adapters.require(type.name()).normalizeDraft(new com.hengshucredit.rule.server.governance.ResourceSnapshot(
+                    CanonicalJson.write(incoming),"ACTIVE",baseline.secretPayloadCiphertext(),baseline.secretDigest()));
         }
         for (var head : heads) {
             if (!ResourceVersionLines.published(head)) continue;
@@ -166,12 +220,16 @@ final class TransferFixedVersionPlan {
                                 && sameRuleContent(incoming.get("content"), existing.get("content"))
                                 && sameFieldLabels(incoming, existing);
             } else {
-                equal = sameConfiguration(type,incoming,existing,head,local,file);
+                equal = normalized!=null ? Objects.equals(head.getSecretDigest(),normalized.secretDigest())
+                        && samePublic(type,CanonicalJson.readMap(normalized.snapshotJson()),existing)
+                        : sameConfiguration(type,incoming,existing,head,file);
             }
             if (equal && !Boolean.TRUE.equals(incoming.get("_unresolvedTransferVersion"))
                     && (same == null || sameNumber)) same = head;
         }
-        return new Choice(same, numbered);
+        Long draftId = same==null ? matchingDraft(type,target,incoming,normalized,lock,file) : null;
+        if (normalized!=null) return connectionResult(type,normalized,same,numbered,draftId,workspace);
+        return new Choice(same,numbered,draftId,workspace,List.of(),List.of());
     }
 
     /**

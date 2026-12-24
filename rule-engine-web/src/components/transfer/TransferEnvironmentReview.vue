@@ -17,7 +17,9 @@ import { computed } from 'vue'
 const props = defineProps({ resources: { type: Array, default: () => [] }, projectName: { type: String, default: '' } })
 const types = { MODEL: '模型', VARIABLE: '变量', DATABASE: '数据库', SFTP: 'SFTP 数据源', EXTERNAL_DATASOURCE: '外数数据源', EXTERNAL_API: '外数 API', FUNCTION: '函数' }
 const states = { BOUND: '已绑定', MISSING: '确认缺失', UNKNOWN: '无法检查' }
-const fields = { '/password': '密码', '/privateKey': '私钥', '/knownHosts': '主机指纹', '/passphrase': '私钥口令' }
+const fields = { '/password': '密码', '/privateKey': '私钥', '/knownHosts': '主机指纹', '/passphrase': '私钥口令',
+  '/authConfig': '数据源鉴权', '/authApiConfig': '接口鉴权', '/headerConfig': '请求头', '/asyncCallbackConfig': '异步回调',
+  '/sshPassword': 'SSH 密码', '/sshPrivateKey': 'SSH 私钥', '/sshPassphrase': 'SSH 私钥口令' }
 const checks = computed(() => props.resources.filter(item => item.selectedAction !== 'SKIP').flatMap(item => {
   const scope = String(item.destinationProjectId) === '0' ? '全局'
     : item.destinationName || item.destinationCode || props.projectName || (item.destinationProjectId ? '项目 #' + item.destinationProjectId : '待确定')

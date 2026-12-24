@@ -170,6 +170,10 @@ public class TransferImportPlanService {
                             throw TransferPlanIssue.resource(choice,row,"latest","同一资源只能选择一个待切换版本");
                         resourceAccess.requirePermission(row.get("resourceType").toString(),choice.targetId(),"transfer:overwrite");
                     }
+                    if (!"DRAFT".equals(choice.delivery()) && !"REUSE".equals(choice.action())
+                            && !Boolean.TRUE.equals(row.get("reused")) && !Boolean.TRUE.equals(row.get("installationBound"))
+                            && row.get("credentialMissing") instanceof List<?> missing && !missing.isEmpty())
+                        throw TransferPlanIssue.resource(choice,row,"delivery","缺少目标环境必要凭据，只能保存草稿");
                     row.put("plannedAction", choice.action());
                     row.put("delivery", choice.delivery());
                     row.put("plannedVersion", choice.targetVersion());
@@ -297,6 +301,7 @@ public class TransferImportPlanService {
                             "productionSnapshotId",
                             "productionVersion",
                             "matchedSnapshotId",
+                            "matchedDraftId",
                             "overwriteToken"))
                 if (row.get(key) != null) keys.put(key, row.get(key));
             result.add(keys);
@@ -827,7 +832,7 @@ public class TransferImportPlanService {
         var visible = TransferPackageInventory.visible(entries,projects.current());
         response.put("resources",safeRows(plan.intent().getOrDefault("receiptRows",plan.intent().get("resources")),
                 "member","key","resourceType","resourceCode","resourceName","sourceVersion","targetId","destinationProjectId","builtIn","pageSettingCount",
-                "sourceSnapshotId","sourceDigest","sourceVersionMode","plannedAction","plannedVersion","latestRequested","productionVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName","requiresOverwrite").stream()
+                "sourceSnapshotId","sourceDigest","sourceVersionMode","plannedAction","plannedVersion","latestRequested","productionVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName","requiresOverwrite","draftOnlyTarget","reusedDraft","credentialMissing").stream()
                 .filter(row -> !"SKIP".equals(row.get("selectedAction"))).toList());
         var execution = new LinkedHashMap<String,Object>();
         execution.put("resources",safeRows(plan.result().get("resources"),"member","sourceKey","targetId","businessVersion","targetVersionId","appliedSnapshotId","status"));

@@ -72,7 +72,15 @@ public record TransferImportDecisions(
             String expectedTargetDigest,
             Map<String, Long> resourceBindings,
             Map<String, Long> fieldBindings,
-            Map<String, TransferVersionBinding> versionBindings) {
+            Map<String, TransferVersionBinding> versionBindings,
+            String protectedEnvironment) {
+        public Row(String member, String key, Long targetId, String targetCode, String targetName,
+                   Integer targetVersion, boolean latest, String action, String delivery, Long expectedTargetSnapshot,
+                   String expectedTargetDigest, Map<String,Long> resourceBindings, Map<String,Long> fieldBindings,
+                   Map<String,TransferVersionBinding> versionBindings) {
+            this(member,key,targetId,targetCode,targetName,targetVersion,latest,action,delivery,expectedTargetSnapshot,
+                    expectedTargetDigest,resourceBindings,fieldBindings,versionBindings,null);
+        }
         /**
          * 校验逐项迁移动作和交付方式，覆盖固定版本时必须指明正数业务版本号。
          *

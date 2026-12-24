@@ -39,6 +39,9 @@
       <el-button link @click="picked = new Set()">清空勾选</el-button>
     </div>
     <div v-if="picked.size" class="selection-bar">
+      <el-button v-if="connectionRows.length" type="primary" plain @click="$refs.credentials.open(connectionRows)">
+        配置目标环境凭据（{{ connectionRows.length }}）
+      </el-button>
       <span>勾选项审批后处理</span>
       <el-button
         v-for="opt in [
@@ -161,7 +164,8 @@
         </el-table-column>
         <el-table-column label="目标业务版本" min-width="166">
           <template #default="{ row }">
-            <template v-if="canMapTarget(row) && choices[row.rowId].targetId">
+            <span v-if="draftTarget(row)">未首次发布</span>
+            <template v-else-if="canMapTarget(row) && choices[row.rowId].targetId">
               <el-select
                 :model-value="choices[row.rowId].targetVersion == null ? 'AUTO' : choices[row.rowId].expectedTargetSnapshot"
                 :loading="targets[row.rowId].loading"
@@ -233,6 +237,7 @@
         ><template #default="{ row }">
           <el-select
             v-if="choices[row.rowId].action !== 'REUSE' && !row.pythonDraftOnly && row.resourceType !== 'PROJECT'"
+            :disabled="needsCredentials(row)"
             :model-value="choices[row.rowId].delivery"
             @change="setDelivery(row, $event)"
             :aria-label="row.resourceCode + ' 审批后处理'"
@@ -245,7 +250,9 @@
           <span v-else-if="row.pythonDraftOnly && choices[row.rowId].action !== 'REUSE'">草稿</span>
           <span v-else-if="choices[row.rowId].action === 'CREATE'">发布项目</span>
           <span v-else>复用现有内容</span>
-          <span v-if="!choices[row.rowId].targetId" class="cell-note">首次发布自动最新</span>
+          <span v-if="choices[row.rowId].protectedEnvironment" class="cell-note">凭据已填写，送审前复核</span>
+          <span v-else-if="needsCredentials(row)" class="cell-note" :title="row.credentialMissing.join('、')">缺少{{ row.credentialMissing.join('、') }}</span>
+          <span v-if="!choices[row.rowId].targetId || draftTarget(row)" class="cell-note">首次发布自动最新</span>
           <span v-else-if="row.builtin === '是' || row.resourceType === 'PROJECT'" class="cell-note">保持现状</span>
           <span v-else-if="!canManageProduction(row.destinationProjectId)" class="cell-note">无切换权限</span>
           <el-checkbox v-else v-model="choices[row.rowId].latest"
@@ -341,12 +348,14 @@
         </el-table>
       </template>
     </el-dialog>
+    <transfer-environment-dialog ref="credentials" @bind="bindCredentials" />
   </el-dialog>
 </template>
 
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { defineComponent, h, resolveComponent } from 'vue'
+import TransferEnvironmentDialog from './TransferEnvironmentDialog.vue'
 import TransferTargetPicker from './TransferTargetPicker.vue'
 import { applyBaseline, applyTarget, canManageProduction, canMapTarget, initialChoice, publishedVersions, reviewActions, reviewTarget } from './transferTargets'
 import TransferAssociationPanel from './TransferAssociationPanel.vue'
@@ -386,7 +395,7 @@ const targetColumns = [
 ]
 export default {
   name: 'TransferImportReview',
-  components: { ColumnFilter, TransferAssociationPanel, TransferVersionBindingRow, TransferTargetPicker },
+  components: { TransferEnvironmentDialog, ColumnFilter, TransferAssociationPanel, TransferVersionBindingRow, TransferTargetPicker },
   props: { busy: Boolean, activity: Object },
   emits: ['submit', 'search'],
   data: () => ({
@@ -413,6 +422,9 @@ export default {
   }),
   computed: {
     compareChoice() { return this.compare && this.choices[this.compare.rowId] },
+    connectionRows() {
+      return this.rows.filter(row => this.picked.has(row.rowId) && row.credentialFields?.length)
+    },
     snapshots() {
       return this.rows.filter(row => row.sftpFile && this.picked.has(row.rowId) && this.choices[row.rowId].action !== 'REUSE').length
     },
@@ -503,8 +515,27 @@ export default {
       return String(choice.targetId ?? '') === String(row.targetId ?? '')
         && String(choice.expectedTargetSnapshot ?? '') === String(row.targetSnapshotId ?? '')
     },
+    draftTarget(row) {
+      const choice = this.choices[row.rowId]
+      return row.draftOnlyTarget && choice.targetId && String(choice.targetId) === String(row.targetId)
+    },
+    needsCredentials(row) {
+      return !!row.credentialMissing?.length && !this.choices[row.rowId].protectedEnvironment && !row.installationBound
+    },
+    bindCredentials(tokens) {
+      for (const row of this.connectionRows) {
+        const choice = this.choices[row.rowId]
+        if (tokens[row.rowId]) choice.protectedEnvironment = tokens[row.rowId]
+        else delete choice.protectedEnvironment
+        if (this.needsCredentials(row)) this.setDelivery(row, 'DRAFT')
+      }
+      this.issues = []
+    },
     comparison(row) {
       const choice = this.choices[row.rowId]
+      if (choice.protectedEnvironment) return '待复核'
+      if (row.reusedDraft && this.sameBaseline(row)) return '复用草稿'
+      if (this.draftTarget(row)) return '新增草稿'
       if (!choice.targetId) return '待新建'
       if (this.sameBaseline(row)) return row.comparison || '待核对'
       return row.sourceDigest && row.sourceDigest === choice.expectedTargetDigest ? '摘要一致' : '待复核'
@@ -512,6 +543,7 @@ export default {
     setDelivery(row, delivery) {
       const choice = this.choices[row.rowId]
       if (row.pythonDraftOnly || row.resourceType === 'PROJECT' || choice.action === 'REUSE') return
+      if (delivery !== 'DRAFT' && this.needsCredentials(row)) return
       choice.delivery = delivery
       if (choice.targetId && delivery !== 'PUBLISH') choice.latest = false
     },
@@ -519,6 +551,10 @@ export default {
       if (!this.actions(row).some(item => item[0] === action)) return
       const choice = this.choices[row.rowId]
       const target = this.targets[row.rowId]
+      if (action !== choice.action) {
+        delete choice.protectedEnvironment
+        if (row.credentialFields?.length) choice.delivery = 'DRAFT'
+      }
       if (action === 'CREATE' || choice.action === 'CREATE') applyTarget(row, choice, target, action)
       else {
         choice.action = action
@@ -532,6 +568,8 @@ export default {
     },
     async changeTarget(row, candidate) {
       if (!canMapTarget(row)) return
+      delete this.choices[row.rowId].protectedEnvironment
+      if (row.credentialFields?.length) this.choices[row.rowId].delivery = 'DRAFT'
       const target = reviewTarget(row, candidate)
       this.targets[row.rowId] = target
       applyTarget(row, this.choices[row.rowId], target, this.actions(row)[0][0])
@@ -561,6 +599,7 @@ export default {
       if (target.loading || choice.action === 'CREATE') return
       const version = target.versions.find(item => item.snapshot === snapshot)
       if (!version?.digest && !(snapshot === 'AUTO' && choice.action === 'NEW_VERSION')) return
+      delete choice.protectedEnvironment
       applyBaseline(choice, target, version)
       choice.latest = false
     },
@@ -643,7 +682,7 @@ export default {
           if (choice.latest && ((choice.delivery !== 'PUBLISH' && choice.action !== 'REUSE') || !canManageProduction(row.destinationProjectId)))
             issue('latest', '请选择有权限的独立发布版本，再登记生产切换意向')
           else if (target.loading) issue('targetVersion', '正在读取目标版本，请稍后重试')
-          else if (target.error || !choice.expectedTargetSnapshot || !choice.expectedTargetDigest)
+          else if (!this.draftTarget(row) && (target.error || !choice.expectedTargetSnapshot || !choice.expectedTargetDigest))
             issue('targetVersion', target.error || '请展开目标业务版本，核对生产快照')
           else if (choice.action === 'REUSE' && !choice.targetVersion) issue('targetVersion', '请指定要复用的版本')
         }

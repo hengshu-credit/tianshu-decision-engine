@@ -658,7 +658,7 @@ public class TransferProjectSetService {
                 projects.set(i, project.withOutcome(project.issues(), project.functionUpdates(), project.resourceUpdates(),
                         project.overwriteCandidates(), skipped, project.overwriteWarnings()));
                 applied.put("skippedResources", skipped);
-                applied.put("options", item.options());
+                applied.put("options", item.options().withDecisions(null));
                 applied.put("publicationSteps", memberSteps);
                 logs.recordDecodedImport(decoded, decoded.packageDigest(), applied, actor, null);
             }
@@ -918,8 +918,11 @@ public class TransferProjectSetService {
         return new Project(code, rows.size(), settings, 0, profile.configured(), issues, lineage, functionUpdates,
                 resourceUpdates, candidates, skippedResources(rows, lineage, selection, false), List.of(), rows.stream().map(item -> {
                     var row = CanonicalJson.readMap(CanonicalJson.write(item));
-                    if (profile.configured() && row.get("environmentChecks") instanceof List<?> checks)
-                        row.put("environmentChecks", profile.review(String.valueOf(row.get("key")), checks));
+                    if (profile.configured() && row.get("environmentChecks") instanceof List<?> checks) {
+                        var bound = profile.review(String.valueOf(row.get("key")), checks);
+                        row.put("environmentChecks", bound);
+                        row.put("installationBound",bound.stream().anyMatch(check -> "BOUND".equals(check.get("status"))));
+                    }
                     row.put("member",code); return row;
                 }).toList());
     }

@@ -22,6 +22,24 @@ import java.util.UUID;
 public class TransferTaskController {
     private final TransferTaskStore store;
     private final TransferTaskService tasks;
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.transfer.TransferEnvironment transferEnvironment;
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.transfer.OfflineResourceTransferService transfer;
+
+    @PostMapping("/environment/export")
+    @RequirePermission("transfer:export")
+    public ApiResponse<java.util.List<Map<String,Object>>> environment(
+            @RequestBody com.hengshucredit.rule.server.transfer.TransferExportRequest request) {
+        return ApiResponse.ok(transfer.exportEnvironment(request));
+    }
+
+    @PostMapping("/environment/bind")
+    @RequirePermission("transfer:import")
+    public ApiResponse<Map<String,String>> bind(
+            @RequestBody com.hengshucredit.rule.server.transfer.TransferEnvironment.BindRequest request,
+            HttpServletResponse response) {
+        response.setHeader("Cache-Control","no-store");
+        return ApiResponse.ok(transferEnvironment.bind(request));
+    }
 
     /**
      * 为非空且不超过 512 MiB 的迁移包建立分片上传记录。需 {@code transfer:import} 权限。

@@ -16,7 +16,7 @@ export function reviewActions(row, target) {
   const actions = []
   const conflict = ['RULE_CODE_CONFLICT', 'TYPE_CONFLICT'].includes(row.conflictType) && !target.manual
   if (!row.pythonDraftOnly && !conflict) actions.push(['NEW_VERSION', '自动比对'])
-  if (!conflict && target.id && canMapTarget(row)) actions.push(['REUSE', '仅复用一致版'])
+  if (!conflict && target.id && canMapTarget(row) && (!row.draftOnlyTarget || target.manual)) actions.push(['REUSE', '仅复用一致版'])
   actions.push(['CREATE', '另行新增'])
   return actions
 }
