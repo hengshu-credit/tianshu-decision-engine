@@ -183,6 +183,42 @@ test('DSH 保留一个插件入口，在已安装和插件市场间切换', asyn
   await expect(button(f, '添加插件')).toBeVisible()
 })
 
+test('更换系统 Logo 后，内置 MCP 仍从控制台加载 HSCredit 标志', async ({ page }) => {
+  const f = frameOf(page)
+  await button(f, '插件').click()
+  const connectors = f.getByRole('tab', { name: '连接器', exact: true })
+  // 新测试实例默认将连接器列在实验性插件中。
+  const extensions = f.locator('[data-plugin-group="extensions"]')
+  await expect(extensions).toBeVisible()
+  if (!await connectors.isVisible()) {
+    const toggle = f.getByRole('switch', { name: /连接器/ })
+    if (!await toggle.isVisible()) await button(extensions, '更多').click()
+    await expect(toggle).not.toBeChecked()
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    const back = button(f, '返回插件')
+    if (await back.isVisible()) await back.click()
+  }
+  await connectors.click()
+  const icon = f.getByRole('region', { name: '天枢内置连接器' }).locator('.ts-engine-icon')
+  const hscredit = new URL('/images/hengshucredit_animated.svg', origin).href
+  await expect(icon).toBeVisible()
+  await expect(icon).toHaveCSS('background-image', `url("${hscredit}")`)
+
+  const logoUrl = '/tianshu-ai-compass-static.svg'
+  await page.route(origin + '/api/auth/console/brand', route => route.fulfill({
+    json: platformResponse({ systemName: '自定义引擎', logoUrl }),
+  }))
+  await expect(page.locator('.layout-sidebar .sidebar-brand__logo')).toHaveAttribute('src', logoUrl, { timeout: 10000 })
+  await switchTheme(page, '夜间模式')
+  await expect(icon).toHaveCSS('background-image', `url("${hscredit}")`)
+  await icon.evaluate(async (_, src) => {
+    const image = new Image()
+    image.src = src
+    await image.decode()
+  }, hscredit)
+})
+
 test('插件页签双向悬停时只有选中项使用主按钮文字色', async ({ page }) => {
   const f = frameOf(page)
   await button(f, '插件').click()

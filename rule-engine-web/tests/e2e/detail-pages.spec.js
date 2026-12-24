@@ -491,7 +491,7 @@ for (const [entry, route, tab] of [
     expect(new Set(lines).size).toBeGreaterThan(1)
     await cell.locator('xpath=..').getByRole('button', { name: '编辑', exact: true }).click()
   }
-  const select = cell.locator('.el-select')
+  const select = cell.locator('.el-select:not(.resource-version-select)')
   if (entry !== '规则') {
     await select.click()
     for (const rule of rules) await page.getByRole('option', { name: new RegExp(rule.validationName) }).click()
@@ -499,6 +499,7 @@ for (const [entry, route, tab] of [
   }
   const tags = select.locator('.el-tag')
   await expect(tags).toHaveCount(rules.length)
+  await expect(cell.getByRole('combobox', { name: '资源执行版本' })).toHaveCount(rules.length)
   for (const rule of rules) await expect(select).toContainText(rule.validationName)
   const sizes = await tags.evaluateAll(items => items.map(tag => {
     const text = tag.querySelector('.el-select__tags-text')

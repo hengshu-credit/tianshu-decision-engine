@@ -139,9 +139,9 @@ window.__ModuleLoader__.load({
         }
         .ts-engine-row { gap: 10px 14px; padding-block: 8px; }
         .ts-engine-icon {
-          display: grid; place-items: center; width: 48px; height: 48px; flex: none;
+          width: 48px; height: 48px; flex: none;
           border-radius: var(--dsw-radius-lg); border: 1px solid var(--dsw-alias-border-l3);
-          color: var(--ts-picker-text);
+          background: var(--ts-hscredit-logo) center / 36px 36px no-repeat;
         }
         .ts-engine-info { min-width: 0; flex: 1 1 215px; }
         .ts-engine-info p, .ts-engine-connector small {
@@ -639,6 +639,8 @@ window.__ModuleLoader__.load({
       const message = event.data
       if (!message || message.channel !== channel) return
       if (message.type === 'theme-sync') {
+        // Harness 可与控制台跨域。内置 MCP 固定使用控制台自带的 HSCredit 标志，独立于系统品牌配置。
+        document.documentElement.style.setProperty('--ts-hscredit-logo', `url("${event.origin}/images/hengshucredit_animated.svg")`)
         hostTheme = message.theme
         applyThemeSnapshot()
         return
@@ -775,10 +777,7 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'ts-engine-connector', 'aria-label': '天枢内置连接器' },
         h('h3', null, '内置连接器'),
         h('div', { className: 'ts-engine-row' },
-          h('span', { className: 'ts-engine-icon', 'aria-hidden': true },
-            h('svg', { viewBox: '0 0 32 32', width: 32, height: 32, fill: 'none', stroke: 'currentColor', strokeWidth: 2 },
-              h('path', { d: 'M8 12v8M12 7h8M11 22l10-12M24 12v8' }),
-              ...[[8,7],[24,7],[8,25],[24,25]].map(([cx,cy]) => h('circle',{ key: cx+'-'+cy,cx,cy,r:4 })))),
+          h('span', { className: 'ts-engine-icon', 'aria-hidden': true }),
           h('div', { className: 'ts-engine-info' },
             h('div', { className: 'ts-engine-title' }, '天枢决策引擎 MCP',
               h('span', { className: 'ts-engine-status', role: 'status', 'data-state': enabled ? state : 'disabled' }, status)),
