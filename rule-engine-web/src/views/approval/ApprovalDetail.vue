@@ -209,6 +209,7 @@
               <h2>历史生效版本</h2>
             </div>
             <span v-if="isSystemSetting">历史快照用于查看和对比；调整配置请在系统配置页提交新审批。</span>
+            <span v-else-if="historyOnly">历史快照仅供查看和对比，变更请从对应业务页面重新提交。</span>
             <span v-else>可新增或复用版本号，恢复后可继续编辑；历史快照和审批记录保留。</span>
           </div>
           <el-table show-overflow-tooltip :data="detail.versions || []" row-key="id">
@@ -221,12 +222,12 @@
             <el-table-column label="生效时间" width="175">
               <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
             </el-table-column>
-            <el-table-column fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(isSystemSetting ? ['查看', '对比'] : ['查看', '对比', '恢复'])">
+            <el-table-column fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(historyOnly ? ['查看', '对比'] : ['查看', '对比', '恢复'])">
               <template #default="{ row }">
                 <div class="approval-version-actions">
                   <el-button link type="info" @click="viewGovernanceVersion(row)">查看</el-button>
                   <el-button link type="primary" @click="compareGovernanceVersion(row)">对比</el-button>
-                  <el-button v-if="!isSystemSetting && !isFund" v-permission="'approval:submit'" link type="primary" :disabled="row.deleted || ['EDITING', 'PENDING'].includes(request.status)" @click="restoreVersion(row)">恢复</el-button>
+                  <el-button v-if="!historyOnly" v-permission="'approval:submit'" link type="primary" :disabled="row.deleted || ['EDITING', 'PENDING'].includes(request.status)" @click="restoreVersion(row)">恢复</el-button>
                 </div>
               </template>
             </el-table-column>
@@ -466,6 +467,9 @@ export default {
       return { count: seen.size - 1, projects: [...projects], other: owner && String(owner) !== '0' ? [...projects].filter(id => id !== String(owner)) : [] }
     },
     isFund() { return this.request?.resourceType === 'BILLING_POLICY' && this.requestSnapshot().kind === 'FUND' },
+    historyOnly() {
+      return this.isSystemSetting || this.isFund || ['RULE_PROJECT_BINDING', 'LIST_RECORD_BATCH', 'TRANSFER_PLAN'].includes(this.request?.resourceType)
+    },
     isSystemSetting() {
       return this.request?.resourceType === 'SYSTEM_SETTING'
     },
@@ -849,7 +853,7 @@ export default {
       this.goBack()
     },
     async restoreVersion(version) {
-      if (version.deleted || this.isSystemSetting || this.isFund) return
+      if (version.deleted || this.historyOnly) return
       const mode = this.request.resourceType === 'BILLING_POLICY' ? 'NEW' : await chooseVersionRestore(version.versionNo)
       if (!mode) return
       const response = await restoreGovernanceVersion(

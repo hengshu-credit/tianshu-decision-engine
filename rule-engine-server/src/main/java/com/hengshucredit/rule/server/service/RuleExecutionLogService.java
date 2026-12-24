@@ -70,6 +70,7 @@ public class RuleExecutionLogService extends ServiceImpl<RuleExecutionLogMapper,
      */
     @Transactional
     public void saveLogical(RuleExecutionLog log) {
+        if (log!=null) log.setErrorMessage(limitError(log.getErrorMessage(),1024));
         if (log != null && deferStatistics) {
             log.setRuleSetStatsJson(null);
             log.setRuleSetStatsStatus(null);
@@ -477,5 +478,11 @@ public class RuleExecutionLogService extends ServiceImpl<RuleExecutionLogMapper,
      */
     private static boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
+    }
+
+    /** MySQL VARCHAR 按字符计数，长异常摘要不截断代理对，避免补偿任务重复写入失败。 */
+    static String limitError(String message, int size) {
+        if (message==null || message.codePointCount(0,message.length())<=size) return message;
+        return message.substring(0,message.offsetByCodePoints(0,size-1))+"…";
     }
 }

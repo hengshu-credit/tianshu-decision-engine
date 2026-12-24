@@ -109,3 +109,13 @@ describe('版本业务预览', () => {
     expect(pairPreviewSections(left.sections, right.sections)[0].status).toBe('changed')
   })
 })
+
+test.each(['inputFieldsJson', 'outputFieldsJson'])('规则 %s 对比忽略关联行 ID 和时间，保留字段引用与业务值', key => {
+  const section = field => buildResourcePreview({ [key]: [field] }, 'RULE').sections.find(s => s.key === key)
+  const original = { id: 4, definitionId: 7, varId: '37', refType: 'VARIABLE', createTime: 't1', exampleValue: { id: 3 } }
+  const restored = { ...original, id: 15, createTime: 't2' }
+  expect(section(restored).signature).toBe(section(original).signature)
+  for (const diff of [{ varId: '39' }, { refType: 'MODEL' }, { exampleValue: { id: 4 } }]) {
+    expect(section({ ...restored, ...diff }).signature).not.toBe(section(original).signature)
+  }
+})

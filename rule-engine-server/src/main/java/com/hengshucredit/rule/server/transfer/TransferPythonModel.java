@@ -19,6 +19,15 @@ import java.util.Map;
 @Component
 final class TransferPythonModel {
     private static final String KEY = "_transferPython";
+
+    /** 运行环境主键只在本机有效，以基座、依赖和契约摘要及执行控制项核对可移植内容。 */
+    static void normalizeForComparison(Map<String,Object> configuration) {
+        var value = recipe(configuration);
+        var controls = new java.util.LinkedHashMap<String,Object>(value.getJSONObject("controls"));
+        controls.remove("environmentVersionId");
+        configuration.put(KEY,Map.of("controls",controls, "baseProfileDigest",digest(value,"baseProfileDigest"),
+                "envDigest",digest(value,"envDigest"),"contractDigest",digest(value,"contractDigest")));
+    }
     private final RuleModelService models;
     private final PythonRuntimeClient runtime;
     private final PythonEnvironmentRegistry environments;

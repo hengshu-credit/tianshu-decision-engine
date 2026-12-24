@@ -21,6 +21,8 @@ final class TransferSftpFiles {
     private final EngineSftpFiles internal;
     private final DefaultSftpClient storage;
     private final SftpConnectPools external;
+    @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy
+    private com.hengshucredit.rule.server.service.ResourceVersionService versions;
     private final ConsoleProjectAccess projects;
     private final ConsoleResourceAccess access;
     private final UploadSecurity scanner;
@@ -116,7 +118,7 @@ final class TransferSftpFiles {
      * @param owner 内置时为项目主键，外部时为数据源主键
      * @param path 来源文件的固定路径
      */
-    private record Source(boolean internal, long owner, String path) {}
+    private record Source(boolean internal, long owner, String path, Long snapshotId) {}
 
     /**
      * 仅为固定路径变量读取已授权文件，按内容摘要去重并跳过增量基准中已有的正文。
@@ -151,7 +153,9 @@ final class TransferSftpFiles {
             }
             checkPath(path);
             long owner = TransferVersionReferences.positive(engine ? resource.configuration().get("projectId") : config.get("sftpDatasourceId"));
-            var source = new Source(engine, owner, path);
+            Long anchor = engine ? null : com.hengshucredit.rule.server.governance.SourceVersions.anchor(config,"SFTP",owner);
+            Long project = resource.configuration().get("projectId")==null ? null : Long.valueOf(resource.configuration().get("projectId").toString());
+            var source = new Source(engine, owner, path,anchor);
             Descriptor file = sources.get(source);
             if (file == null) {
                 progress.report(91, "读取 SFTP 关联文件 · " + resource.key());
@@ -162,7 +166,7 @@ final class TransferSftpFiles {
                     access.requireExport("SFTP", owner);
                     datasources.add(owner);
                 }
-                byte[] bytes = read(source, resource.key());
+                byte[] bytes = read(source, resource.key(), config, project);
                 String digest = Sha256Digests.bytes(bytes);
                 file = new Descriptor(digest, bytes.length, !baseline.contains(digest));
                 sources.put(source, file);
@@ -173,6 +177,10 @@ final class TransferSftpFiles {
                 }
             }
             descriptors.put(resource.key(), file);
+            if (config.get("sourceVersions") instanceof List<?> entries) {
+                var others = entries.stream().filter(entry -> !(entry instanceof Map<?,?> row && "SFTP".equals(row.get("refType")))).toList();
+                if (others.isEmpty()) config.remove("sourceVersions"); else config.put("sourceVersions",others);
+            }
             config.remove("sftpDatasourceId");
             config.remove("fileAddress");
             config.remove("uploadRemotePath");
@@ -182,7 +190,9 @@ final class TransferSftpFiles {
             data.put("sourceConfig", CanonicalJson.write(config));
             var links = resource.references().stream().filter(link -> !link.path().endsWith("/sftpDatasourceId")).toList();
             rows.add(new TransferBundle.Resource(resource.key(), data, links, resource.requiredEnvironmentFields(),
-                    resource.versionReferences(), resource.pageSettings(), resource.fixedBusinessVersion(), resource.latestResourceKey()));
+                    resource.versionReferences().stream().filter(ref -> !("SFTP".equals(ref.get("refType"))
+                            && String.valueOf(ref.get("path")).contains("/sourceVersions/"))).toList(),
+                    resource.pageSettings(), resource.fixedBusinessVersion(), resource.latestResourceKey()));
         }
         return new Packed(new TransferBundle(bundle.roots(), rows, warnings), descriptors, bodies, owners, datasources);
     }
@@ -206,10 +216,22 @@ final class TransferSftpFiles {
      * @param key 包含资源类型与源主键的迁移键
      * @return 通过检查的文件原始字节
      */
-    private byte[] read(Source source, String key) {
+    private byte[] read(Source source, String key, Map<String,Object> config, Long project) {
         try {
-            byte[] bytes = source.internal() ? internal.readProject(source.owner(), source.path())
-                    : external.readFile(source.owner(), source.path());
+            byte[] bytes;
+            if (source.internal()) bytes = internal.readProject(source.owner(),source.path());
+            else if (source.snapshotId()==null) bytes = external.readFile(source.owner(),source.path());
+            else {
+                var selected = versions.selectedSource(config,"SFTP",source.owner(),project,null,
+                        com.hengshucredit.rule.model.entity.RuleSftpDatasource.class);
+                var current = external.datasource(source.owner());
+                if (selected==null || !Objects.equals(selected.getScope(),current.getScope())
+                        || !Objects.equals(selected.getProjectId(),current.getProjectId()))
+                    throw new IllegalArgumentException("指定 SFTP 版本归属变化：" + key);
+                var pool = external.isolated(selected);
+                try { bytes = pool.readFile(source.owner(),source.path()); }
+                finally { pool.destroy(); }
+            }
             if (bytes.length == 0 || bytes.length > MAX_FILE) throw new IllegalArgumentException("关联文件为空或超过内置 SFTP 的 10 MiB 读取上限");
             String prefix = new String(bytes, 0, Math.min(bytes.length, 4096), java.nio.charset.StandardCharsets.ISO_8859_1);
             if (prefix.contains("PRIVATE KEY-----") || prefix.contains("BEGIN OPENSSH PRIVATE KEY"))

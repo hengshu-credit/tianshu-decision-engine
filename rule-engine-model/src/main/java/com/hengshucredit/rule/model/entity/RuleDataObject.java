@@ -23,6 +23,9 @@ public class RuleDataObject {
     private String objectCode;
     /** 对象中文名称。 */
     private String objectLabel;
+
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private String description;
     /** 脚本中的对象引用名，未指定时使用原样的对象编码。 */
     private String scriptName;
     /**

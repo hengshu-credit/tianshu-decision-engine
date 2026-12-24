@@ -72,6 +72,17 @@ import ApprovalActionDialog from '@/views/approval/ApprovalActionDialog.vue'
 import ApprovalDetail from '@/views/approval/ApprovalDetail.vue'
 
 describe('统一审批详情', () => {
+  test.each(['RULE_PROJECT_BINDING', 'LIST_RECORD_BATCH', 'TRANSFER_PLAN'])('%s 的审批快照不能发起版本恢复', async resourceType => {
+    const wrapper = shallowMount(ApprovalDetail, { global: { directives: { permission: {} } } })
+    await flushPromises()
+    await wrapper.setData({ detail: { request: { id: 12, resourceType, status: 'APPROVED' }, versions: [] } })
+    expect(wrapper.vm.historyOnly).toBe(true)
+    vi.mocked(restoreGovernanceVersion).mockClear()
+    await wrapper.vm.restoreVersion({ id: 9 })
+    expect(restoreGovernanceVersion).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   test('新建资源使用空配置基准，报告缺失不能显示预检通过', async () => {
     const wrapper = shallowMount(ApprovalDetail, { global: { directives: { permission: {} } } })
     await flushPromises()

@@ -32,7 +32,7 @@ def describe(path):
         return {"code": code, "sha256": digest(path)}
 
 
-def pack(target, inputs, records=None, restore_published=False):
+def pack(target, inputs, *, restore_published=False):
     if not target.name.endswith(".project-set.zip") or not 1 <= len(inputs) <= 16:
         raise ValueError("指定 .project-set.zip 输出文件及 1 至 16 个单项目包")
     if sum(path.stat().st_size for path in inputs) > LIMIT:
@@ -43,12 +43,6 @@ def pack(target, inputs, records=None, restore_published=False):
     if restore_published:
         for member in members:
             member["restorePublished"] = True
-    if records:
-        if not set(records).issubset({member["code"] for member in members}):
-            raise ValueError("名单样例的项目不在合集中")
-        for member in members:
-            if member["code"] in records:
-                member["records"] = records[member["code"]]
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as work:
         archive = Path(work) / "collection.zip"
@@ -75,8 +69,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("inputs", nargs="+", type=Path)
-    parser.add_argument("--list-records", type=Path, help="按项目编码明确指定的演示名单记录 JSON")
     parser.add_argument("--restore-published", action="store_true", help="允许在导入预检后选择回归并恢复源端发布状态")
     args = parser.parse_args()
-    pack(args.output, args.inputs, json.loads(args.list_records.read_text("utf8")) if args.list_records else None, args.restore_published)
+    pack(args.output, args.inputs, restore_published=args.restore_published)
     print(f"{digest(args.output)}  {args.output.name}")

@@ -193,6 +193,8 @@ public final class TransferBundleCodec {
             Map<String, Object> value = component.getPath().startsWith("resources/MODEL/")
                     ? CanonicalJson.readLegacyModelComponent(component.getContent()) : CanonicalJson.readMap(component.getContent());
             String key = requiredText(value.get("key"));
+            if (key.startsWith("LIST_RECORD_BATCH:"))
+                throw new IllegalArgumentException("迁移包只允许包含名单库配置，禁止导入名单记录批次");
             if (!path(key).equals(component.getPath()) || !"application/json".equals(component.getMediaType()))
                 throw new IllegalArgumentException("迁移资源清单与文件路径不匹配: " + key);
             List<TransferBundle.Reference> references = new ArrayList<>();

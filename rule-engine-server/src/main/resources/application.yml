@@ -15,8 +15,8 @@ spring:
   # 按 dotenv 语法去除引号；环境变量和命令行参数优先，客户端配置不混入 server。
   servlet:
     multipart:
-      max-file-size: 512MB
-      max-request-size: 512MB
+      max-file-size: 1024MB
+      max-request-size: 1056MB
   mail:
     host: ${CONSOLE_SMTP_HOST:}
     port: ${CONSOLE_SMTP_PORT:587}
@@ -89,7 +89,7 @@ rule-engine:
   upload:
     antivirus-host: ${UPLOAD_ANTIVIRUS_HOST:${rule-engine.ledger.antivirus-host:}}
     antivirus-port: ${UPLOAD_ANTIVIRUS_PORT:${rule-engine.ledger.antivirus-port:3310}}
-    antivirus-timeout-ms: ${UPLOAD_ANTIVIRUS_TIMEOUT_MS:${rule-engine.ledger.antivirus-timeout-ms:10000}}
+    antivirus-timeout-ms: ${UPLOAD_ANTIVIRUS_TIMEOUT_MS:${LEDGER_ANTIVIRUS_TIMEOUT_MS:600000}}
   ledger:
     # ClamD INSTREAM，仅连接可信内网扫描服务；未配置或不可用时保留待检，禁止读取和共享。
     antivirus-host: ${LEDGER_ANTIVIRUS_HOST:}
@@ -140,6 +140,7 @@ rule-engine:
     file-cache-bytes: ${RULE_MODEL_FILE_CACHE_BYTES:134217728}
     preload-on-publish: ${RULE_MODEL_PRELOAD_ON_PUBLISH:true}
     max-file-size-bytes: ${RULE_MODEL_MAX_FILE_SIZE_BYTES:268435456}
+    python-max-file-size-bytes: ${RULE_PYTHON_MAX_FILE_SIZE_BYTES:1073741824}
     max-test-params-bytes: ${RULE_MODEL_MAX_TEST_PARAMS_BYTES:1048576}
     execution-parallelism: ${RULE_MODEL_EXECUTION_PARALLELISM:8}
     execution-queue-capacity: ${RULE_MODEL_EXECUTION_QUEUE_CAPACITY:256}

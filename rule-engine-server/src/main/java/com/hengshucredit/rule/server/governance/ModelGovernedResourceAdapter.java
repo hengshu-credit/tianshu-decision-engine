@@ -308,6 +308,13 @@ public class ModelGovernedResourceAdapter
             Set<Long> retained = new java.util.HashSet<>();
             for (int index = 0; index < inputs.size(); index++) {
                 RuleModelInputField input = inputs.get(index);
+                if (input.getId()==null && input.getVarId()!=null && input.getRefType()!=null) {
+                    var same = existing.stream().filter(f -> input.getVarId().equals(f.getVarId())
+                            && input.getRefType().equals(f.getRefType())
+                            && java.util.Objects.equals(input.getFieldType(),f.getFieldType())
+                            && java.util.Objects.equals(input.getFieldName(),f.getFieldName())).toList();
+                    if (same.size()==1) input.setId(same.get(0).getId());
+                }
                 input.setModelId(resourceId);
                 input.setSortOrder(index);
                 if (input.getId() != null && existing.stream().anyMatch(field -> field.getId().equals(input.getId()))) {
@@ -333,6 +340,15 @@ public class ModelGovernedResourceAdapter
             Set<Long> retained = new java.util.HashSet<>();
             for (int index = 0; index < outputs.size(); index++) {
                 RuleModelOutputField output = outputs.get(index);
+                // 替换模型原件后，按同一模型内的稳定业务引用与原件字段契约复用字段身份。
+                if (output.getId()==null && output.getVarId()!=null && output.getRefType()!=null) {
+                    var same = existing.stream().filter(f -> output.getVarId().equals(f.getVarId())
+                            && output.getRefType().equals(f.getRefType())
+                            && java.util.Objects.equals(output.getFieldType(),f.getFieldType())
+                            && java.util.Objects.equals(output.getFieldName(),f.getFieldName())
+                            && java.util.Objects.equals(output.getFeatureName(),f.getFeatureName())).toList();
+                    if (same.size()==1) output.setId(same.get(0).getId());
+                }
                 output.setModelId(resourceId);
                 output.setSortOrder(index);
                 if (output.getId() != null && existing.stream().anyMatch(field -> field.getId().equals(output.getId()))) {

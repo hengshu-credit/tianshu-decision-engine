@@ -56,7 +56,7 @@
           选择模型原件
           <input
             type="file"
-            accept=".pmml,.xml,.onnx,.py,.zip,.tar,.tar.gz"
+            :accept="'.pmml,.xml,.onnx,' + pythonFileAccept"
             aria-label="选择模型原件"
             :disabled="locked || !!prepared"
             @change="file = $event.target.files[0]"
@@ -227,6 +227,7 @@
   </section>
 </template>
 <script setup>
+import { pythonFileAccept } from '@/utils/pythonModel'
 import { computed, ref, shallowRef, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import EngineDiff from './EngineDiff.vue'

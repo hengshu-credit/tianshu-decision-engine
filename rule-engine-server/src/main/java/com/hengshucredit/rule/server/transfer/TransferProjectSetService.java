@@ -2,22 +2,16 @@ package com.hengshucredit.rule.server.transfer;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.hengshucredit.rule.model.dto.GovernanceReviewRequest;
-import com.hengshucredit.rule.model.dto.GovernanceSubmitRequest;
-import com.hengshucredit.rule.model.dto.RuleListRecordChangeRequest;
 import com.hengshucredit.rule.model.entity.OfflineTransferLog;
-import com.hengshucredit.rule.model.entity.RuleListRecord;
 import com.hengshucredit.rule.model.entity.RuleRevision;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
-import com.hengshucredit.rule.server.governance.GovernanceApprovalService;
 import com.hengshucredit.rule.server.mapper.RuleRevisionMapper;
 import com.hengshucredit.rule.server.mapper.RuleProjectMapper;
 import com.hengshucredit.rule.model.entity.RuleProject;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.security.ConsoleResourceAccess;
 import com.hengshucredit.rule.server.service.OfflineTransferLogService;
-import com.hengshucredit.rule.server.service.RuleListChangeBatchService;
 import jakarta.annotation.Resource;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -50,19 +44,8 @@ public class TransferProjectSetService {
     private final OfflineTransferLogService logs;
     private final TransferInstallationBindings installation;
 
-    @Resource private RuleListChangeBatchService changes;
-    @Resource private GovernanceApprovalService approvals;
     @Resource private ConsoleResourceAccess access;
 
-    /**
-     * 项目子包主动声明的名单演示记录，只允许写入本次新建且未跳过的项目名单。
-     *
-     * @param libraryKey 包内名单库的资源键
-     * @param itemType 名单内容类型
-     * @param itemContent 待添加的样例值
-     * @param reason 样例说明或加入原因
-     */
-    public record ExampleRecord(String libraryKey, String itemType, String itemContent, String reason) { }
     @Resource private RuleRevisionMapper revisions;
 
     @Resource private ConsoleProjectAccess projectAccess;
@@ -80,7 +63,10 @@ public class TransferProjectSetService {
             if (!"TIANSHU_PROJECT_SET_V1".equals(manifest.format()) || manifest.projects()==null || manifest.projects().isEmpty())
                 throw new IllegalArgumentException("项目合集清单无效");
             return Map.of("members",manifest.projects().stream().map(member->Map.of("code",member.code())).toList());
-        } catch(IOException e) { throw new IllegalArgumentException("读取项目合集清单失败",e); }
+        } catch(IOException e) {
+            if (e.getCause() instanceof IllegalArgumentException invalid) throw invalid;
+            throw new IllegalArgumentException("读取项目合集清单失败",e);
+        }
     }
 
     /**
@@ -88,19 +74,23 @@ public class TransferProjectSetService {
      *
      * @param code 项目编码
      * @param sha256 原始子包的内容摘要
-     * @param records 明确附带的名单样例
+     * @param records 兼容旧清单的空记录列表
      * @param restorePublished 是否根据来源发布状态恢复发布步骤
      */
-    public record Member(String code, String sha256, List<ExampleRecord> records, boolean restorePublished) {
+    public record Member(String code, String sha256, List<?> records, boolean restorePublished) {
         /**
-         * 固化子包身份与随包名单样例，未携带样例时使用空列表。
+         * 旧格式的非空名单记录不能随迁移进入目标环境。
          *
          * @param code 项目成员编码
          * @param sha256 子包完整内容摘要
-         * @param records 明确提供的名单样例
+         * @param records 仅接受空列表
          * @param restorePublished 是否保留来源发布意图
          */
-        public Member { records = records == null ? List.of() : List.copyOf(records); }
+        public Member {
+            if (records!=null && !records.isEmpty())
+                throw new IllegalArgumentException("仅允许迁移名单库配置，请移除合集中的名单记录后重新打包");
+            records=List.of();
+        }
     }
     /**
      * 按顺序声明合集包含的全部子包，实际归档条目须与清单逐项匹配。
@@ -657,7 +647,6 @@ public class TransferProjectSetService {
                     }
                 }
                 if (decisions==null && (!targets.isEmpty() || selections != null)) checkAppliedUpdates(applied, item.overwrites(), updatedTargets);
-                if (!item.options().updatingSetProject()) addExamples(item.member(), applied, actor, item.skipped());
                 var memberSteps = publicationSteps(applied, item.published());
                 steps.addAll(memberSteps);
                 applied.put("projectSetDigest", digest);
@@ -873,16 +862,12 @@ public class TransferProjectSetService {
                                      TransferBundle bundle, boolean updateFunctions, boolean updateProject, java.util.Set<String> skipped,
                                      Map<String,String> selection) {
         String code = member.code();
-        if (member.records().size() > 100) throw new IllegalArgumentException("每个子包最多附带 100 条显式名单样例");
-        var libraries = new HashSet<String>();
         var keys = new HashSet<String>();
         var rows = (List<?>) preview.get("resources");
         int projectCount = 0, settings = 0;
         for (Object item : rows) {
             var row = (Map<?,?>) item;
             keys.add(String.valueOf(row.get("key")));
-            if ("LIST_LIBRARY".equals(row.get("resourceType")) && "PROJECT".equals(row.get("scope")))
-                libraries.add(String.valueOf(row.get("key")));
             if ("PROJECT".equals(row.get("resourceType"))) {
                 projectCount++;
                 if (!code.equals(row.get("resourceCode"))) throw new IllegalArgumentException("清单项目与子包不匹配：" + code);
@@ -926,17 +911,11 @@ public class TransferProjectSetService {
                     + "：" + Objects.toString(ref.get("message"), "请在单项目包预检中绑定目标版本"));
         }
         if (!((List<?>) preview.get("missingFunctionLibraries")).isEmpty()) issues.add("缺少目标函数库");
-        for (var seed : member.records()) {
-            if (!bundle.resources().stream().anyMatch(resource -> resource.key().equals(seed.libraryKey()) && resource.key().startsWith("LIST_LIBRARY:") && "PROJECT".equals(resource.configuration().get("scope"))) || seed.itemContent() == null || seed.itemContent().isBlank()
-                    || seed.itemType() == null || seed.itemType().isBlank())
-                throw new IllegalArgumentException("名单样例须绑定子包内的项目级名单并提供类型和内容");
-        }
         profile.validateKeys(TransferSelection.index(bundle.resources()).keySet());
-        int examples = updateProject ? 0 : (int)member.records().stream().filter(seed -> libraries.contains(seed.libraryKey()) && !skipped.contains(seed.libraryKey())).count();
         var candidates = ((List<?>)preview.getOrDefault("overwriteCandidates", List.of())).stream()
                 .map(TransferOverwriteCandidate.class::cast).toList();
         var lineage = Lineage.from(bundle);
-        return new Project(code, rows.size(), settings, examples, profile.configured(), issues, lineage, functionUpdates,
+        return new Project(code, rows.size(), settings, 0, profile.configured(), issues, lineage, functionUpdates,
                 resourceUpdates, candidates, skippedResources(rows, lineage, selection, false), List.of(), rows.stream().map(item -> {
                     var row = CanonicalJson.readMap(CanonicalJson.write(item));
                     if (profile.configured() && row.get("environmentChecks") instanceof List<?> checks)
@@ -1085,46 +1064,6 @@ public class TransferProjectSetService {
             }
         }
         return steps;
-    }
-
-    /**
-     * 只向本次新建的项目名单写入明确提供的样例，逐项核对权限并通过名单批次审批。
-     *
-     * @param member 当前成员的来源编码、摘要和样例配置
-     * @param result 包含源键与真实名单主键的导入回执
-     * @param actor 当前操作人标识
-     * @param skipped 本轮跳过的名单资源键
-     */
-    private void addExamples(Member member, Map<String,Object> result, String actor, java.util.Set<String> skipped) {
-        if (member.records().isEmpty()) return;
-        var created = new LinkedHashMap<String,Long>();
-        for (Object raw : (List<?>)result.get("resources")) {
-            var row = (Map<?,?>)raw;
-            if ("CREATED".equals(row.get("status")) && row.get("targetId") instanceof Number id)
-                created.put((String) row.get("sourceKey"), id.longValue());
-        }
-        for (var item : member.records()) {
-            if (skipped.contains(item.libraryKey()) || !((Map<?,?>)result.get("resourceIdMapping")).containsKey(item.libraryKey())) continue;
-            Long target = created.get(item.libraryKey());
-            if (target == null) throw new IllegalArgumentException("名单样例只能加入本次新建的项目名单");
-            access.require("LIST_LIBRARY", target, "edit");
-            for (String permission : List.of("list:upload","list:submit","list:approve","approval:submit","approval:approve"))
-                access.requirePermission("LIST_LIBRARY", target, permission);
-            var record = new RuleListRecord();
-            record.setItemType(item.itemType()); record.setItemContent(item.itemContent());
-            record.setReason(item.reason()); record.setStatus(1);
-            var request = new RuleListRecordChangeRequest();
-            request.setOperation("ADD"); request.setRecord(record);
-            var batch = changes.stageSingle(target, request, actor);
-            if (!batch.isSubmittable()) throw new IllegalArgumentException("名单样例校验失败：" + item.libraryKey());
-            var submit = new GovernanceSubmitRequest();
-            submit.setComment("项目合集预置名单样例");
-            approvals.submit(batch.getApprovalRequestId(), submit, actor);
-            var review = new GovernanceReviewRequest();
-            review.setComment(submit.getComment());
-            if (!"APPROVED".equals(approvals.approve(batch.getApprovalRequestId(), review, actor).getStatus()))
-                throw new IllegalStateException("名单样例审批未生效");
-        }
     }
 
     /**

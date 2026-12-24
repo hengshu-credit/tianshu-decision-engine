@@ -15,6 +15,22 @@ final class PythonModelInputs {
     /** 仅提供静态操作，禁止外部实例化。 */
     private PythonModelInputs() {}
 
+    /** 引擎数值字段可能以 9.0 传递。只对规则绑定的整型入参作精确转换，单模型原生 JSON 仍按契约验证。 */
+    static void normalizeBoundIntegers(List<RuleModelInputField> fields, Map<String,Object> bound) {
+        if (fields == null) return;
+        for (var field : fields) {
+            if (field == null || Integer.valueOf(0).equals(field.getStatus()) || !"INTEGER".equals(field.getFieldType())) continue;
+            var name = field.getFieldName();
+            if (bound.get(name) instanceof Number number) {
+                try {
+                    bound.put(name,new java.math.BigDecimal(number.toString()).toBigIntegerExact());
+                } catch (ArithmeticException | NumberFormatException invalid) {
+                    throw new IllegalArgumentException("Python 整数输入不能包含小数或非有限值：" + name);
+                }
+            }
+        }
+    }
+
     /**
      * 按契约组织Python推理输入，保留字段是否传入的区别。调用入口见 {@code RuleModelService.scorePython}。
      *

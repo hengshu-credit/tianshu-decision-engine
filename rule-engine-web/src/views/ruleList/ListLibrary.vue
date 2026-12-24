@@ -261,7 +261,7 @@
           <el-col :span="12">
             <el-form-item v-if="form.scope === 'PROJECT'" label="所属项目">
               <project-resource-select
-                v-model:value="form.projectId"
+                v-model="form.projectId"
                 style="width: 100%"
               />
             </el-form-item>

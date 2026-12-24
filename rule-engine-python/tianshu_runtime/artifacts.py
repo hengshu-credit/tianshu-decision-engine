@@ -8,6 +8,8 @@ import shutil
 import socket
 import stat
 import struct
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unicodedata
@@ -149,6 +151,7 @@ def scan_file(path):
     if not host:
         raise ValueError("未配置模型文件安全扫描服务")
     with socket.create_connection((host, int(os.getenv("UPLOAD_ANTIVIRUS_PORT", "3310"))), timeout=20) as sock:
+        sock.settimeout(600)
         sock.sendall(b"zINSTREAM\0")
         with path.open("rb") as file:
             while chunk := file.read(64 * 1024):
@@ -183,8 +186,9 @@ class ArtifactStore:
             assert store.exports == root / "exchange" / "exports"
     """
     max_files = 4096
-    max_file = 256 * 1024**2
-    max_total = 1024 * 1024**2
+    max_archive = 1024**3
+    max_file = 1024**3
+    max_total = 4 * 1024**3
     max_text = 1024 * 1024
 
     def __init__(self, data, exchange, scan=scan_file):
@@ -222,7 +226,7 @@ class ArtifactStore:
         原件缺失、摘要不符、越界路径、特殊文件或解包超限时拒绝发布。
 
         输入参数
-            filename (str) 上传时的原文件名，后缀决定按 .py、.zip、.tar、.tar.gz 或 .tgz 解析。
+            filename (str) 上传时的原文件名，后缀决定按 Python 源码、ZIP、7z 或 TAR 系列格式解析。
             digest (str) 原件字节的 SHA-256 小写十六进制串，也是 incoming 目录中的文件名。
 
         返回值
@@ -246,7 +250,7 @@ class ArtifactStore:
                 assert manifest["files"][0]["sha256"] == digest
         """
         archive = self.inbox / safe_digest(digest)
-        if archive.is_symlink() or not archive.is_file() or archive.stat().st_size > self.max_total or hash_file(archive) != digest:
+        if archive.is_symlink() or not archive.is_file() or archive.stat().st_size > self.max_archive or hash_file(archive) != digest:
             raise ValueError("模型包原件缺失、超限或与摘要不匹配")
         entries = []
         total = 0
@@ -257,7 +261,7 @@ class ArtifactStore:
 
             输入参数
                 path (str) 条目在包内的相对路径，写入前按 safe_path 的规则检查。
-                size (int) 声明的解压后字节数，单文件最多 256 MiB，整个包最多 1 GiB。
+                size (int) 声明的解压后字节数，单文件最多 1 GiB，展开总量最多 4 GiB。
                 stream (BinaryIO) 位于条目起始位置的二进制流，读完声明长度后须到达结尾。
 
             返回值
@@ -321,8 +325,31 @@ class ArtifactStore:
                     if not item.is_dir():
                         with zipped.open(item) as data:
                             store(item.filename, item.file_size, data)
-        elif suffix.endswith((".tar", ".tar.gz", ".tgz")):
-            with tarfile.open(archive, mode="r|*") as tar:
+        elif suffix.endswith(".7z"):
+            with tempfile.TemporaryDirectory(dir=self.blobs) as folder:
+                dest = Path(folder)
+                try:
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-B", str(Path(__file__).with_name("seven_zip.py")),
+                         str(archive.resolve()), str(dest.resolve()), str(self.max_files), str(self.max_file), str(self.max_total)],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240,
+                    )
+                except subprocess.TimeoutExpired as error:
+                    raise ValueError("7z 模型包解压超时") from error
+                if result.returncode == 2:
+                    raise ValueError("不支持加密的 7z 模型包，请移除密码后重试")
+                if result.returncode:
+                    raise ValueError("7z 模型包损坏、超限或含不支持的条目")
+                for index, (name, size) in enumerate(json.loads((dest / "manifest.json").read_bytes())):
+                    with (dest / str(index)).open("rb") as data:
+                        store(name, size, data)
+        elif suffix.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):
+            mode = "r|" if suffix.endswith(".tar") else "r|gz"
+            if suffix.endswith((".tar.bz2", ".tbz2")):
+                mode = "r|bz2"
+            elif suffix.endswith((".tar.xz", ".txz")):
+                mode = "r|xz"
+            with tarfile.open(archive, mode=mode) as tar:
                 for index, item in enumerate(tar):
                     if index >= self.max_files:
                         raise ValueError("模型包目录条目超限")

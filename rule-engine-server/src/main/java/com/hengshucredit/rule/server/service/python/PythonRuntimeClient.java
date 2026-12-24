@@ -102,7 +102,7 @@ public final class PythonRuntimeClient {
             @Value("${PYTHON_MANAGEMENT_TOKEN:}") String admin, @Value("${PYTHON_EXECUTION_TOKEN:}") String data,
             @Value("${RULE_AUTH_MASTER_KEY:}") String signingKey, @Value("${PYTHON_EXCHANGE_DIR:./data/python-exchange}") Path exchange,
             @Value("${PYTHON_TLS_DIR:}") String tlsDir, @Value("${PYTHON_TRUSTED_NETWORK:false}") boolean privateNetwork,
-            @Value("${RULE_PYTHON_MAX_INFLIGHT:64}") int maxInflight, @Value("${RULE_PYTHON_PREPARE_SECONDS:180}") int prepareSeconds) {
+            @Value("${RULE_PYTHON_MAX_INFLIGHT:64}") int maxInflight, @Value("${RULE_PYTHON_PREPARE_SECONDS:600}") int prepareSeconds) {
         this.signingKey = signingKey.getBytes(StandardCharsets.UTF_8);
         this.exchange = exchange.toAbsolutePath().normalize();
         this.admission = new Semaphore(Math.max(1, maxInflight));

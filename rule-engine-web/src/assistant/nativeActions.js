@@ -1,3 +1,4 @@
+import { pythonFileAccept } from '@/utils/pythonModel'
 import { h } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import request from '@/api/request'
@@ -14,7 +15,7 @@ const identity = () => {
 async function selectModelFile(args) {
   let file
   const picker = h('input', {
-    type: 'file', accept: '.pmml,.onnx,.py,.zip,.tar,.tar.gz,.xml',
+    type: 'file', accept: '.pmml,.onnx,.xml,' + pythonFileAccept,
     'aria-label': '选择模型原件', style: { maxWidth: '100%' },
     onChange: event => { file = event.target.files[0] },
   })

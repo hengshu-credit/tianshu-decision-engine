@@ -48,6 +48,10 @@ npm run build
 
 ONNX Runtime 与 JPMML 的许可证不同；启用 `onnx-gpu` Maven profile 时还必须单独核对 CUDA、cuDNN 和运行环境许可。
 
+## Python 模型归档
+
+Python Runtime 使用 [py7zr 1.1.4](https://github.com/miurahr/py7zr/tree/v1.1.4)（LGPL-2.1-or-later）读取 7z 文件。发行镜像保留安装包中的许可声明，完整依赖及源码包地址见 [uv.lock](rule-engine-python/uv.lock)。
+
 ## Python 模型编辑器
 
 浏览器按需加载 [Ruff](https://github.com/astral-sh/ruff) 的 `@astral-sh/ruff-wasm-web` 格式化 Python 代码，使用 [Lezer Python](https://github.com/lezer-parser/python) 解析当前文件并提供代码提示。版本见前端锁文件。前端部署包附带 [Ruff 许可和第三方声明](rule-engine-web/public/licenses/ruff-wasm-web.txt)、[Lezer Python 许可](rule-engine-web/public/licenses/lezer-python-MIT.txt) 和 [Lezer 公共组件、解析运行时及高亮组件许可](rule-engine-web/public/licenses/lezer-MIT.txt)。

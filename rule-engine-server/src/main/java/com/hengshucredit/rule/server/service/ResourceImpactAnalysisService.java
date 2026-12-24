@@ -27,6 +27,30 @@ import java.util.UUID;
 /** 从资源引用关系评估配置变更影响，供审批或删除前核对。 */
 @Service
 public class ResourceImpactAnalysisService {
+    @Resource private com.hengshucredit.rule.server.mapper.RuleModelOutputFieldMapper modelOutputs;
+    @Resource private com.hengshucredit.rule.server.mapper.GovernedResourceVersionMapper modelHistory;
+
+    /** 既有规则可固定引用历史版本中已离开当前投影的输出字段。 */
+    private java.util.Set<Long> modelOutputIds(Long modelId) {
+        var ids = new java.util.LinkedHashSet<Long>();
+        if (modelOutputs!=null) {
+            var query = new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleModelOutputField>()
+                    .eq(com.hengshucredit.rule.model.entity.RuleModelOutputField::getModelId,modelId);
+            for (var field : modelOutputs.selectList(query)) ids.add(field.getId());
+        }
+        if (modelHistory!=null) {
+            var query = new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.GovernedResourceVersion>()
+                    .eq(com.hengshucredit.rule.model.entity.GovernedResourceVersion::getResourceType,"MODEL")
+                    .eq(com.hengshucredit.rule.model.entity.GovernedResourceVersion::getResourceId,modelId);
+            for (var version : modelHistory.selectList(query)) {
+                var fields = CanonicalJson.readModelSnapshot(version.getSnapshotJson()).get("outputFields");
+                if (fields instanceof List<?> values) for (var value : values)
+                    if (value instanceof Map<?,?> field && field.get("id")!=null) ids.add(Long.valueOf(field.get("id").toString()));
+            }
+        }
+        return ids;
+    }
+
     private static final int TOKEN_TTL_MINUTES = 10;
 
     @Resource
@@ -134,8 +158,9 @@ public class ResourceImpactAnalysisService {
         report.put("action", action);
         report.put("lineage", lineageService.graph(resourceType, resourceId, "DOWNSTREAM", null));
         if ("MODEL".equals(resourceType)) {
-            report.put("revisionReferences", modelRevisionReferences(resourceId));
-            report.put("frozenArtifactReferences", modelArtifactReferences(resourceId));
+            var outputs = modelOutputIds(resourceId);
+            report.put("revisionReferences", modelRevisionReferences(resourceId,outputs));
+            report.put("frozenArtifactReferences", modelArtifactReferences(resourceId,outputs));
         }
         return report;
     }
@@ -146,7 +171,7 @@ public class ResourceImpactAnalysisService {
      * @param modelId 模型主键
      * @return 模型修订引用列表
      */
-    private List<Map<String, Object>> modelRevisionReferences(Long modelId) {
+    private List<Map<String, Object>> modelRevisionReferences(Long modelId, java.util.Set<Long> outputs) {
         if (revisionMapper == null) {
             return List.of();
         }
@@ -167,8 +192,8 @@ public class ResourceImpactAnalysisService {
                 continue;
             }
             List<String> paths = OperandDependencyCollector.collectReferences(modelJson).stream()
-                    .filter(reference -> "MODEL".equalsIgnoreCase(reference.getRefType()))
-                    .filter(reference -> modelId.equals(reference.getRefId()))
+                    .filter(reference -> "MODEL".equalsIgnoreCase(reference.getRefType()) && modelId.equals(reference.getRefId())
+                            || "MODEL_OUTPUT".equalsIgnoreCase(reference.getRefType()) && outputs.contains(reference.getRefId()))
                     .map(OperandDependencyCollector.Reference::getPath)
                     .distinct()
                     .sorted()
@@ -192,14 +217,22 @@ public class ResourceImpactAnalysisService {
      * @param modelId 模型主键
      * @return 制品内冻结的模型依赖列表
      */
-    private List<Map<String, Object>> modelArtifactReferences(Long modelId) {
+    private List<Map<String, Object>> modelArtifactReferences(Long modelId, java.util.Set<Long> outputs) {
         if (artifactComponentMapper == null) {
             return List.of();
         }
         List<DecisionArtifactComponent> components = artifactComponentMapper.selectList(
                 new LambdaQueryWrapper<DecisionArtifactComponent>()
-                        .eq(DecisionArtifactComponent::getSourceType, "MODEL")
-                        .eq(DecisionArtifactComponent::getSourceId, modelId)
+                        .and(q -> {
+                            q.eq(DecisionArtifactComponent::getSourceType, "MODEL")
+                                    .eq(DecisionArtifactComponent::getSourceId,modelId)
+                                    .or(f -> f.eq(DecisionArtifactComponent::getSourceType,"RESOURCE_VERSION")
+                                            .eq(DecisionArtifactComponent::getSourceId,modelId)
+                                            .likeRight(DecisionArtifactComponent::getComponentId,"RESOURCE_VERSION:MODEL:"));
+                            if (!outputs.isEmpty()) q.or(f -> f.eq(DecisionArtifactComponent::getSourceType,"RESOURCE_VERSION")
+                                    .in(DecisionArtifactComponent::getSourceId,outputs)
+                                    .likeRight(DecisionArtifactComponent::getComponentId,"RESOURCE_VERSION:MODEL_OUTPUT:"));
+                        })
                         .orderByAsc(DecisionArtifactComponent::getArtifactId)
                         .orderByAsc(DecisionArtifactComponent::getComponentId));
         return components.stream()

@@ -23,6 +23,28 @@ public class LatestDependencyServiceTest {
         return service;
     }
 
+    @Test public void completedListOperationsAreNotRuntimeConsumers() {
+        var var1 = row("VARIABLE",21);
+        var rule = row("RULE",22);
+        var service = graph(Map.of("LIST_LIBRARY:8",List.of(row("LIST_RECORD_BATCH",17),var1),"VARIABLE:21",List.of(rule)));
+        assertEquals(List.of(var1,rule),service.orderedConsumers("LIST_LIBRARY",8L,null,true));
+    }
+
+    @Test public void replacementNeedsUniqueBusinessReferenceAndFileContract() {
+        var old = ResourceSnapshot.ofJson("""
+                {"outputFields":[{"id":7,"refType":"VARIABLE","varId":11,"fieldName":"score","fieldType":"DOUBLE"}]}
+                """);
+        String slot = """
+                {"refType":"VARIABLE","varId":11,"fieldName":"score","fieldType":"DOUBLE"}
+                """;
+        var selected=List.of(new DependencyVersionSelection("MODEL_OUTPUT",7L,"BUSINESS_VERSION",88L));
+        LatestDependencyService.checkReferencedFields("MODEL",old,ResourceSnapshot.ofJson("{\"outputFields\":["+slot+"]}"),selected);
+        for (var different : List.of(slot.replace("11","12"),slot.replace("score","other"),
+                slot.replace("DOUBLE","STRING"),slot.replace("VARIABLE","DATA_OBJECT"),slot+","+slot))
+            assertThrows(IllegalArgumentException.class,()->LatestDependencyService.checkReferencedFields("MODEL",old,
+                    ResourceSnapshot.ofJson("{\"outputFields\":["+different+"]}"),selected));
+    }
+
     @Test public void sameIdDifferentTypesAndConvergingPathsRefreshOnceInDependencyOrder() {
         var model = row("MODEL", 7);
         var rule = row("RULE", 7);

@@ -2,6 +2,8 @@
 
 平台进程处理认证、制品、环境、队列和截止时间。每个模型执行版本使用其冻结环境中的常驻 CPython 进程。Worker 通过私有 socketpair 交换长度受限的 JSON。标准输出和标准错误自解释器启动起走独立日志通道，容量统计保留字节数。部署启用的模型代码与私有 Wheel 均须经过审核。Linux 进程组和 Windows Job Object 用于清理阻塞任务及其子进程。
 
+模型包支持 .py、ZIP、7z 和 TAR 系列，原件默认上限 1 GiB。7z 由 Runtime 管理进程在独立子进程中解码到编号临时文件，模型自身的环境无需安装 py7zr。格式与部署要求见 [Python 模型包](../docs/python-model-packages.md)。
+
 ## 运行设备与内置环境
 
 在「模型管理 → Python 环境 → 构建环境」分别选择运行基座和内置环境。默认选 CPU 和轻量环境。

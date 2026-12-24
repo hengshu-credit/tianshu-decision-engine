@@ -3,6 +3,7 @@ import io
 import tarfile
 import zipfile
 
+import py7zr
 import pytest
 
 from tianshu_runtime.artifacts import ArtifactStore
@@ -82,3 +83,63 @@ def test_edit_uses_the_exact_staged_binary_retaining_previous_file(tmp_path):
     assert latest["files"][0] == version["files"][0]
     assert latest["files"][1]["sha256"] == sha
     assert (store.trees / version["treeDigest"] / "weights.bin").read_bytes() == b"\x00old"
+
+
+def seven_archive(entries, **options):
+    data = io.BytesIO()
+    with py7zr.SevenZipFile(data, "w", **options) as bundle:
+        for name, body in entries:
+            bundle.writestr(body, name)
+    return data.getvalue()
+
+
+@pytest.mark.parametrize("suffix,mode", [
+    ("7Z", None), ("tar", "w"), ("tar.gz", "w:gz"), ("tgz", "w:gz"),
+    ("tar.bz2", "w:bz2"), ("tbz2", "w:bz2"), ("tar.xz", "w:xz"), ("txz", "w:xz"),
+])
+def test_all_archive_formats_produce_identical_verified_tree(tmp_path, suffix, mode):
+    checked = []
+    store = ArtifactStore(tmp_path / "objects", tmp_path / "exchange", lambda path: checked.append(path.read_bytes()))
+    entries = [("root/main.py", b"value = 1"), ("root/assets/weights.bin", b"weights"), ("root/empty", b"")]
+    if mode:
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode=mode) as tar:
+            for name, body in entries:
+                file = tarfile.TarInfo(name)
+                file.size = len(body)
+                tar.addfile(file, io.BytesIO(body))
+        payload = data.getvalue()
+    else:
+        payload = seven_archive(entries)
+    actual = put(store, "model." + suffix, payload)
+    assert sorted(checked) == sorted(body for _, body in entries)
+    assert actual == put(store, "model.zip", archive(entries))
+
+
+@pytest.mark.parametrize("header", [True, False])
+def test_encrypted_seven_zip_is_rejected_before_publication(tmp_path, header):
+    store = ArtifactStore(tmp_path / "objects", tmp_path / "exchange", lambda _: pytest.fail("不应扫描加密内容"))
+    package = seven_archive([("main.py", b"pass")], password="test", header_encryption=header)
+    with pytest.raises(ValueError, match="加密"):
+        put(store, "model.7z", package)
+    assert not list(store.trees.iterdir())
+
+
+@pytest.mark.parametrize("limit,value", [("max_files", 1), ("max_file", 4), ("max_total", 8)])
+def test_seven_zip_rejects_excess_without_publishing(tmp_path, limit, value):
+    store = ArtifactStore(tmp_path / "objects", tmp_path / "exchange", lambda _: None)
+    assert store.max_archive == store.max_file == 1 << 30
+    setattr(store, limit, value)
+    with pytest.raises(ValueError, match="超限"):
+        put(store, "model.7z", seven_archive([("main.py", b"pass"), ("data.bin", b"12345")]))
+    assert not list(store.trees.iterdir())
+    assert not list(store.blobs.iterdir())
+
+
+def test_seven_zip_rejects_duplicate_paths_corrupt_data_and_unsafe_paths(tmp_path):
+    store = ArtifactStore(tmp_path / "objects", tmp_path / "exchange", lambda _: None)
+    for body in (seven_archive([("main.py", b"pass"), ("main.py", b"other")]),
+                 seven_archive([("a.py", b"pass"), ("A.py", b"other")]), b"not an archive"):
+        with pytest.raises(ValueError):
+            put(store, "model.7z", body)
+    assert not list(store.trees.iterdir())

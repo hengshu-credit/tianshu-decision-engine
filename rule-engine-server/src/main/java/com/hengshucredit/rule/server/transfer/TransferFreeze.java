@@ -27,6 +27,7 @@ import static com.hengshucredit.rule.server.transfer.TransferVersionReferences.p
 final class TransferFreeze {
     static final String META = "_transferVersion";
     @Resource private GovernedResourceMapper owners;
+    @Resource private com.hengshucredit.rule.server.governance.GovernanceResourceBootstrapService bootstrap;
     @Resource private GovernedResourceVersionMapper versions;
     @Resource private ConsoleResourceAccess access;
     @Resource private RuleVersionBindingService rules;
@@ -81,6 +82,15 @@ final class TransferFreeze {
         private final Set<TransferKey> reserved = new HashSet<>();
         private long handle = Long.MAX_VALUE;
         private final Set<String> localOutputs = new HashSet<>();
+        private final Set<String> declaredPins = new HashSet<>();
+
+        void markOriginalPins(Object config) {
+            declaredPins.clear();
+            for (var ref : TransferVersionReferences.scan(config))
+                if (!"LATEST".equals(ref.versionSource())) declaredPins.add(ref.path());
+        }
+
+        boolean wasFixed(Object path) { return declaredPins.contains(path); }
 
         void reserve(Collection<TransferKey> initial) { reserved.addAll(initial); }
         TransferKey original(TransferKey key) { return ownersByKey.getOrDefault(key,key); }
@@ -91,6 +101,8 @@ final class TransferFreeze {
                 access.requireExport(k.type().name(), k.id());
                 var row = owners.selectOne(new LambdaQueryWrapper<GovernedResource>()
                         .eq(GovernedResource::getResourceType,k.type().name()).eq(GovernedResource::getResourceId,k.id()));
+                if (row==null && k.type()==TransferResourceType.BILLING_CONFIG && bootstrap!=null)
+                    row = bootstrap.ensure(k.type().name(),k.id());
                 if (row == null || row.getEffectiveVersionId()==null)
                     throw new IllegalArgumentException("依赖没有已发布的生产版本：" + k.value());
                 return checked(k,versions.selectById(row.getEffectiveVersionId()));
@@ -310,7 +322,7 @@ final class TransferFreeze {
                 String field = entry.getKey();
                 Object value = entry.getValue();
                 if (TransferVersionReferences.script(field,map) && value instanceof String text && !text.isBlank())
-                    entry.setValue(script(text,map));
+                    entry.setValue(script(text,map,TransferJsonPath.child(path,field)));
                 else if (com.hengshucredit.rule.server.service.ExternalApiExecutionConfig.isRequestFieldDefault(field,path,map))
                     com.hengshucredit.rule.server.service.ExternalApiExecutionConfig.visitDefaultOperands(value,path+"/"+field,
                             TransferJsonPath::child,(at,operand) -> freeze(operand,field,at));
@@ -345,7 +357,7 @@ final class TransferFreeze {
             return "resourceVersionValue('"+type+"','"+id+"','BUSINESS_VERSION:"+version(type,id)+"','')";
         }
 
-        private String script(String text, Map<String,Object> model) {
+        private String script(String text, Map<String,Object> model, String scriptPath) {
             Map<String,Map<?,?>> refs = new HashMap<>();
             if (model.get("scriptVarRefs") instanceof List<?> list)
                 for (Object ref : list) if (ref instanceof Map<?,?> row && row.get("varId")!=null && row.get("refCode")!=null)
@@ -403,6 +415,17 @@ final class TransferFreeze {
                     return super.visitVarIdExpr(call);
                 }
             });
+            // 冻结前面一个引用会移动后续调用的语法树位置，按全部原始偏移同时重定位。
+            String prefix = scriptPath + "/@call:";
+            var fixed = declaredPins.stream().filter(pin -> pin.startsWith(prefix)).toList();
+            declaredPins.removeAll(fixed);
+            for (var pin : fixed) {
+                int start = Integer.parseInt(pin.substring(prefix.length()));
+                int shift = 0;
+                for (var e : edits.entrySet()) if (e.getKey()<start)
+                    shift += e.getValue().value().length() - (e.getValue().end()-e.getKey());
+                declaredPins.add(prefix+(start+shift));
+            }
             var out = new StringBuilder(text);
             edits.forEach((at,edit) -> out.replace(at,edit.end(),edit.value()));
             return out.toString();

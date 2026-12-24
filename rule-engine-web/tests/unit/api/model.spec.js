@@ -66,7 +66,7 @@ describe('model API', () => {
     await getModelVersionTestContext(id, 3)
     await executeModel(id, { age: 25 }, 72000, 3)
     await saveTestParams(id, '{"age":25}', 3)
-    expect(request).toHaveBeenNthCalledWith(1, { url: `/rule/model/version/${id}/3/test-context`, method: 'get' })
+    expect(request).toHaveBeenNthCalledWith(1, { url: `/rule/model/version/${id}/3/test-context`, method: 'get', timeout: 180000 })
     expect(request).toHaveBeenNthCalledWith(2, { url: `/rule/model/execute/${id}`, method: 'post', data: { age: 25 }, timeout: 72000, params: { version: 3 } })
     expect(request).toHaveBeenNthCalledWith(3, { url: `/rule/model/version/${id}/3/testParams`, method: 'post', data: { testParams: '{"age":25}' } })
   })
@@ -87,7 +87,7 @@ describe('model API', () => {
     await getModelDraftTestContext(modelId, draftId)
     await executeModelDraft(modelId, draftId, 'config', raw, 95000)
     await saveModelDraftTestParams(modelId, draftId, 'snapshot', raw)
-    expect(request).toHaveBeenNthCalledWith(1, { url: path + '/test-context', method: 'get' })
+    expect(request).toHaveBeenNthCalledWith(1, { url: path + '/test-context', method: 'get', timeout: 180000 })
     expect(request).toHaveBeenNthCalledWith(2, {
       url: path + '/execute', method: 'post', headers: { 'Content-Type': 'application/json' },
       data: raw, timeout: 95000, params: { configurationDigest: 'config' }

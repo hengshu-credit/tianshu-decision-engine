@@ -140,7 +140,7 @@ public class UploadSecurity {
         if (!configured()) {
             return new Result("PENDING", "安全检测服务未配置，请在 server 的生效配置中设置 UPLOAD_ANTIVIRUS_HOST，并重建 server 容器使配置生效");
         }
-        int timeout = Math.max(1000, Math.min(properties.getAntivirusTimeoutMs(), 30000));
+        int timeout = Math.max(1000, Math.min(properties.getAntivirusTimeoutMs(), 600000));
         Socket socket = new Socket();
         var deadline = deadlines.schedule(() -> {
             try { socket.close(); } catch (IOException ignored) { }
@@ -150,7 +150,7 @@ public class UploadSecurity {
             socket.setSoTimeout(timeout);
             var output = new DataOutputStream(socket.getOutputStream());
             output.write("zINSTREAM\0".getBytes(StandardCharsets.US_ASCII));
-            byte[] buffer = new byte[8192];
+            byte[] buffer = new byte[65536];
             for (int count; (count = content.read(buffer)) != -1;) {
                 if (count == 0) continue;
                 output.writeInt(count); output.write(buffer, 0, count);

@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.model;
 
+import org.apache.commons.compress.archivers.sevenz.SevenZFile;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream;
 
@@ -13,6 +14,8 @@ import java.util.Locale;
  */
 public final class ModelFileFormat {
     public static final String PYTHON = "PYTHON_PACKAGE";
+    public static final long PYTHON_MAX_BYTES = 1L << 30;
+    public static final String PYTHON_SIZE_PROPERTY = "${rule-engine.model.python-max-file-size-bytes:1073741824}";
     /**
      * 限制实例化，统一判断模型上传格式和 Python 文件容器。
      */
@@ -29,7 +32,9 @@ public final class ModelFileFormat {
         if (lower.endsWith(".onnx")) return "ONNX";
         if (lower.endsWith(".pmml")) return "PMML";
         if (lower.endsWith(".py") || lower.endsWith(".zip") || lower.endsWith(".tar")
-                || lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return PYTHON;
+                || lower.endsWith(".tar.gz") || lower.endsWith(".tgz") || lower.endsWith(".7z")
+                || lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2")
+                || lower.endsWith(".tar.xz") || lower.endsWith(".txz")) return PYTHON;
         throw new IllegalArgumentException("不支持的模型文件格式，请选择 ONNX、PMML、Python 源文件或 Python 模型归档");
     }
 
@@ -48,10 +53,18 @@ public final class ModelFileFormat {
             } catch (CharacterCodingException error) { valid = false; }
         } else if (lower.endsWith(".zip")) {
             valid = ZipArchiveInputStream.matches(bytes, bytes.length);
+        } else if (lower.endsWith(".7z")) {
+            valid = SevenZFile.matches(bytes, bytes.length);
+        } else if (lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2")) {
+            valid = bytes.length >= 4 && bytes[0] == 'B' && bytes[1] == 'Z' && bytes[2] == 'h'
+                    && bytes[3] >= '1' && bytes[3] <= '9';
+        } else if (lower.endsWith(".tar.xz") || lower.endsWith(".txz")) {
+            valid = bytes.length >= 6 && bytes[0] == (byte) 0xfd && bytes[1] == '7' && bytes[2] == 'z'
+                    && bytes[3] == 'X' && bytes[4] == 'Z' && bytes[5] == 0;
         } else if (lower.endsWith(".tar")) {
             valid = TarArchiveInputStream.matches(bytes, bytes.length);
         } else {
-            valid = bytes.length >= 10 && bytes[0] == (byte) 0x1f && bytes[1] == (byte) 0x8b && bytes[2] == 8;
+            valid = (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) && bytes.length >= 10 && bytes[0] == (byte) 0x1f && bytes[1] == (byte) 0x8b && bytes[2] == 8;
         }
         if (!valid) throw new IllegalArgumentException("Python 模型文件内容与文件格式不一致");
     }

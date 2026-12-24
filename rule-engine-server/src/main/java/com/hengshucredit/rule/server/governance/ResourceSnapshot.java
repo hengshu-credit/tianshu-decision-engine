@@ -48,7 +48,7 @@ public record ResourceSnapshot(String snapshotJson,
      * @param right 变更后的快照
      * @return 有效配置与凭据内容一致时为 true
      */
-    static boolean sameConfiguration(String type, ResourceSnapshot left, ResourceSnapshot right) {
+    public static boolean sameConfiguration(String type, ResourceSnapshot left, ResourceSnapshot right) {
         if (!Objects.equals(left.secretDigest(), right.secretDigest())) return false;
         Map<String, Object> a = businessFields(type, left);
         Map<String, Object> b = businessFields(type, right);

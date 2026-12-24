@@ -201,7 +201,13 @@ export function buildResourcePreview(snapshot, resourceType) {
     for (const [key, raw] of Object.entries(configuration)) {
       if (technical.has(key)) continue
       if (resourceType === 'RULE' && (key === 'content' || key === 'modelJson')) continue
-      const decoded = decode(tokenAuthConfig(resourceType, value, key) ? 'modelJson' : key, raw)
+      let decoded = decode(tokenAuthConfig(resourceType, value, key) ? 'modelJson' : key, raw)
+      // 规则输入输出的关联行重新落库会分配新主键。只剔除该层的存储信息，保留 varId、refType 和嵌套业务值。
+      if (resourceType === 'RULE' && ['inputFieldsJson', 'outputFieldsJson'].includes(key) && Array.isArray(decoded)) {
+        decoded = decoded.map(field => field && typeof field === 'object' && !Array.isArray(field)
+          ? Object.fromEntries(Object.entries(field).filter(([name]) => !['id', 'definitionId', 'createTime', 'updateTime'].includes(name)))
+          : field)
+      }
       const item = node(key, decoded)
       if (resourceType === 'MODEL' && key === 'modelType') item.text = modelTypeLabel(raw, value.modelFormat)
       if (resourceType === 'BILLING_POLICY') {

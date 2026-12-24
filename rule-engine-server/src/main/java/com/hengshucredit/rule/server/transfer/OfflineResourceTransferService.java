@@ -89,7 +89,7 @@ public class OfflineResourceTransferService {
      * @param requests 导出起点及其版本选择
      * @return 离线迁移包 ZIP 字节
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public byte[] export(List<TransferRootRequest> requests) {
         return export(requests, true);
     }
@@ -101,7 +101,7 @@ public class OfflineResourceTransferService {
      * @param includeDependencies 是否递归包含上游配置
      * @return 可下载的迁移包字节
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public byte[] export(List<TransferRootRequest> requests, boolean includeDependencies) {
         return exportPackage(requests, includeDependencies).bytes();
     }
@@ -120,7 +120,7 @@ public class OfflineResourceTransferService {
      * @param request 导出起点、依赖和文件选项
      * @return 资源清单与归档字节
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public ExportedPackage exportPackage(TransferExportRequest request) {
         if (!request.includeSftpFiles()) return exportPackage(request.roots(), request.recursive());
         var out = new java.io.ByteArrayOutputStream();
@@ -157,7 +157,7 @@ public class OfflineResourceTransferService {
      * @param includeDependencies 是否递归包含上游配置
      * @return 逻辑清单及编码后的归档内容
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public ExportedPackage exportPackage(List<TransferRootRequest> requests, boolean includeDependencies) {
         return exportPackage(requests, includeDependencies, TransferProgress.NONE);
     }
@@ -185,7 +185,7 @@ public class OfflineResourceTransferService {
      * @return 实际写出的资源清单
      * @throws java.io.IOException 归档写入失败
      */
-    @Transactional(readOnly = true)
+    @Transactional
     TransferBundle exportTo(List<TransferRootRequest> requests, boolean includeDependencies,
                             TransferProgress progress, java.io.OutputStream sink) throws java.io.IOException {
         var prepared = prepareExport(requests, includeDependencies, progress);
@@ -305,14 +305,15 @@ public class OfflineResourceTransferService {
             if (key.type() == TransferResourceType.MODEL && configuration.get("modelContent") instanceof String content
                     && ModelFileStore.isReference(content)) {
                 Long owner = configuration.get("projectId") == null ? 0L : Long.valueOf(configuration.get("projectId").toString());
+                if (configuration.get("modelFileSize") instanceof Number size && modelFiles.requiresArchiveReference(size.longValue())
+                        && TransferPythonModel.applies(configuration))
+                    throw new IllegalArgumentException("Python 模型原件超过离线制品可嵌入的大小上限，无法随包导出");
                 configuration.put("modelContent", java.util.Base64.getEncoder().encodeToString(modelFiles.model(owner,
                         String.valueOf(configuration.get("modelFileName")), content, (String) configuration.get("modelDigest"))));
             }
             List<TransferBundle.Reference> references = new ArrayList<>();
-            Set<String> explicit = new LinkedHashSet<>();
             if (graph!=null) {
-                for (var original : TransferVersionReferences.scan(configuration))
-                    if (!"LATEST".equals(original.versionSource())) explicit.add(original.path());
+                graph.markOriginalPins(configuration);
                 boolean fixed = !packed.equals(key) || selection!=null && "FIXED".equals(selection.versionMode());
                 graph.stamp(packed,configuration,fixed);
                 graph.freeze(configuration,key.type().name(),"");
@@ -321,7 +322,7 @@ public class OfflineResourceTransferService {
             Set<String> versionPaths = new LinkedHashSet<>(); fixedVersions.forEach(value -> versionPaths.addAll(value.ownedPaths()));
             List<Map<String, Object>> versionReferences = fixedVersions.isEmpty() ? List.of() : versionTransfers.describe(configuration);
             if (graph!=null) for (var ref : versionReferences) {
-                ref.put("originalVersionMode",explicit.contains(ref.get("path")) ? "FIXED" : "LATEST");
+                ref.put("originalVersionMode",graph.wasFixed(ref.get("path")) ? "FIXED" : "LATEST");
                 graph.enqueue(ref,queue,includeDependencies);
             }
             for (ResourceDependencyRef dependency : adapter.collectDependencies(snapshot)) {

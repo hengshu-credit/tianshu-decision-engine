@@ -102,7 +102,9 @@ public interface RuleExecutionPersistenceOutboxMapper extends BaseMapper<RuleExe
             + "SET log_pending = #{logPending}, billing_pending = #{billingPending}, "
             + "log_json = #{logJson}, definition_json = #{definitionJson}, billing_snapshot_json = #{billingSnapshotJson}, "
             + "delivery_status = #{deliveryStatus}, retry_count = #{retryCount}, "
-            + "next_retry_time = #{nextRetryTime}, last_error = #{lastError}, "
+            // 到期判断和租约均使用数据库时钟，重试间隔不能因应用、数据库时区差异而偏移。
+            + "next_retry_time = CASE WHEN #{nextRetryTime} IS NULL THEN NULL ELSE "
+            + "TIMESTAMPADD(SECOND, CAST(POWER(2, LEAST(8, #{retryCount})) AS SIGNED), CURRENT_TIMESTAMP) END, last_error = #{lastError}, "
             + "delivered_time = #{deliveredTime}, claim_token = NULL, lease_until = NULL, "
             + "update_time = CURRENT_TIMESTAMP "
             + "WHERE id = #{id} AND delivery_status = 'PROCESSING' "

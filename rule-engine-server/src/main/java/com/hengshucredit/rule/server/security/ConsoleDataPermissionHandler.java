@@ -700,19 +700,25 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         String snapshot = "COALESCE(" + draft + "," + submitted + ")";
         String json = "CASE WHEN JSON_VALID(" + snapshot + ") THEN " + snapshot + " ELSE '{}' END";
         String kind = "JSON_UNQUOTE(JSON_EXTRACT(" + json + ",'$.kind'))";
-        String auth = "CAST(JSON_UNQUOTE(JSON_EXTRACT(" + json + ",'$.authId')) AS DECIMAL(20,0))";
+        String auth = billingAuthId(json);
         String pending = scopedPermission(scope, project, "billing:view")
                 + mutationPermission(scope, project, "billing", true)
                 + " AND " + billingKind(scope, kind, project, auth);
         // 申请详情同时含草稿和已提交快照，禁止通过改换类型或借用另一条可见配置的 ID 打开敏感申请。
         String frozen = "CASE WHEN JSON_VALID(" + submitted + ") THEN " + submitted + " ELSE '{}' END";
         String submittedKind = "JSON_UNQUOTE(JSON_EXTRACT(" + frozen + ",'$.kind'))";
-        String submittedAuth = "CAST(JSON_UNQUOTE(JSON_EXTRACT(" + frozen + ",'$.authId')) AS DECIMAL(20,0))";
+        String submittedAuth = billingAuthId(frozen);
         String consistent = "(" + draft + " IS NULL OR " + submitted + " IS NULL OR (" + submittedKind + "=" + kind
                 + " AND (" + kind + " NOT IN ('ACCOUNT','FUND') OR " + auth + "=" + submittedAuth + ")))";
         existing += " AND (" + snapshot + " IS NULL OR (" + policy + ".kind=" + kind
                 + " AND (" + policy + ".kind NOT IN ('ACCOUNT','FUND') OR " + policy + ".auth_id=" + auth + ")))";
         return "(" + consistent + " AND (EXISTS (" + existing + ") OR (" + id + "=0 AND " + a + ".action='CREATE' AND " + pending + ")))";
+    }
+
+    /** JSON null 或非数字身份不可转成 0，也不能匹配账户或资金申请。 */
+    private static String billingAuthId(String json) {
+        String value = "JSON_UNQUOTE(JSON_EXTRACT(" + json + ",'$.authId'))";
+        return "CAST(CASE WHEN " + value + " REGEXP '^[1-9][0-9]{0,18}$' THEN " + value + " ELSE NULL END AS DECIMAL(20,0))";
     }
 
     /**

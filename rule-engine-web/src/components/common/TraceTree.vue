@@ -2123,6 +2123,10 @@ export default {
     },
     _traceNodeValue: function (node) {
       if (!node) return undefined
+      if (node.type === 'FIELD' && node.evaluated === false && node.value == null && node.children?.length === 1) {
+        const parent = this._traceNodeValue(node.children[0])
+        if (parent != null && typeof parent === 'object' && Object.hasOwn(parent, node.token)) return parent[node.token]
+      }
       if (node.value !== undefined) return node.value
       return node.type === 'VARIABLE' ? this.getInputValue(node.token) : undefined
     },

@@ -60,12 +60,44 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
         }
         try {
             return CompileResult.ok(wrapResultIfNeeded(
-                    inlineConstants(script,
+                    inlineConstants(resolveManagedCalls(script,varContext),
                             model == null ? null : model.getJSONArray("scriptVarRefs"),
                             varContext)), "QLEXPRESS");
         } catch (IllegalArgumentException e) {
             return CompileResult.fail(e.getMessage());
         }
+    }
+
+    /** 通过稳定 ID 解析受管脚本函数。原生调用保留 ID，由执行上下文绑定。 */
+    private static String resolveManagedCalls(String script, VarContext context) {
+        if (context == null || !script.contains("invokeFunctionById")) return script;
+        var text = new StringBuilder(script);
+        record Edit(int start,int end,String code) {}
+        var edits = new ArrayList<Edit>();
+        var tree = QLExpressEngineFactory.getInstance().parseToSyntaxTree(script);
+        tree.accept(new QLParserBaseVisitor<Void>() {
+            @Override public Void visitVarIdExpr(QLParser.VarIdExprContext call) {
+                if ("invokeFunctionById".equals(call.varId().getText()) && call.argumentList()!=null) {
+                    var args=call.argumentList().expression();
+                    String token=args.get(0).getText();
+                    if (!token.matches("['\"][1-9][0-9]*['\"]"))
+                        throw new IllegalArgumentException("受管函数调用需要静态 ID");
+                    Long id=Long.valueOf(token.substring(1,token.length()-1));
+                    String name=context.resolveFunction(id,args.size()-1);
+                    if (!context.usesNativeFunctionId(id)) {
+                        com.hengshucredit.rule.core.function.FunctionScriptContract.requireIdentifier(name);
+                        int end=args.size()>1 ? args.get(1).getStart().getStartIndex() : call.getStop().getStartIndex();
+                        edits.add(new Edit(call.getStart().getStartIndex(),end,name+"("));
+                    }
+                }
+                return super.visitVarIdExpr(call);
+            }
+        });
+        for (int i=edits.size()-1; i>=0; i--) {
+            var edit=edits.get(i);
+            text.replace(edit.start(),edit.end(),edit.code());
+        }
+        return text.toString();
     }
 
     /**

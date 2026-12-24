@@ -147,15 +147,15 @@ public class ResourceVersionService {
                 }
             } else if ("VARIABLE".equals(call.refType())) {
                 RuleVariable variable = payload.toJavaObject(RuleVariable.class);
-                if ("INPUT".equals(variable.getVarSource())) addInput(inputs, first(variable.getScriptName(), variable.getVarCode()), variable.getVarLabel(), variable.getVarType());
+                if ("INPUT".equals(variable.getVarSource())) addInput(inputs, first(variable.getScriptName(), variable.getVarCode()), variable.getVarLabel(), variable.getVarType(),call.refType(),call.refId());
                 else if (!"CONSTANT".equals(variable.getVarSource())) {
                     for (String path : variableResolver.versionDependencies(variable, projectId)) addInput(inputs, path, path, "OBJECT");
                 }
             } else if ("DATA_OBJECT_ROOT".equals(call.refType()) && !Set.of("API", "DB", "DATABASE").contains(first(payload.getString("sourceType"), "INPUT"))) {
-                addInput(inputs, first(payload.getString("scriptName"), payload.getString("objectCode")), payload.getString("objectLabel"), "OBJECT");
+                addInput(inputs, first(payload.getString("scriptName"), payload.getString("objectCode")), payload.getString("objectLabel"), "OBJECT",call.refType(),call.refId());
             } else if ("DATA_OBJECT".equals(call.refType()) && !Set.of("API", "DB", "DATABASE").contains(first(payload.getString("sourceType"), "INPUT"))) {
                 RuleDataObjectField field = payload.getJSONArray("fields").toJavaList(RuleDataObjectField.class).stream().filter(item -> call.refId().equals(item.getId())).findFirst().orElseThrow();
-                addInput(inputs, objectPath(payload, field), field.getVarLabel(), field.getVarType());
+                addInput(inputs, objectPath(payload, field), field.getVarLabel(), field.getVarType(),call.refType(),call.refId());
             }
         }
         return new ArrayList<>(inputs.values());

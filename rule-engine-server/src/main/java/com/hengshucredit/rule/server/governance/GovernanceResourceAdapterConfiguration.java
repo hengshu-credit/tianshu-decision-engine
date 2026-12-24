@@ -463,7 +463,8 @@ public class GovernanceResourceAdapterConfiguration {
                 for (var field : table.getFieldList()) {
                     if (entity instanceof RuleModel && "modelContent".equals(field.getProperty()) && bean.getPropertyValue("modelContent") == null) continue;
                     if (!Set.of("createTime", "updateTime", "accessToken", "builtIn", "systemConstant").contains(field.getProperty()))
-                        update.set(field.getColumn(), bean.getPropertyValue(field.getProperty()));
+                        // Wrapper 参数必须沿用实体字段的映射，密文列不可退化为普通字符串写入。
+                        update.set(field.getColumn(), bean.getPropertyValue(field.getProperty()), field.getMapping());
                 }
                 if (mapper.update(null, update) != 1) throw new IllegalStateException("生产版本投影恢复失败");
             }

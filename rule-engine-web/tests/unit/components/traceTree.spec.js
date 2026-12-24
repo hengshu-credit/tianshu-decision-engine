@@ -1247,3 +1247,14 @@ describe('TraceTree', () => {
     expect(nested.children.map(child => child.result)).toEqual([null, null])
   })
 })
+
+test('函数调用读取子字段时使用同一追踪中的父对象值，保留显式空值', () => {
+  const wrapper = mountTraceTree({ trace: [] })
+  const age = { type: 'FIELD', evaluated: false, token: 'age', children: [
+    { type: 'VARIABLE', token: 'MatObj', evaluated: true, value: { age: 21 } }
+  ] }
+  expect(wrapper.vm._buildFuncArgs({ children: [age] })[0].value).toBe('21')
+  expect(wrapper.vm._traceNodeValue({ ...age, value: null, evaluated: true })).toBeNull()
+  expect(wrapper.vm._traceNodeValue({ ...age, token: 'toString' })).toBeUndefined()
+  wrapper.unmount()
+})

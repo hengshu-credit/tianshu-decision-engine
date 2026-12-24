@@ -314,10 +314,17 @@ public class ModelExternalBindings {
         if (!identical) {
             // 审批保留提交表示，而 MySQL JSON 列会重排对象键并规范空白。
             // 分别验真两份快照，再比对全部实际配置（含恢复后的凭据），不能只凭版本行 ID 放行。
-            require(API.equals(type) && Set.of("UPDATE", "RESTORE").contains(approval.getAction()), "外数审批配置与生效版本不一致");
+            require((API.equals(type) || SOURCE.equals(type)) && ("UPDATE".equals(approval.getAction()) || "RESTORE".equals(approval.getAction())), "外数审批配置与生效版本不一致");
             verifySecrets(approval.getSecretPayloadCiphertext(), approval.getSecretDigest(), JSON.parseObject(approval.getSubmittedSnapshotJson()));
             var submitted = secrets.restore(new ResourceSnapshot(approval.getSubmittedSnapshotJson(),
                     version.getEffectiveStatus(), approval.getSecretPayloadCiphertext(), approval.getSecretDigest()));
+            if (SOURCE.equals(type)) {
+                var source = new JSONObject(submitted);
+                require(project == projectId(source.getLong("projectId")) && Long.valueOf(id).equals(source.getLong("id")),
+                        "外数数据源提交快照归属不匹配");
+                submitted.remove("projectName");
+                effective.remove("projectName");
+            }
             var left = comparableApi(submitted, project);
             var right = comparableApi(effective, project);
             if (!left.equals(right)) {
@@ -357,7 +364,7 @@ public class ModelExternalBindings {
                 normalized.put(key, new java.math.BigDecimal(number.toString()).stripTrailingZeros());
             }
         }
-        for (String key : List.of("executionConfig", "authApiConfig", "headerConfig", "asyncCallbackConfig",
+        for (String key : List.of("executionConfig", "authConfig", "authApiConfig", "headerConfig", "asyncCallbackConfig",
                 "billingCondition", "payloadCaptureConfig", "successCondition", "retryCondition", "exceptionCondition",
                 "tokenFailureCondition", "cacheKeyConfig", "requestMapping", "responseMapping", "queryConfig",
                 "asyncPollConfig", "testSampleParams", "fallbackValue")) {

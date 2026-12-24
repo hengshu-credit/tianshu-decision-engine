@@ -79,6 +79,8 @@ public final class OperandDependencyCollector {
         Set<String> codes = new LinkedHashSet<>();
         if (refType == null || refType.trim().isEmpty()) return codes;
         for (Reference reference : collectReferences(root)) {
+            // 固定取值由版本解析器执行。脚本选择器映射只是编辑元数据，实际普通读取由语法树提取。
+            if (reference.getVersionId()!=null || reference.getPath().contains(".scriptVarRefs[")) continue;
             if (refType.equalsIgnoreCase(reference.getRefType())
                     && reference.getDisplayCode() != null
                     && !reference.getDisplayCode().trim().isEmpty()) {
@@ -216,6 +218,11 @@ public final class OperandDependencyCollector {
                  */
                 @Override public Void visitVarIdExpr(com.alibaba.qlexpress4.aparser.QLParser.VarIdExprContext call) {
                     String name = call.varId().getText();
+                    if ("invokeFunctionById".equals(name) && call.argumentList()!=null) {
+                        var args=call.argumentList().expression();
+                        Long id=args.isEmpty()?null:literalId(args.get(0).getText());
+                        if(id!=null) result.add(new Reference("FUNCTION",id,null,path));
+                    }
                     boolean fixed = "executeRuleVersionById".equals(name) || "executeRuleVersionFieldById".equals(name);
                     if ((fixed || "executeRuleById".equals(name) || "executeRuleFieldById".equals(name)) && call.argumentList() != null) {
                         var args = call.argumentList().expression();

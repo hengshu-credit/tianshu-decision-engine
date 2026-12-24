@@ -103,7 +103,7 @@ public class RuleExecutionPersistenceOutboxService {
         event.setBillingSnapshotJson(entry.billingSnapshotJson());
         event.setSuccess(entry.success() ? 1 : 0);
         event.setCostTimeMs(entry.costTimeMs());
-        event.setErrorMessage(entry.errorMessage());
+        event.setErrorMessage(RuleExecutionLogService.limitError(entry.errorMessage(),2048));
         event.setProjectId(entry.projectId());
         event.setProjectCode(entry.projectCode());
         event.setAuthId(entry.authId());
@@ -356,7 +356,7 @@ public class RuleExecutionPersistenceOutboxService {
         } else {
             int retry = (event.getRetryCount() == null ? 0 : event.getRetryCount()) + 1;
             event.setRetryCount(retry);
-            event.setLastError(failure == null ? "恢复事件仍有待处理项" : failure);
+            event.setLastError(failure == null ? "恢复事件仍有待处理项" : RuleExecutionLogService.limitError(failure,2048));
             if (retry >= Math.max(1, maxRetries)) {
                 event.setDeliveryStatus("DEAD_LETTER");
                 event.setNextRetryTime(null);

@@ -35,6 +35,16 @@ public class TransferProjectSetTest {
         zip.closeEntry();
     }
 
+    @Test public void onlyConfigurationCanBeMovedEvenInLegacyProjectSets() {
+        String digest="b".repeat(64);
+        assertTrue(new TransferProjectSetService.Member("A",digest,null,true).records().isEmpty());
+        for (boolean published : List.of(false,true)) {
+            var rejected=assertThrows(IllegalArgumentException.class,()->new TransferProjectSetService.Member(
+                    "A",digest,List.of(Map.of("libraryKey","LIST_LIBRARY:3","itemContent","test")),published));
+            assertTrue(rejected.getMessage().contains("名单库配置"));
+        }
+    }
+
     @Test public void checksMemberDigestAndPreviewIdentityBeforeUsingAnyService() throws Exception {
         byte[] member = {1,2,3};
         var service = new TransferProjectSetService(null, null, null, null);

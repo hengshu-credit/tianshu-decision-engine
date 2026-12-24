@@ -177,12 +177,22 @@ public class RuleDependencyClosureService {
                 || model.getInputFields() == null || model.getOutputFields() == null) {
             throw new IllegalArgumentException("模型版本必须包含实际落库的模型与输入输出字段");
         }
-        byte[] bytes = ModelFileStore.bytes(modelFiles, model.getProjectId(), model.getModelFileName(), model.getModelFormat(), model.getModelContent(), model.getModelDigest());
-        String digest = Sha256Digests.bytes(bytes);
-        if (validDigest(model.getModelDigest()) && !digest.equals(model.getModelDigest())) {
-            throw new IllegalArgumentException("模型文件与保存摘要不一致");
+        boolean reference = modelFiles != null && modelFiles.requiresArchiveReference(model.getModelFileSize())
+                && com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat());
+        byte[] bytes;
+        if (reference) {
+            String ref = modelFiles.pythonReference(model.getProjectId(), model.getModelFileName(), model.getModelDigest());
+            if (!ref.equals(model.getModelContent())) throw new IllegalArgumentException("Python 模型原件归属或摘要不一致");
+            modelFiles.verifyPythonReference(model.getProjectId(), ref, model.getModelDigest());
+            bytes = model.getModelDigest().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        } else {
+            bytes = ModelFileStore.bytes(modelFiles, model.getProjectId(), model.getModelFileName(),
+                    model.getModelFormat(), model.getModelContent(), model.getModelDigest());
+            String digest = Sha256Digests.bytes(bytes);
+            if (validDigest(model.getModelDigest()) && !digest.equals(model.getModelDigest()))
+                throw new IllegalArgumentException("模型文件与保存摘要不一致");
+            model.setModelDigest(digest);
         }
-        model.setModelDigest(digest);
         Map<String, Object> root = CanonicalJson.readMap(CanonicalJson.write(model));
         root.remove("modelContent");
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -193,7 +203,8 @@ public class RuleDependencyClosureService {
         String componentId = "MODEL:" + model.getId() + ":" + model.getCurrentVersion();
         dependencies.put(componentId, new ArtifactDependency(componentId, "MODEL", model.getId(), model.getCurrentVersion(),
                 "models/" + model.getId() + "/" + model.getCurrentVersion() + "." + model.getModelFormat().toLowerCase(Locale.ROOT),
-                "application/octet-stream", "EMBEDDED", digest, bytes, metadata));
+                "application/octet-stream", reference ? PythonArtifactModels.ARCHIVE_REFERENCE : "EMBEDDED",
+                reference ? Sha256Digests.bytes(bytes) : model.getModelDigest(), bytes, metadata));
         try {
         for (RuleModelInputField field : model.getInputFields()) {
             if (field.getStatus() != null && field.getStatus() == 0) continue;

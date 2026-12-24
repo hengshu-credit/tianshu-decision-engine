@@ -62,7 +62,8 @@ public class RuntimeCompatibilityService {
             if (python != null) {
                 try {
                     if (modelService == null) throw new IllegalArgumentException("目标环境未配置 Python Runtime");
-                    if ("MODEL".equals(resourceType) && !component.digest().equals(python.getModelDigest()))
+                    if (PythonArtifactModels.isArchiveReference(component)) PythonArtifactModels.requireArchiveIdentity(component, python);
+                    else if ("MODEL".equals(resourceType) && !component.digest().equals(python.getModelDigest()))
                         throw new IllegalArgumentException("Python 模型组件与已检查的文件摘要不一致");
                     modelService.verifyPythonBinding(python);
                     modelService.verifyPythonReady(python);

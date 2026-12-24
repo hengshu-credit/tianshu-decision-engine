@@ -194,7 +194,7 @@ public final class EngineSftpServer {
                 checkFileRate(session);
             }
             /**
-             * 写入前检查速率与目标结束位置，追加模式使用文件实际大小。服务和普通账户分别限制为 512 和 256 MiB。
+             * 写入前检查速率与目标结束位置，追加模式使用文件实际大小。个人收件区与受管原件均允许写入完整的 1 GiB 模型包。
              *
              * @param session 发起本次请求的SSH会话
              * @param handle 文件句柄标识
@@ -209,7 +209,7 @@ public final class EngineSftpServer {
                                           byte[] bytes, int start, int length) throws IOException {
                 checkFileRate(session);
                 long position = file.isOpenAppend() ? file.getFileChannel().size() : offset;
-                long limit = Boolean.TRUE.equals(session.getAttribute(SERVICE)) ? 512L << 20 : 256L << 20;
+                long limit = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON_MAX_BYTES;
                 if (position < 0 || position > limit - length) throw new IOException("文件超过单文件大小限制");
             }
         });

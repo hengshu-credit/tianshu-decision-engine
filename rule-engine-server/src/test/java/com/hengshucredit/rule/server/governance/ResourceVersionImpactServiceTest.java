@@ -68,6 +68,20 @@ public class ResourceVersionImpactServiceTest {
         assertEquals(1,fixture.service.analyze(target,List.of(target)).size());
     }
 
+    @Test public void governanceAndNativeSnapshotsReportEachConsumerLineOnce() {
+        var head=version("VARIABLE",7L,81L,1,1,"{\"id\":7}");
+        var fixture=new Fixture();
+        var row=new HashMap<>(source("RULE",20L,fixed("VARIABLE",7,81,"BUSINESS_VERSION")));
+        row.put("businessVersion",2);
+        fixture.governed.add(row);
+        fixture.nativeRows.add(new HashMap<>(row));
+        assertEquals(1,fixture.service.analyze(head,List.of(head)).size());
+        var next=new HashMap<>(row);
+        next.put("businessVersion",3);
+        fixture.nativeRows.add(next);
+        assertEquals(2,fixture.service.analyze(head,List.of(head)).size());
+    }
+
     @Test public void ruleBindingsDoNotCollideWithGovernanceRevisionIds() {
         var target = version("RULE",7L,81L,1,1,"{\"id\":7}");
         target.setLegacySourceType("RULE_VERSION"); target.setLegacySourceId(81L);

@@ -237,7 +237,10 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
             node.put("type", graphType(key.type().name()));
             node.put("label", resource.configuration().getOrDefault(key.type().codeField, resource.key()));
             node.put("code", resource.configuration().get(key.type().codeField));
-            node.put("refId", key.id());
+            // 多个业务版本共用真实主键，包内别名只用于标识独立节点。
+            Object owner = resource.configuration().get("_transferVersion") instanceof Map<?,?> version
+                    ? version.get("resourceId") : key.id();
+            node.put("refId",owner);
             nodes.add(node);
             for (TransferBundle.Reference reference : resource.references()) {
                 if (!selected.contains(reference.targetKey())) continue;
@@ -348,7 +351,8 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
                 var nodes = graph == null ? null : graph.getJSONArray("nodes");
                 if (nodes != null) for (int i = 0; i < nodes.size(); i++) {
                     var key = com.hengshucredit.rule.server.transfer.TransferKey.parse(nodes.getJSONObject(i).getString("id"));
-                    refs.add(key.type().name() + ":" + ("IMPORT".equals(log.getOperationType()) ? 0 : key.id()));
+                    Long owner = nodes.getJSONObject(i).getLong("refId");
+                    refs.add(key.type().name() + ":" + ("IMPORT".equals(log.getOperationType()) ? 0 : owner==null ? key.id() : owner));
                 }
                 if (refs.isEmpty() && log.getRootsJson() != null) for (String root : JSON.parseArray(log.getRootsJson(), String.class)) {
                     var key = com.hengshucredit.rule.server.transfer.TransferKey.parse(root);

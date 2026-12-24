@@ -322,6 +322,8 @@ public class RuleFieldAnalyzer {
         Map<String, Map<String, Object>> varMetaMap = buildVarMetaMap(projectId);
         List<RuleDefinitionInputField> preparedInputFields =
                 expandStableScriptInputFields(scriptFields.getInputFields(), varMetaMap);
+        // 固定版本读取消除了脚本中的直接变量表达式，仍需要从绑定快照还原业务输入。
+        if (resourceVersions != null) mergeVersionInputs(preparedInputFields,resourceVersions.inputs(parseObject(modelJson),projectId));
         List<RuleDefinitionOutputField> preparedOutputFields =
                 deduplicateOutputFields(new ArrayList<>(scriptFields.getOutputFields()));
         Map<String, RuleDefinitionInputField> existingInputFieldMap = definitionId == null

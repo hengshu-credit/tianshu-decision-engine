@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service.python;
 
+import com.hengshucredit.rule.server.model.ModelFileFormat;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.hengshucredit.rule.model.ApiResponse;
@@ -40,7 +41,7 @@ public class PythonPackageController {
     @Resource private ConsoleOperatorResolver operator;
     @Resource private EngineSftpFiles sftp;
     @Resource private PythonUploadStore uploads;
-    @Value("${rule-engine.model.max-file-size-bytes:268435456}") private long maxBytes;
+    @Value(ModelFileFormat.PYTHON_SIZE_PROPERTY) private long maxBytes;
 
     /**
      * 校验上传权限并扫描原件，再由运行时静态解析候选入口。

@@ -179,10 +179,28 @@ public class LatestDependencyService {
         for (var id : required) {
             var original = previous.get(id);
             var replacement = candidate.get(id);
-            if (original == null || replacement == null || contract.stream().anyMatch(field ->
-                    !Objects.equals(Objects.toString(original.get(field), null), Objects.toString(replacement.get(field), null))))
+            if (model && original!=null && replacement==null)
+                replacement = matchedOutput(before, after, id);
+            var resolved = replacement;
+            if (original == null || resolved == null || contract.stream().anyMatch(field ->
+                    !Objects.equals(Objects.toString(original.get(field), null), Objects.toString(resolved.get(field), null))))
                 throw new IllegalArgumentException("不能移除或改变下游指定版本所引用的字段契约，字段 ID：" + id);
         }
+    }
+
+    /** 替换原件时新解析的字段尚无 ID，仅允许同一稳定业务关联及相同字段契约的一对一恢复。 */
+    private static Map<?,?> matchedOutput(ResourceSnapshot before, ResourceSnapshot after, Long id) {
+        var original = fieldsById(before,"outputFields").get(id);
+        if (original == null || original.get("varId")==null || original.get("refType")==null) return null;
+        if (!(CanonicalJson.readModelSnapshot(after.snapshotJson()).get("outputFields") instanceof List<?> outputs)) return null;
+        Map<?,?> found = null;
+        for (var value : outputs) if (value instanceof Map<?,?> row && row.get("id")==null
+                && List.of("varId","refType","fieldName","fieldType","featureName").stream()
+                    .allMatch(k -> Objects.equals(Objects.toString(row.get(k),null), Objects.toString(original.get(k),null)))) {
+            if (found!=null) return null;
+            found = row;
+        }
+        return found;
     }
 
     private static Map<Long, Map<?, ?>> fieldsById(ResourceSnapshot snapshot, String collection) {
@@ -259,6 +277,8 @@ public class LatestDependencyService {
             if (includeLatest) dependents.addAll(baselines.getOrDefault(new Key(key.type(), key.id(), null), List.of()));
             if (key.number() != null) dependents.addAll(baselines.getOrDefault(key, List.of()));
             for (var consumer : dependents) {
+                // 已应用批次只保留审计关系，不能在名单库切换时重新执行或重新验证一次性批次。
+                if (GovernanceResourceTypes.LIST_RECORD_BATCH.equals(consumer.type())) continue;
                 var child = Key.of(consumer);
                 if (child.equals(root) || number == null && consumer.latest() && type.equals(child.type()) && id.equals(child.id()))
                     throw new IllegalArgumentException("业务版本存在循环引用：" + label(consumer));

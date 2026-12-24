@@ -2421,6 +2421,7 @@ public class VariableSourceResolver {
         }
         Map<String, Object> bound = python ? PythonModelInputs.bind(model.getInputFields(), inputs, references, functions, supplied)
                 : OperandValueResolver.bindModelInputs(model.getInputFields(), inputs, references, functions);
+        if (python && supplied == null) PythonModelInputs.normalizeBoundIntegers(model.getInputFields(),bound);
         return new BoundModelInputs(bound, references, paths, options.getDerivedFunctions() != null, options.isPythonPreview(), inference);
     }
 

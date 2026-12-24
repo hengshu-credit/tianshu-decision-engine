@@ -1134,7 +1134,11 @@ public class GovernanceApprovalService {
         }
 
         // 审批申请保留提交内容；生效版本必须使用目标环境实际落库的字段及父子 ID。
-        ResourceSnapshot effectiveSnapshot = billingSnapshotOnly ? snapshot : requireAdapter(request.getResourceType()).loadApplied(applied);
+        // 解除全局规则关联会物理删除绑定行。仅此类已验证的删除沿用送审快照记录审计，不能再回读该行。
+        boolean removedBinding = GovernanceResourceTypes.RULE_PROJECT_BINDING.equals(request.getResourceType())
+                && "DELETE".equals(request.getAction()) && "DELETED".equals(applied.effectiveStatus());
+        ResourceSnapshot effectiveSnapshot = billingSnapshotOnly || removedBinding ? snapshot
+                : requireAdapter(request.getResourceType()).loadApplied(applied);
         GovernedResourceVersion version = new GovernedResourceVersion();
         version.setGovernedResourceId(resource.getId());
         version.setResourceType(request.getResourceType());

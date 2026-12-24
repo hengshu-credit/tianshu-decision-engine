@@ -573,7 +573,12 @@ public class ArtifactRuntimeSnapshotService {
         }
         Long fileOwner = model.getProjectId();
         model.setStatus(1);
-        if (catalog) model.setModelContent(null);
+        if (PythonArtifactModels.isArchiveReference(component)) {
+            PythonArtifactModels.requireArchiveIdentity(component, model);
+            if (modelFiles == null) throw new IllegalArgumentException("缺少受管 Python 模型原件存储");
+            model.setModelContent(catalog ? null : modelFiles.pythonReference(fileOwner,
+                    model.getModelFileName(), model.getModelDigest()));
+        } else if (catalog) model.setModelContent(null);
         else if (modelFiles == null) model.setModelContent(modelContent(component, packageDigest));
         else {
             String filename =

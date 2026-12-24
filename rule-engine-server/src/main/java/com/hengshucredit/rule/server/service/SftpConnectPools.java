@@ -44,7 +44,7 @@ public class SftpConnectPools implements DisposableBean {
     private volatile boolean closed;
 
     /** 仅供一次指定业务版本的读写使用，调用方负责在请求结束时销毁连接。 */
-    SftpConnectPools isolated(RuleSftpDatasource selected) {
+    public SftpConnectPools isolated(RuleSftpDatasource selected) {
         if (closed || selected.getId() == null || !Integer.valueOf(1).equals(selected.getStatus()))
             throw new IllegalArgumentException("指定的 SFTP 数据源不可用");
         var result = new SftpConnectPools();

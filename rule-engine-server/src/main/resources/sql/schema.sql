@@ -969,6 +969,7 @@ CREATE TABLE IF NOT EXISTS `rule_data_object` (
   `scope`             VARCHAR(16)  NOT NULL DEFAULT 'PROJECT' COMMENT '作用范围：GLOBAL=全局，PROJECT=项目级',
   `object_code`      VARCHAR(128) NOT NULL                COMMENT '对象编码（Java类名/JSON键名）',
   `object_label`     VARCHAR(128) DEFAULT NULL             COMMENT '对象中文名称',
+  `description`      TEXT         DEFAULT NULL             COMMENT '数据对象用途、来源及业务说明',
   `script_name`      VARCHAR(128) DEFAULT NULL             COMMENT '脚本引用名称，原样保留用户配置，不自动转换大小写或命名格式',
   `object_type`      VARCHAR(16)  NOT NULL DEFAULT 'INPUT' COMMENT '对象用途：INPUT=输入，OUTPUT=输出，INOUT=输入及输出',
   `source_type`      VARCHAR(16)  DEFAULT NULL             COMMENT '来源类型：JAVA=实体类导入，JSON=结构导入，DDL=建表语句导入，API=外数接口，DB=数据库，MANUAL=手工维护',

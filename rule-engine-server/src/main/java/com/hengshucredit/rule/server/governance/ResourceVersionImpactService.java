@@ -43,11 +43,14 @@ public class ResourceVersionImpactService {
             }
         }
         List<GovernanceIssue> issues = new ArrayList<>();
-        inspect(consumers.currentSnapshots(), head, revisions, nativeIds, fields, issues);
-        inspect(consumers.governedSnapshots(), head, revisions, nativeIds, fields, issues);
-        inspect(consumers.nativeSnapshots(), head, revisions, nativeIds, fields, issues);
+        Set<ConsumerLine> reported = new HashSet<>();
+        inspect(consumers.currentSnapshots(), head, revisions, nativeIds, fields, issues, reported);
+        inspect(consumers.governedSnapshots(), head, revisions, nativeIds, fields, issues, reported);
+        inspect(consumers.nativeSnapshots(), head, revisions, nativeIds, fields, issues, reported);
         return issues;
     }
+
+    private record ConsumerLine(String type, Long id, Integer businessVersion) {}
 
     /**
      * 检查生效配置和历史消费者，按需还原加密鉴权配置，最多收集五个阻断引用。
@@ -57,10 +60,11 @@ public class ResourceVersionImpactService {
      * @param revisions 该业务版本各修订的主键
      * @param nativeIds 关联的原生版本主键集合
      * @param fields 版本内允许匹配的字段主键
+     * @param reported 已报告的业务版本，同一版在治理历史和原生绑定中只显示一次
      * @param issues 接收校验问题的列表
      */
     private void inspect(List<Map<String, Object>> snapshots, GovernedResourceVersion head, Set<Long> revisions,
-                         Set<Long> nativeIds, Set<Long> fields, List<GovernanceIssue> issues) {
+                         Set<Long> nativeIds, Set<Long> fields, List<GovernanceIssue> issues, Set<ConsumerLine> reported) {
         for (var source : snapshots) {
             if (issues.size() >= 5) return;
             String json = (String) source.get("snapshotJson");
@@ -87,6 +91,7 @@ public class ResourceVersionImpactService {
             for (var dependency : SimpleEntityGovernedResourceAdapter.dependenciesIn(json)) {
                 DependencyVersionSelection selected = dependency.versionSelection();
                 if (selected == null || !matches(selected, head, revisions, nativeIds, fields)) continue;
+                if (business!=null && !reported.add(new ConsumerLine(type, ownerId, business))) break;
                 issues.add(GovernanceIssue.error("VERSION_DEPENDENCY_ACTIVE", "业务 v" + head.getDisplayVersion()
                         + " 仍被 " + type + " #" + ownerId + "（" + source.get("sourceLabel") + "）引用，请先调整该版本依赖",
                         head.getResourceType(), head.getResourceId(), dependency.referencePath()));

@@ -1,5 +1,12 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.model.entity.RuleModel;
+import com.hengshucredit.rule.server.artifact.DecisionArtifactPackage;
+import com.hengshucredit.rule.server.artifact.PythonArtifactModels;
+import com.hengshucredit.rule.server.artifact.RuleDependencyClosureService;
+import com.hengshucredit.rule.server.artifact.Sha256Digests;
+import com.hengshucredit.rule.server.model.ModelFileFormat;
+import com.hengshucredit.rule.server.service.python.PythonUploadStore;
 import com.hengshucredit.rule.server.upload.UploadScanProperties;
 import com.hengshucredit.rule.server.upload.UploadSecurity;
 import org.junit.Rule;
@@ -16,6 +23,88 @@ import java.util.concurrent.Executors;
 import static org.junit.Assert.*;
 
 public class ModelFileStoreTest {
+    @Test public void pythonArchiveReferencesKeepCompoundSuffixAndCheckContainer() throws Exception {
+        var files = store(temp.getRoot().toPath(), "CLEAN");
+        for (String ext : List.of(".7Z", ".tar.bz2", ".TBZ2", ".tar.xz", ".txz", ".tgz", ".tar.gz", ".zip")) {
+            String name = "权重" + ext;
+            assertEquals(ModelFileFormat.PYTHON, ModelFileFormat.detect(name));
+            byte[] prefix = java.util.HexFormat.of().parseHex(switch (ext) {
+                case ".7Z" -> "377abcaf271c";
+                case ".tar.bz2", ".TBZ2" -> "425a6839";
+                case ".tar.xz", ".txz" -> "fd377a585a00";
+                case ".zip" -> "504b0304";
+                default -> "1f8b0800000000000000";
+            });
+            var path = Files.write(temp.newFile().toPath(), prefix);
+            String digest = Sha256Digests.bytes(prefix);
+            var staged = new PythonUploadStore.Verified(path, digest, prefix.length);
+            String ref = files.acceptPython(7L, name, staged);
+            assertTrue(ref.endsWith("--" + digest + ext.toLowerCase(java.util.Locale.ROOT)));
+            assertEquals(digest, ModelFileStore.contentDigest(ref));
+            files.verifyPythonReference(7L, ref, digest);
+            assertThrows(IllegalArgumentException.class, () -> files.acceptPython(7L, name,
+                    new PythonUploadStore.Verified(path, digest, (1L << 30) + 1)));
+            assertThrows(IllegalArgumentException.class, () -> ModelFileFormat.checkPythonContainer(name, new byte[512]));
+        }
+    }
+
+    @Test public void onlyPythonStreamingUploadsAllowOneGiBibyte() {
+        var service = new RuleModelService();
+        checkSize(service, "model.zip", 1L << 30);
+        checkSize(service, "model.7z", 1L << 30);
+        assertThrows(IllegalArgumentException.class, () -> checkSize(service, "model.pmml", 1L << 30));
+        assertThrows(IllegalArgumentException.class, () -> checkSize(service, "model.zip", (1L << 30) + 1));
+    }
+
+    private static void checkSize(RuleModelService service, String filename, long size) {
+        var file = new org.springframework.mock.web.MockMultipartFile("file", filename, null, new byte[]{1}) {
+            @Override public long getSize() { return size; }
+        };
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "validateModelFileSize", file);
+    }
+
+    @Test public void oversizedPythonSnapshotPinsOnlyTheScannedArchiveAndRejectsDrift() throws Exception {
+        Path root = temp.newFolder().toPath();
+        var files = store(root, "CLEAN");
+        var model = new RuleModel();
+        model.setId(1L);
+        model.setProjectId(7L);
+        model.setCurrentVersion(2);
+        model.setModelFileName("logic.py");
+        model.setModelFormat(ModelFileFormat.PYTHON);
+        model.setInputFields(List.of());
+        model.setOutputFields(List.of());
+        byte[] original = "x".repeat(1024 * 1024 + 1).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Path source = Files.write(temp.newFile().toPath(), original);
+        String digest = Sha256Digests.bytes(original);
+        String ref = files.acceptPython(7L, "logic.py", new PythonUploadStore.Verified(source, digest, original.length));
+        model.setModelFileSize((long) original.length);
+        model.setModelDigest(digest);
+        model.setModelContent(ref);
+        var closure = new RuleDependencyClosureService();
+        org.springframework.test.util.ReflectionTestUtils.setField(closure, "modelFiles", files);
+        var dep = closure.resolveModelSnapshot(model).getDependencies().get(0);
+        assertEquals(PythonArtifactModels.ARCHIVE_REFERENCE, dep.getEmbeddingMode());
+        assertArrayEquals(digest.getBytes(java.nio.charset.StandardCharsets.US_ASCII), dep.getContent());
+        var pack = new DecisionArtifactPackage();
+        var attrs = new java.util.LinkedHashMap<>(dep.getMetadata());
+        attrs.put("resourceType", "MODEL");
+        attrs.put("embeddingMode", dep.getEmbeddingMode());
+        dep.addTo(pack, attrs);
+        files.screenEmbeddedModels(pack);
+        var other = new DecisionArtifactPackage();
+        other.addComponent("models/1/2.py", "application/octet-stream", new byte[64], attrs);
+        assertThrows(IllegalArgumentException.class, () -> files.screenEmbeddedModels(other));
+        model.setProjectId(8L);
+        assertThrows(IllegalArgumentException.class, () -> closure.resolveModelSnapshot(model));
+        model.setProjectId(7L);
+        Path stored = root.resolve(ref.substring("ts-file-v1:".length()));
+        Files.writeString(stored, "changed");
+        assertThrows(IllegalArgumentException.class, () -> closure.resolveModelSnapshot(model));
+        Files.delete(stored);
+        assertThrows(IllegalStateException.class, () -> closure.resolveModelSnapshot(model));
+    }
+
     @Test public void verifiedSnapshotReusesOnlyExactStoredBytes() {
         var files = store(temp.getRoot().toPath(), "CLEAN");
         byte[] original = "<PMML version='4.4'/>".getBytes(java.nio.charset.StandardCharsets.UTF_8);

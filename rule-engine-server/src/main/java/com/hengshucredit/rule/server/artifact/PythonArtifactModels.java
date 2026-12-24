@@ -13,13 +13,28 @@ public final class PythonArtifactModels {
     /** 仅提供模型身份解析和常驻引用索引的静态处理入口。 */
     private PythonArtifactModels() {}
 
+    /** 大包组件只保存已扫描原件的 SHA-256。项目、文件名和执行签名仍来自冻结模型。 */
+    public static final String ARCHIVE_REFERENCE = "PYTHON_ARCHIVE";
+
+    public static boolean isArchiveReference(DecisionArtifactPackage.Component component) {
+        return ARCHIVE_REFERENCE.equals(component.getMetadata().get("embeddingMode"));
+    }
+
+    /** 目录模式也能复核摘要，无须把外部提供的内容解释成文件路径。 */
+    public static void requireArchiveIdentity(DecisionArtifactPackage.Component component, RuleModel model) {
+        if (model == null || !ModelFileFormat.PYTHON.equals(model.getModelFormat())
+                || model.getModelDigest() == null || !model.getModelDigest().matches("[0-9a-f]{64}")
+                || component.size() != 64 || !component.digest().equals(Sha256Digests.text(model.getModelDigest())))
+            throw new IllegalArgumentException("Python 模型原件引用与冻结摘要不一致");
+    }
+
     /**
      * 从普通模型组件或固定资源版本提取 Python 模型，供运行时执行签名校验。
      *
      * @param component 当前处理的制品组件
      * @return 规范化格式后的 Python 模型，无匹配信息时为空
      */
-    static RuleModel component(DecisionArtifactPackage.Component component) {
+    public static RuleModel component(DecisionArtifactPackage.Component component) {
         Object type = component.getMetadata().get("resourceType");
         if ("MODEL".equals(type)) {
             Object metadata = component.getMetadata().get("model");

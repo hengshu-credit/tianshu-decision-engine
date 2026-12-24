@@ -979,6 +979,8 @@ public class RuleBillingService extends ServiceImpl<RuleBillingConfigMapper, Rul
      * @param record 待写入或核对的计费明细
      */
     protected void insertRecord(RuleBillingRecord record) {
+        // 已冻结的补偿事件也可能携带超出计费表长度的旧错误。
+        record.setErrorMessage(RuleExecutionLogService.limitError(record.getErrorMessage(),1024));
         if (recordMapper.insert(record) != 1) {
             throw new IllegalStateException("计费明细未写入");
         }

@@ -229,6 +229,21 @@ public class TransferFreezeTest {
         assertThrows(IllegalArgumentException.class,()->com.hengshucredit.rule.core.compiler.ActionDataCompiler.compile(calls,context));
     }
 
+    @Test public void earlierReplacementsPreserveTheDeclaredPolicyOfLaterCalls() {
+        snapshot("FUNCTION",7,2,77);
+        snapshot("VARIABLE",3,1,80);
+        var model=CanonicalJson.readMap(CanonicalJson.write(Map.of(
+                "script","return scale(age) + invokeFunctionVersionById('7','BUSINESS_VERSION:98',age);",
+                "scriptVarRefs",List.of(Map.of("refCode","scale","refType","FUNCTION","varId",7),
+                        Map.of("refCode","age","refType","VARIABLE","varId",3)))));
+        var graph=service.graph();
+        graph.markOriginalPins(model);
+        graph.freeze(model,"modelJson","");
+        var refs=TransferVersionReferences.scan(model);
+        assertEquals(4,refs.size());
+        for (var ref : refs) assertEquals(ref.versionId()==98L,graph.wasFixed(ref.path()));
+    }
+
     @Test public void activationIsSeparateAndOnlyUsesTheApprovedTargets() {
         var choice = Map.of("key","RULE:2","latestRequested",true,"targetId",16,
                 "resourceType","RULE","productionVersion",7,"productionSnapshotId",60);

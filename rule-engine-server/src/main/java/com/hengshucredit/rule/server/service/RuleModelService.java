@@ -114,6 +114,8 @@ public class RuleModelService {
     private ResourceImpactAnalysisService impactAnalysisService;
     @Value("${rule-engine.model.max-file-size-bytes:268435456}")
     private long maxModelFileBytes = DEFAULT_MAX_MODEL_FILE_BYTES;
+    @Value(ModelFileFormat.PYTHON_SIZE_PROPERTY)
+    private long maxPythonFileBytes = ModelFileFormat.PYTHON_MAX_BYTES;
     @Value("${rule-engine.model.max-test-params-bytes:1048576}")
     private long maxTestParamsBytes = 1024L * 1024L;
     @Value("${rule-engine.model.max-concurrent-per-model:8}")
@@ -396,7 +398,7 @@ public class RuleModelService {
             if (python) {
                 requirePythonManagement();
                 requiredPythonRuntime();
-                var staged = pythonUploads.accept(file, limit);
+                var staged = pythonUploads.accept(file, maxPythonFileBytes);
                 parsed = pendingPythonFile(pythonConfig, staged.digest(), testParams);
                 modelContent = modelFiles.acceptPython(owner, file.getOriginalFilename(), staged);
                 fileSize = staged.size();
@@ -718,8 +720,8 @@ public class RuleModelService {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("模型文件不能为空");
         }
-        detectFormat(file.getOriginalFilename());
-        long limit = maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES;
+        boolean python = ModelFileFormat.PYTHON.equals(detectFormat(file.getOriginalFilename()));
+        long limit = python ? maxPythonFileBytes : (maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES);
         if (file.getSize() > limit) {
             throw new IllegalArgumentException("模型文件不能超过 " + (limit / 1024 / 1024) + " MB");
         }
@@ -1460,7 +1462,7 @@ public class RuleModelService {
             validateModelFileSize(file);
             if (ModelFileFormat.PYTHON.equals(detectFormat(file.getOriginalFilename()))) {
                 requirePythonManagement();
-                var staged = pythonUploads.accept(file, maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES);
+                var staged = pythonUploads.accept(file, maxPythonFileBytes);
                 model.setInputFields(listInputFields(modelId));
                 model.setOutputFields(listOutputFields(modelId));
                 if (testParams != null && !testParams.isBlank()) {

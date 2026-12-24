@@ -16,7 +16,7 @@
           ? '分流随机值可填 0 至 99.99，最多两位小数。只执行命中的生产组，不派发测试组，不调用外数。'
           : '只执行条件命中的生产组，不派发测试组，不调用外数。'" />
       <dismissible-guidance v-else guide-id="designer.test-impact" heading="测试调用与写入说明" label="测试调用与写入说明">
-        画布预览按当前依赖真实执行。若配置了外数、数据库、SFTP 或名单动作，将按实际配置调用或写入，并应用计费规则。
+        画布预览使用离线输入，不会请求外数、数据库或 SFTP，也不会写入名单或产生实际费用。请填写来源替代值。需要真实调用时，请到规则测试页选择「生产调用」并提交审批。
       </dismissible-guidance>
       <details class="test-settings"><summary>执行设置</summary><div
         style="

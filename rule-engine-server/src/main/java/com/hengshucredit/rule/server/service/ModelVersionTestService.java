@@ -285,6 +285,7 @@ public class ModelVersionTestService {
             throw new IllegalArgumentException("模型草稿或其依赖已变化，请重新打开测试");
         VariableResolveOptions options = VariableResolveOptions.consoleTest();
         options.setDraftTestModelId(draft.model().getId());
+        options.setTestedModelInput(params);
         var result = execute(prepared.runtime(), draft.model(), params, options);
         result.remove("version");
         result.putAll(identity);
@@ -337,7 +338,9 @@ public class ModelVersionTestService {
      * @return 以输出字段名为键的执行结果
      */
     public Map<String, Object> execute(RuleModelVersion version, Map<String, Object> params) {
-        return execute(version, params, VariableResolveOptions.consoleTest());
+        var test = VariableResolveOptions.consoleTest();
+        test.setTestedModelInput(params);
+        return execute(version, params, test);
     }
 
     /**
@@ -387,7 +390,7 @@ public class ModelVersionTestService {
     private Map<String, Object> execute(ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime, RuleModel model,
                                         Map<String, Object> params, VariableResolveOptions options) {
         options.setTestedModelId(model.getId());
-        options.setTestedModelInput(params);
+        // 规则调用传入的是整份执行上下文，只有直接模型测试入口能提供原生推理输入。
         options.setRequiredScriptNames(Set.of(model.getModelCode()));
         options.setRequiredNamesUpstreamOnly(true);
         if (options.getExecutionProjectId() == null) options.setExecutionProjectId(model.getProjectId());
@@ -495,7 +498,14 @@ public class ModelVersionTestService {
         if (!java.util.Objects.equals(root.getModelDigest(), modelMetadata.getModelDigest())) {
             throw new IllegalArgumentException("模型版本文件摘要不一致");
         }
-        if (!root.getModelDigest().equals(Sha256Digests.bytes(ModelFileStore.bytes(modelFiles, root.getProjectId(), root.getModelFileName(), root.getModelFormat(), root.getModelContent(), root.getModelDigest())))) {
+        if (modelFiles != null && com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(root.getModelFormat())
+                && ModelFileStore.isReference(root.getModelContent())) {
+            // 本地试算的 Python Worker 单独核对环境及原件身份，禁止回源 SFTP。
+            if (ModelFileStore.isLocalOnly()) {
+                if (!root.getModelDigest().equals(ModelFileStore.contentDigest(root.getModelContent())))
+                    throw new IllegalArgumentException("本地 Python 原件引用摘要不匹配");
+            } else modelFiles.verifyPythonReference(root.getProjectId(), root.getModelContent(), root.getModelDigest());
+        } else if (!root.getModelDigest().equals(Sha256Digests.bytes(ModelFileStore.bytes(modelFiles, root.getProjectId(), root.getModelFileName(), root.getModelFormat(), root.getModelContent(), root.getModelDigest())))) {
             throw new IllegalArgumentException("模型版本文件内容与摘要不一致");
         }
         return new Loaded(root, modelMetadata, schema, runtime);

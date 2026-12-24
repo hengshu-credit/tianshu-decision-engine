@@ -489,11 +489,12 @@ function environmentFiles(local, enabled, unified, project, externalNetwork, pro
       ...(local('es') ? ['KIBANA_READER_USERNAME=', 'KIBANA_READER_PASSWORD=',
         'KIBANA_OPERATIONS_READER_USERNAME=', 'KIBANA_OPERATIONS_READER_PASSWORD='] : []))
   }
-  if (enabled('clamd')) optional('上传扫描', 'UPLOAD_ANTIVIRUS_TIMEOUT_MS=30000',
+  if (enabled('clamd')) optional('上传扫描', 'UPLOAD_ANTIVIRUS_TIMEOUT_MS=600000',
     ...(!unified && local('clamd') ? ['CLAMD_PROJECT=tianshu-upload-scan'] : []),
     ...(local('clamd') ? ['CLAMAV_IMAGE=clamav/clamav:1.4'] : []))
   if (enabled('python')) {
-    optional('Python 模型', 'RULE_PYTHON_MAX_INFLIGHT=64', 'RULE_PYTHON_PREAPPROVED_ENVIRONMENTS=', 'RULE_PYTHON_TRACE_VALUE_FIELDS=')
+    optional('Python 模型', 'RULE_PYTHON_MAX_FILE_SIZE_BYTES=1073741824', 'RULE_PYTHON_PREPARE_SECONDS=600',
+      'RULE_PYTHON_MAX_INFLIGHT=64', 'RULE_PYTHON_PREAPPROVED_ENVIRONMENTS=', 'RULE_PYTHON_TRACE_VALUE_FIELDS=')
     if (local('python')) optional('Python 容器与队列', 'RULE_PYTHON_ENDPOINTS=' + projectName + '-python-api:50051',
       'PYTHON_RUNTIME_SOURCE=./runtime/python-runtime', 'PYTHON_RUNTIME_IMAGE=' + projectName + '-python-runtime:1',
       'PYTHON_CPU_LIMIT=2', 'PYTHON_MEMORY_LIMIT=2g', 'PYTHON_PIDS_LIMIT=256', 'PYTHON_RUNTIME_MAX_WORKERS=4',
@@ -975,7 +976,8 @@ const fieldNames = {
   REDIS_MAXMEMORY:'Redis 内存上限', RULE_KAFKA_ENABLED:'开启消费', KAFKA_HOST_PORT:'宿主机端口',
   SERVER_LOG_LEVEL:'日志级别', CONSOLE_SMTP_HOST:'SMTP 地址', CONSOLE_SMTP_PASSWORD:'SMTP 密码',
   RULE_LOG_RETENTION_ENABLED:'启用定期清理', RULE_GLOBAL_ACCESS_ENABLED:'启用全局签名',
-  RULE_AUTH_ACCESS_LOG_RETENTION_DAYS:'鉴权日志保留天数', RULE_MODEL_MAX_FILE_SIZE_BYTES:'模型上限（字节）',
+  RULE_AUTH_ACCESS_LOG_RETENTION_DAYS:'鉴权日志保留天数', RULE_MODEL_MAX_FILE_SIZE_BYTES:'常规模型上限（字节）',
+  RULE_PYTHON_MAX_FILE_SIZE_BYTES:'Python 模型包上限（字节）', RULE_PYTHON_PREPARE_SECONDS:'Python 模型准备超时（秒）',
 }
 const placeholders = {
   RULE_AUTH_MASTER_KEY:'至少 32 位，首次部署时生成', MYSQL_HOST:'填写容器可达的数据库地址',

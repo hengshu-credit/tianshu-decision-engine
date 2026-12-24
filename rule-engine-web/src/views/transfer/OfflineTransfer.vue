@@ -144,7 +144,7 @@
                 <el-input v-model="memberNamesDraft[project.code]" :aria-label="project.code + ' 新项目名称'" placeholder="新项目名称" />
               </template>
             </div>
-            <span v-if="project.resources != null">{{ project.resources }} 个资源 · {{ project.settings }} 项附属配置 · {{ project.exampleRecords || 0 }} 条预置名单记录</span>
+            <span v-if="project.resources != null">{{ project.resources }} 个资源 · {{ project.settings }} 项附属配置 · 名单仅迁移配置</span>
             <span v-if="project.installationBound"> · 已配置本安装凭据</span>
             <transfer-environment-review :resources="project.reviewRows" :project-name="memberNamesDraft[project.code] || project.code" />
             <details v-if="project.issues?.length && !setResult.applied" :open="project.issues.some(issue => issue.includes('权限'))" class="set-issues">

@@ -1,6 +1,7 @@
 package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
+import com.hengshucredit.rule.server.artifact.PythonArtifactModels;
 import com.hengshucredit.rule.server.artifact.DecisionArtifactPackage;
 import com.hengshucredit.rule.model.entity.DecisionArtifact;
 import com.hengshucredit.rule.server.model.ModelFileFormat;
@@ -60,11 +61,13 @@ public final class ModelFileStore {
     }
 
     private static final String PREFIX = "ts-file-v1:";
-    private static final Pattern KEY = Pattern.compile("(models/[0-9]+|packages)/[0-9a-f]{2}/[\\p{L}\\p{N}_.-]+--[0-9a-f]{64}\\.(onnx|pmml|py|zip|tar(?:\\.gz)?|tgz)");
+    private static final Pattern KEY = Pattern.compile("(models/[0-9]+|packages)/[0-9a-f]{2}/[\\p{L}\\p{N}_.-]+--[0-9a-f]{64}\\.(onnx|pmml|py|zip|7z|tar(?:\\.(?:gz|bz2|xz))?|tgz|tbz2|txz)");
     private final Path root;
     private final SftpObjectStore shared;
     private final UploadSecurity security;
     private final long fileLimit;
+    @Value(ModelFileFormat.PYTHON_SIZE_PROPERTY)
+    private long pythonFileLimit = ModelFileFormat.PYTHON_MAX_BYTES;
     private final long cacheLimit;
     private final Map<String, byte[]> cache = new LinkedHashMap<>(16, 0.75f, true);
     private long cachedBytes;
@@ -245,7 +248,7 @@ public final class ModelFileStore {
     public String acceptPython(Long owner, String filename, PythonUploadStore.Verified staged) throws IOException {
         requireWritable();
         UploadSecurity.filename(filename);
-        if (!ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(filename)) || staged.size() > fileLimit)
+        if (!ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(filename)) || staged.size() > pythonFileLimit)
             throw new IllegalArgumentException("Python 模型包格式或大小无效");
         // 源文件逐块在 Runtime 解码，归档前缀可在传送到 SFTP 之前检查。
         if (!filename.toLowerCase(Locale.ROOT).endsWith(".py")) {
@@ -425,7 +428,12 @@ public final class ModelFileStore {
                 String filename = c.getMetadata().get("model") instanceof Map<?,?> model && model.get("modelFileName") instanceof String name
                         ? name : "embedded." + format;
                 if (!format.equalsIgnoreCase(ModelFileFormat.detect(filename))) throw new IllegalArgumentException("制品模型文件格式声明冲突");
-                screen(UploadSecurity.filename(filename), c.getContent());
+                if (PythonArtifactModels.isArchiveReference(c)) {
+                    var model = PythonArtifactModels.component(c);
+                    PythonArtifactModels.requireArchiveIdentity(c, model);
+                    String ref = pythonReference(model.getProjectId(), filename, model.getModelDigest());
+                    verifyPythonReference(model.getProjectId(), ref, model.getModelDigest());
+                } else screen(UploadSecurity.filename(filename), c.getContent());
             }
         }
     }
@@ -506,6 +514,20 @@ public final class ModelFileStore {
         return verifiedRead(content, expectedDigest);
     }
 
+    /** 超过内存原件上限的 Python 包按项目与摘要冻结，避免复制权重至每个下游制品。 */
+    public boolean requiresArchiveReference(Long bytes) {
+        return bytes != null && bytes > Math.min(fileLimit, 256L << 20);
+    }
+
+    /** 只按服务端的规则构造受管原件位置，拒绝来自制品的任意路径。 */
+    public String pythonReference(Long owner, String filename, String digest) {
+        UploadSecurity.filename(filename);
+        if (!ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(filename))
+                || digest == null || !digest.matches("[0-9a-f]{64}"))
+            throw new IllegalArgumentException("Python 模型原件标识无效");
+        return key(scope(owner), filename, digest);
+    }
+
     /**
      * 治理快照只需验证原件归属及摘要，不展开归档也不在堆上构造完整副本。
      *
@@ -528,7 +550,7 @@ public final class ModelFileStore {
             long size = 0;
             for (int n; (n = input.read(block)) != -1;) {
                 size += n;
-                if (size > fileLimit) throw new IllegalArgumentException("Python 原件超过文件上限");
+                if (size > pythonFileLimit) throw new IllegalArgumentException("Python 原件超过文件上限");
                 digest.update(block, 0, n);
             }
             if (size == 0 || !java.util.HexFormat.of().formatHex(digest.digest()).equals(expected))
@@ -549,7 +571,9 @@ public final class ModelFileStore {
      */
     public String relocate(Long owner, String filename, String content, String digest) {
         if (isReference(content)) {
-            model(owner, filename, content, digest);
+            if (ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(filename)))
+                verifyPythonReference(owner, content, digest);
+            else model(owner, filename, content, digest);
             return content;
         }
         byte[] original = legacyBytes(content);
@@ -617,7 +641,9 @@ public final class ModelFileStore {
      * @return 用于区分模型文件的键
      */
     private static String key(String directory, String filename, String digest) {
-        int dot = filename.toLowerCase(Locale.ROOT).endsWith(".tar.gz") ? filename.length() - 7 : filename.lastIndexOf('.');
+        String lower = filename.toLowerCase(Locale.ROOT);
+        int dot = lower.endsWith(".tar.gz") || lower.endsWith(".tar.bz2") || lower.endsWith(".tar.xz")
+                ? lower.lastIndexOf(".tar.") : filename.lastIndexOf('.');
         String stem = filename.substring(0, dot).replaceAll("[^\\p{L}\\p{N}_.-]", "_");
         stem = stem.codePoints().limit(42).collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
         if (stem.isBlank() || stem.matches("(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?$")) stem = "_" + stem;

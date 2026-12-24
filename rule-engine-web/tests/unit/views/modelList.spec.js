@@ -222,7 +222,7 @@ describe('ModelList — 初始化与数据加载', () => {
   test('文件选择器列出已支持的模型文件格式', () => {
     const html = wrapper.html()
 
-    expect(wrapper.vm.supportedModelAccept.split(',')).toEqual(['.onnx', '.pmml', '.py', '.zip', '.tar', '.tar.gz'])
+    expect(wrapper.vm.supportedModelAccept.split(',')).toEqual(['.onnx', '.pmml', '.py', '.zip', '.7z', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tar.xz', '.txz'])
     expect(html).toContain('ONNX')
     expect(html).toContain('PMML')
     expect(html).not.toContain('PICKLE')
@@ -475,12 +475,12 @@ describe('ModelList — 上传模型', () => {
     expect(wrapper.vm.uploadSupportsGpu).toBe(true)
   })
 
-  test.each(['LOCAL', 'SFTP'])('Python %s 上传保留环境版本和验分 JSON 的原始数字', async source => {
+  test.each(['zip', '7Z', 'tar.gz', 'tgz', 'tar.bz2', 'tbz2', 'tar.xz', 'txz'].flatMap(ext => [['LOCAL', ext], ['SFTP', ext]]))('Python %s %s 上传保留环境版本和验分 JSON 的原始数字', async (source, extension) => {
     wrapper.vm.handleUpload()
     wrapper.vm.uploadForm.scope = 'GLOBAL'
     wrapper.vm.fileSource = source
-    const raw = new File(['def evaluate(data): return data'], 'risk.bundle.tar.gz')
-    if (source === 'SFTP') wrapper.vm.sftpPath = 'models/risk.bundle.tar.gz'
+    const raw = new File(['def evaluate(data): return data'], 'risk.bundle.' + extension)
+    if (source === 'SFTP') wrapper.vm.sftpPath = 'models/' + raw.name
     else wrapper.vm.handleFileChange({ name: raw.name, raw }, [{ raw }])
     expect(wrapper.vm.isPythonFile).toBe(true)
     Object.assign(wrapper.vm.uploadForm.python, {

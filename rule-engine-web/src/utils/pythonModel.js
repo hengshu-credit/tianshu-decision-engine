@@ -1,8 +1,9 @@
 import { isExactNumber, parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 
 export const PYTHON_PACKAGE = 'PYTHON_PACKAGE'
-export const pythonFileAccept = '.py,.zip,.tar,.tar.gz'
-export const isPythonPackageFile = name => /\.(?:py|zip|tar|tar\.gz)$/i.test(name || '')
+export const pythonFileAccept = '.py,.zip,.7z,.tar,.tar.gz,.tgz,.tar.bz2,.tbz2,.tar.xz,.txz'
+const pythonExtensions = pythonFileAccept.split(',')
+export const isPythonPackageFile = name => pythonExtensions.some(extension => String(name || '').toLowerCase().endsWith(extension))
 export const modelFormatLabel = format => format === PYTHON_PACKAGE ? 'Python 模型包' : format
 export const supportsModelExecution = format => ['PMML', 'ONNX', PYTHON_PACKAGE].includes(format)
 
