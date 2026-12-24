@@ -58,6 +58,7 @@ public class OfflineProjectBindingTest {
         Map<String, Object> result = f.service.apply(bundle(), options(99L, "OVERWRITE", false, null, Map.of("7", 42L)), "tester");
         assertEquals(42L, mapping(result).get("PROJECT:7"));
         assertEquals("UPDATE", f.drafts.get(0).getAction());
+        assertEquals("NEW_FIXED", f.drafts.get(0).getPublishMode());
         assertEquals(88L, f.drafts.get(0).getResourceId().longValue());
         assertEquals(42L, f.drafts.get(0).getProjectId().longValue());
         assertEquals(42L, ((Number) snapshot(f.drafts.get(0)).get("projectId")).longValue());

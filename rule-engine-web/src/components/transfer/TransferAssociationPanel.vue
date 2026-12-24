@@ -35,15 +35,16 @@
             :value="candidate.id"
           />
         </el-select>
-        <el-input-number
+        <el-input
           v-else
+          inputmode="numeric"
+          maxlength="19"
           :model-value="resourceBindings[association.targetKey] || association.selectedTargetId || null"
-          :min="1"
           data-testid="binding-id"
           placeholder="填写目标 ID"
-          @change="selectResource(association, $event)"
+          @change="selectResource(association, String($event).trim())"
         />
-        <el-button link type="primary" @click="$emit('search', association)">搜索更多</el-button>
+        <el-button link type="primary" @click="$emit('search', { ...association, targetResourceId: resourceBindings[association.targetKey] }, association)">搜索更多</el-button>
         <el-select
           v-if="association.childPath"
           :model-value="fieldBindings[association.referenceKey] || association.selectedFieldId || ''"
@@ -100,7 +101,7 @@ export default {
       const selected = this.resourceBindings[association.targetKey] || association.selectedTargetId
       const candidate = selected != null && selected !== ''
         ? (association.candidates || []).find((item) => String(item.id) === String(selected)) : null
-      return (candidate && candidate.fields) || association.fieldCandidates || []
+      return candidate?.fields?.length ? candidate.fields : association.fieldCandidates || []
     },
     openCandidates(association, open) {
       if (open && !(association.candidates || []).length) this.$emit('search', association)
@@ -110,7 +111,7 @@ export default {
       if (value == null || value === '') delete next[association.targetKey]
       else next[association.targetKey] = value
       this.$emit('update:resourceBindings', next)
-      this.$emit('search', { ...association, targetResourceId: value == null || value === '' ? null : value })
+      this.$emit('search', { ...association, targetResourceId: value == null || value === '' ? null : value }, association)
       if (association.childPath) {
         const fields = { ...this.fieldBindings }
         delete fields[association.referenceKey]

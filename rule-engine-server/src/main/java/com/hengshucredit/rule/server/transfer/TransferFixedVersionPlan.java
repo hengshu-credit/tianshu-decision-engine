@@ -3,7 +3,10 @@ package com.hengshucredit.rule.server.transfer;
 import static com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.hengshucredit.rule.model.entity.GovernedResource;
 import com.hengshucredit.rule.model.entity.GovernedResourceVersion;
+import com.hengshucredit.rule.server.mapper.GovernedResourceMapper;
+import com.hengshucredit.rule.server.governance.GovernanceResourceBootstrapService;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.DecisionArtifactPackage;
 import com.hengshucredit.rule.server.governance.ResourceVersionLines;
@@ -16,38 +19,68 @@ import org.springframework.stereotype.Service;
 import java.util.*;
 
 /**
- * 上游引用映射完成后，在目标资源已发布的业务版本中查找可复用的相同配置或经用户确认可覆盖的同号版本。
+ * 上游引用映射完成后，在目标资源所有已发布业务版本中查找内容相同的配置。
  */
 @Service
 final class TransferFixedVersionPlan {
     @Resource private GovernedResourceVersionMapper versions;
+    @Resource private GovernedResourceMapper owners;
+    @Resource private GovernanceResourceBootstrapService bootstrap;
+
+    /** 内置资源只绑定目标库真实生效版本。首次接管旧数据只在导入事务中补齐治理记录。 */
+    GovernedResourceVersion builtin(TransferBundle.Resource source, long target, boolean lock) {
+        var type = TransferKey.parse(source.key()).type();
+        if (lock) bootstrap.ensure(type.name(),target);
+        var owner = owners.selectOne(new LambdaQueryWrapper<GovernedResource>()
+                .eq(GovernedResource::getResourceType,type.name())
+                .eq(GovernedResource::getResourceId,target).last(lock,"FOR UPDATE"));
+        if (owner==null && !lock) return null;
+        var head = owner==null ? null : versions.selectById(owner.getEffectiveVersionId());
+        if (!ResourceVersionLines.published(head) || !type.name().equals(head.getResourceType())
+                || head.getResourceId()!=target)
+            throw new IllegalArgumentException("内置资源缺少有效版本：" + source.key());
+        var current = CanonicalJson.readMap(head.getSnapshotJson());
+        if (!Objects.equals(source.configuration().get(type.codeField),current.get(type.codeField)))
+            throw new IllegalArgumentException("内置资源编码不匹配：" + source.key());
+        if (type==TransferResourceType.VARIABLE && (!TransferResourceComparison.sameVariableType(source.configuration(),current)
+                || !Objects.equals(source.configuration().get("defaultValue"),current.get("defaultValue"))))
+            throw new IllegalArgumentException("内置变量的类型或取值不同，不能复用：" + source.key());
+        return head;
+    }
 
     /**
      * 固定版本导入的内容比较结果，同号版本与同内容版本可能不同。
      *
      * @param same 可以直接复用的已发布快照
      * @param numbered 与来源业务版本号一致的目标快照
-     * @param overwrite 是否已明确要求覆盖同号目标
      */
     record Choice(
-            GovernedResourceVersion same, GovernedResourceVersion numbered, boolean overwrite) {}
+            GovernedResourceVersion same, GovernedResourceVersion numbered) {}
+
+    GovernedResourceVersion requirePublished(TransferResourceType type, long target, int business, boolean lock) {
+        var rows = readPublished(() -> versions.selectList(new LambdaQueryWrapper<GovernedResourceVersion>()
+                .eq(GovernedResourceVersion::getResourceType,type.name())
+                .eq(GovernedResourceVersion::getResourceId,target)
+                .orderByDesc(GovernedResourceVersion::getVersionNo).last(lock,"FOR UPDATE")));
+        return ResourceVersionLines.heads(rows).stream().filter(ResourceVersionLines::published)
+                .filter(v -> Objects.equals(v.getDisplayVersion(),business)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("所选目标业务版本已不可用，请重新预检"));
+    }
 
     /**
-     * 在已发布版本中分别查找同内容和同号目标。覆盖时只能选择同号业务版本。
+     * 在有效修订中优先匹配指定业务版本。版本号相同不能替代内容核对。
      *
      * @param source 带来源版本号的迁移资源
      * @param target 目标业务资源主键
      * @param incoming 按目标身份改写后的导入配置
-     * @param overwrite 是否允许覆盖已有内容
      * @param file 模型文件原件，供比较二进制差异
      * @param lock 是否为后续写入锁定目标记录
-     * @return 可复用版本、同号版本及最终覆盖方式
+     * @return 可复用版本和优先比对的业务版本
      */
     Choice compare(
             TransferBundle.Resource source,
             long target,
             Map<String, Object> incoming,
-            boolean overwrite,
             DecisionArtifactPackage.Component file,
             boolean lock) {
         var type = TransferKey.parse(source.key()).type();
@@ -85,12 +118,10 @@ final class TransferFixedVersionPlan {
                                                 existing,
                                                 head.getEffectiveStatus(),
                                                 file));
-            if (equal && (same == null || sameNumber)) same = head;
+            if (equal && !Boolean.TRUE.equals(incoming.get("_unresolvedTransferVersion"))
+                    && (same == null || sameNumber)) same = head;
         }
-        if (overwrite && numbered == null)
-            throw new IllegalArgumentException("目标没有可覆盖的同号业务版本 v" + source.fixedBusinessVersion());
-        if (overwrite && same != null && !same.getId().equals(numbered.getId())) same = null;
-        return new Choice(same, numbered, overwrite);
+        return new Choice(same, numbered);
     }
 
     /**

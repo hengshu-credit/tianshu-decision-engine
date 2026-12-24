@@ -179,7 +179,16 @@ public class ModelGovernedResourceAdapter
      * @return 带引用路径和目标主键的依赖列表
      */
     @Override public List<ResourceDependencyRef> collectDependencies(ResourceSnapshot draft) {
-        return DataObjectGovernanceReferences.owners(super.collectDependencies(draft), dataObjectFieldMapper);
+        var dependencies = DataObjectGovernanceReferences.owners(super.collectDependencies(draft), dataObjectFieldMapper);
+        if (dependencies.stream().noneMatch(dep -> "MODEL_OUTPUT".equals(dep.refType()))) return dependencies;
+        var snapshot = CanonicalJson.readModelSnapshot(draft.snapshotJson());
+        var outputs = new java.util.HashSet<String>();
+        if (snapshot.get("outputFields") instanceof List<?> rows)
+            for (var raw : rows) if (raw instanceof Map<?,?> field && field.get("id")!=null)
+                outputs.add(field.get("id").toString());
+        return dependencies.stream().filter(dep -> !("MODEL_OUTPUT".equals(dep.refType())
+                && dep.versionSelection()==null && dep.referencePath().contains(".transformOperand")
+                && outputs.contains(dep.targetResourceId().toString()))).toList();
     }
 
     /**
@@ -335,6 +344,15 @@ public class ModelGovernedResourceAdapter
                     if (output.getId() != null && outputMapper.selectById(output.getId()) != null) throw new IllegalArgumentException("模型输出字段不属于当前模型");
                     if (!reuse) output.setId(null);
                     outputMapper.insert(output);
+                }
+            }
+            Map<Long,Long> localIds = new java.util.HashMap<>();
+            for (int i=0; i<outputs.size(); i++) localIds.put(-(i+1L),outputs.get(i).getId());
+            for (var output : outputs) {
+                String remapped = com.hengshucredit.rule.server.service.ModelLocalOutputs.rebind(output.getTransformOperand(),localIds);
+                if (!java.util.Objects.equals(remapped,output.getTransformOperand())) {
+                    output.setTransformOperand(remapped);
+                    outputMapper.updateById(output);
                 }
             }
             List<Long> removed = existing.stream().map(RuleModelOutputField::getId).filter(id -> !retained.contains(id)).toList();

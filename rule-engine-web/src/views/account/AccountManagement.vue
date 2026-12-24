@@ -287,7 +287,7 @@
             <el-table-column label="授权调整" min-width="202">
               <template #default="{ row }">
                 <template v-if="row.permissionCode === 'transfer:overwrite'">
-                  <el-switch :model-value="row.effective === true" :disabled="!row.canImport" aria-label="允许覆盖已有版本"
+                  <el-switch :model-value="row.effective === true" :disabled="!row.canImport" aria-label="允许迁移后切换生产版本"
                     @update:model-value="setOverride(row.permissionCode, $event ? 'ALLOW' : 'DENY')" />
                   <el-button link :disabled="!editingProjects.length && permissionScope === 'BATCH'" @click="setOverride(row.permissionCode, 'INHERIT')">继承</el-button>
                   <small>{{ { ALLOW: '单独允许', DENY: '明确拒绝', INHERIT: '继承' }[row.override] }}</small>
@@ -379,7 +379,7 @@
             </el-checkbox>
           </el-checkbox-group>
           <el-switch v-if="roleForm.permissionCodes.includes('transfer:import') && group.items.some(item => item.permissionCode === 'transfer:overwrite')"
-            aria-label="允许覆盖已有版本" active-text="允许覆盖已有版本"
+            aria-label="允许迁移后切换生产版本" active-text="允许迁移后切换生产版本"
             :model-value="roleForm.permissionCodes.includes('transfer:import') && roleForm.permissionCodes.includes('transfer:overwrite')"
             @update:model-value="setRoleOverwrite" />
         </section>

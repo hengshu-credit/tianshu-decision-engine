@@ -12,6 +12,24 @@ final class TransferModelFields {
      */
     private TransferModelFields() { }
 
+    static void remapLocalOutputs(Map<String,Object> incoming, Map<String,Object> existing) {
+        var source = fields(incoming,"outputFields");
+        var ids = new LinkedHashMap<Long,Long>();
+        var matched = existing==null ? Map.<String,Long>of() : existingOutputPaths(incoming,existing);
+        for (int i=0; i<source.size(); i++) {
+            Long original = id(source.get(i));
+            if (original!=null)
+                ids.put(original,matched.getOrDefault("/outputFields/"+i+"/id",-(i+1L)));
+        }
+        for (var field : source) {
+            Object operand = field.get("transformOperand");
+            if (operand==null) continue;
+            String text = operand instanceof String value ? value
+                    : com.hengshucredit.rule.server.artifact.CanonicalJson.write(operand);
+            field.put("transformOperand",com.hengshucredit.rule.server.service.ModelLocalOutputs.rebind(text,ids));
+        }
+    }
+
     /**
      * 在所选版本的输出列表中按实际主键定位字段。
      *
@@ -34,6 +52,7 @@ final class TransferModelFields {
      * @param existing 既有模型配置，新建时为空
      */
     static void prepare(Map<String,Object> incoming, Map<String,Object> existing) {
+        remapLocalOutputs(incoming,existing);
         for (String collection : List.of("inputFields", "outputFields")) {
             var source = fields(incoming, collection);
             var target = existing == null ? List.<Map<String,Object>>of() : fields(existing, collection);

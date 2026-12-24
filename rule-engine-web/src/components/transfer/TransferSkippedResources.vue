@@ -6,7 +6,7 @@
       <el-table-column prop="resourceCode" label="编码" min-width="130" />
       <el-table-column prop="sourceKey" label="源资源" min-width="130" />
       <el-table-column label="跳过原因" min-width="220">
-        <template #default="{ row }"><strong v-if="row.selected">已勾选覆盖 · </strong>{{ row.reason }}</template>
+        <template #default="{ row }"><strong v-if="row.selected">已勾选 · </strong>{{ row.reason }}</template>
       </el-table-column>
     </el-table>
   </details>

@@ -60,7 +60,12 @@ test('合集使用同一份个人原件预检和送审，按成员区分同号�
   expect(new Set(calls.map(([, file]) => file)).size).toBe(1)
   const { options, digest } = calls[2][0]
   expect(digest).toBe('sealed')
-  expect(options).toMatchObject({ skipTestCases: false, updateFunctions: false, setOverwriteSelections: {} })
+  expect(options.skipTestCases).toBe(false)
+  expect(options).not.toHaveProperty('updateFunctions')
+  expect(options).not.toHaveProperty('setOverwriteSelections')
+  expect(options.decisions.rows.filter(row => row.key === 'RULE:8')).toMatchObject([
+    { targetVersion: null, latest: true }, { targetVersion: null, latest: true },
+  ])
   expect(options.decisions.projects).toEqual({
     Alpha: { mode: 'NEW', code: 'Alpha', name: '授信' }, Beta: { mode: 'NEW', code: 'Beta', name: '上游' },
   })

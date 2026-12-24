@@ -25,10 +25,10 @@ test('资源切换后忽略原资源迟到的版本列表', async () => {
   expect(view.vm.versions.map(item => item.versionId)).toEqual(['80']); view.unmount()
 })
 
-test('最新规则仅映射资源，保持跟随最新策略且不查询固定版', async () => {
+test('旧包缺少固定版本时明确要求重新导出，禁止静默跟随生产', async () => {
   const view = mount({ source: { ...source, refType: 'RULE', targetResourceType: 'RULE', versionSource: 'LATEST' }, modelValue: { resourceId: '50' } }); await flushPromises()
   expect(api.listTransferVersionCandidates).not.toHaveBeenCalled()
-  expect(view.text()).toContain('保持最新版策略'); view.unmount()
+  expect(view.text()).toContain('旧包缺少固定版本，请重新导出'); view.unmount()
 })
 
 test('变更任一映射身份后不再显示旧预检通过，并保留目标名称', async () => {
@@ -40,4 +40,13 @@ test('变更任一映射身份后不再显示旧预检通过，并保留目标�
   expect(view.text()).not.toContain('校验通过'); expect(view.text()).toContain('重新预检')
   await view.setProps({ modelValue: { ...binding, expectedSnapshotId: '92' } })
   expect(view.text()).not.toContain('校验通过'); view.unmount()
+})
+
+test('名单库外部版本通过名单资源目录选择', async () => {
+  api.listTransferResources.mockResolvedValue({ data: { records: [{ id: '9', name: '拒绝名单', scope: 'GLOBAL' }] } })
+  const view = mount({ source: { ...source, refType: 'LIST_LIBRARY', targetResourceType: 'LIST_LIBRARY' } })
+  const result = await view.vm.fetchResources({ query: '拒绝', pageNum: 1, pageSize: 20 })
+  expect(api.listTransferResources).toHaveBeenCalledWith({ nodeType: 'LIST', keyword: '拒绝', pageNum: 1, pageSize: 20 })
+  expect(result.records).toEqual([{ id: '9', label: '拒绝名单 · 全局' }])
+  view.unmount()
 })

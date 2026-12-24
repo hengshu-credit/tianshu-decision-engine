@@ -79,6 +79,7 @@ public class OfflineResourceTransferService {
     @Resource private com.hengshucredit.rule.server.service.FunctionMethodCatalogService nativeCatalog;
     private final TransferBundleCodec codec = new TransferBundleCodec();
     @Resource private TransferVersionService versionTransfers;
+    @Resource private TransferFreeze freeze;
     @Resource private TransferFixedVersionPlan fixedVersions;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess transferAccess;
 
@@ -237,16 +238,25 @@ public class OfflineResourceTransferService {
         }
         Map<String, Map<String, String>> identities = new LinkedHashMap<>();
         Map<Long, Map<Long, String>> fieldPaths = new LinkedHashMap<>();
+        var graph = freeze == null ? null : freeze.graph();
+        if (graph != null) {
+            graph.reserve(queue);
+            for (var root : roots) if ("FIXED".equals(selectedVersions.get(root.value()).versionMode())) {
+                requireExport(root);
+                graph.resolve(root,selectedVersions.get(root.value()),null);
+            }
+        }
         var snapshots = new TransferSnapshots(governedResourceMapper, governedResourceVersionMapper);
         Map<TransferKey, GovernedResourceVersion> batch = new LinkedHashMap<>();
         while (!queue.isEmpty()) {
-            TransferKey key = queue.removeFirst();
-            if (resources.containsKey(key.value())) continue;
+            TransferKey packed = queue.removeFirst();
+            if (resources.containsKey(packed.value())) continue;
+            TransferKey key = graph == null ? packed : graph.original(packed);
             if (batch.isEmpty() && !queue.isEmpty() && governedResourceMapper != null && governedResourceVersionMapper != null) {
                 var window = new LinkedHashSet<TransferKey>();
                 window.add(key);
                 for (var next : queue) {
-                    if (!resources.containsKey(next.value())) window.add(next);
+                    if (!resources.containsKey(next.value()) && (graph==null || graph.selected(next)==null)) window.add(next);
                     if (window.size() >= TransferSnapshots.BATCH_SIZE) break;
                 }
                 for (var next : window) requireExport(next);
@@ -264,9 +274,13 @@ public class OfflineResourceTransferService {
                 continue;
             }
             GovernedResourceAdapter adapter = adapterRegistry.require(key.type().name());
-            var selection = selectedVersions.get(key.value());
+            var selection = selectedVersions.get(packed.value());
             boolean prefetched = batch.containsKey(key) && key.type() != TransferResourceType.MODEL;
             var version = batch.remove(key);
+            if (graph!=null) {
+                version = graph.resolve(packed,selection,version);
+                prefetched = true;
+            }
             ResourceSnapshot snapshot = prefetched ? checkedSnapshot(key, selection, adapter, version)
                     : exportSnapshot(key, selection, adapter);
             Map<String, Object> configuration = CanonicalJson.readMap(snapshot.snapshotJson());
@@ -275,7 +289,7 @@ public class OfflineResourceTransferService {
             // 外数/数据库/鉴权敏感字段不还原，必须在目标环境重新配置。
             if (key.type() == TransferResourceType.MODEL && secretCodec != null) {
                 configuration = secretCodec.restore(snapshot);
-                Long snapshotId = selectedModelSnapshot(key, selectedVersions.get(key.value()), snapshot);
+                Long snapshotId = graph == null ? selectedModelSnapshot(key, selection, snapshot) : version.getId();
                 if (snapshotId != null) configuration.put("_transferSourceGovernedSnapshot", snapshotId);
                 Object fileVersionId = configuration.remove("_modelContentVersionId");
                 if (fileVersionId != null) configuration.put("_transferSourceModelVersion", fileVersionId);
@@ -295,10 +309,28 @@ public class OfflineResourceTransferService {
                         String.valueOf(configuration.get("modelFileName")), content, (String) configuration.get("modelDigest"))));
             }
             List<TransferBundle.Reference> references = new ArrayList<>();
+            Set<String> explicit = new LinkedHashSet<>();
+            if (graph!=null) {
+                for (var original : TransferVersionReferences.scan(configuration))
+                    if (!"LATEST".equals(original.versionSource())) explicit.add(original.path());
+                boolean fixed = !packed.equals(key) || selection!=null && "FIXED".equals(selection.versionMode());
+                graph.stamp(packed,configuration,fixed);
+                graph.freeze(configuration,key.type().name(),"");
+            }
             var fixedVersions = TransferVersionReferences.scan(configuration);
             Set<String> versionPaths = new LinkedHashSet<>(); fixedVersions.forEach(value -> versionPaths.addAll(value.ownedPaths()));
             List<Map<String, Object>> versionReferences = fixedVersions.isEmpty() ? List.of() : versionTransfers.describe(configuration);
+            if (graph!=null) for (var ref : versionReferences) {
+                ref.put("originalVersionMode",explicit.contains(ref.get("path")) ? "FIXED" : "LATEST");
+                graph.enqueue(ref,queue,includeDependencies);
+            }
             for (ResourceDependencyRef dependency : adapter.collectDependencies(snapshot)) {
+                if (graph!=null && "FIELD_VALIDATION".equals(dependency.targetResourceType())
+                        && fixedVersions.stream().anyMatch(ref -> "FIELD_VALIDATION".equals(ref.refType())
+                        && Objects.equals(ref.refId(),dependency.targetResourceId()))) continue;
+                if (graph!=null && dependency.referencePath().matches(".*@[0-9]+$")
+                        && fixedVersions.stream().anyMatch(ref -> ref.scriptPath()!=null && ref.scriptPath().equals(
+                                toPointer(dependency.referencePath().replaceFirst("@[0-9]+$",""))))) continue;
                 if (versionPaths.contains(toPointer(dependency.referencePath()))) continue;
                 if (dependency.targetResourceType() == null || dependency.targetResourceId() == null) {
                     if (dependency.required()) throw new IllegalArgumentException("离线导出存在缺失依赖: " + key.value());
@@ -346,9 +378,9 @@ public class OfflineResourceTransferService {
                         !includeDependencies, identity.get("code"), identity.get("name")));
                 if (includeDependencies) queue.addLast(new TransferKey(targetType, dependency.targetResourceId()));
             }
-            resources.put(key.value(), new TransferBundle.Resource(key.value(), configuration,
+            resources.put(packed.value(), new TransferBundle.Resource(packed.value(), configuration,
                     references, requiredEnvironmentFields(key.type(), configuration), versionReferences,
-                    pageSettings == null || !withPageSettings.contains(key) || selectedVersions.containsKey(key.value()) && "FIXED".equals(selectedVersions.get(key.value()).versionMode())
+                    pageSettings == null || !packed.equals(key) || !withPageSettings.contains(key) || selectedVersions.containsKey(key.value()) && "FIXED".equals(selectedVersions.get(key.value()).versionMode())
                             ? List.of() : pageSettings.export(key)));
         }
         progress.report(82, "核对随包函数扩展");
@@ -552,6 +584,7 @@ public class OfflineResourceTransferService {
             item.put("sourceVersionMode", resource.fixedBusinessVersion() == null ? "UNSPECIFIED" : "FIXED");
             item.put("sourceBusinessVersion", resource.fixedBusinessVersion());
             if (resource.fixedBusinessVersion()!=null) { item.put("sourceVersion",resource.fixedBusinessVersion());item.put("sourceLatest",false); }
+            TransferFreeze.describe(resource.configuration(),item);
             item.put("scope",resource.configuration().getOrDefault("_transferOriginScope",resource.configuration().get("scope")));
             item.put("newGlobalProject",resource.configuration().get("_transferNewGlobalProject"));
             if(projectUpdates!=null && "GLOBAL".equals(item.get("scope"))) {
@@ -647,6 +680,7 @@ public class OfflineResourceTransferService {
             var currentScope = transferAccess == null ? null : transferAccess.current();
             item.put("targetProjectId", destination != null && destination > 0 ? destination : null);
             item.put("canOverwriteVersion", currentScope != null && destination != null && currentScope.can("transfer:overwrite", destination));
+            if (review.matchedHeads.containsKey(key)) item.put("matchedSnapshotId",review.matchedHeads.get(key));
             item.put("requiresOverwrite", !skipped.containsKey(key) && needsOverwrite(source, target, candidates.contains(key), options, preserveSourceScope));
             var choice = options.decision(key);
             boolean publication = choice == null ? !key.startsWith("RULE:") || Boolean.TRUE.equals(options.publishRules())
@@ -671,13 +705,19 @@ public class OfflineResourceTransferService {
                         var head = com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(
                                 () -> governedResourceVersionMapper.selectById(governed.getEffectiveVersionId()));
                         if (head!=null) {
+                            item.put("productionSnapshotId",head.getId());
+                            item.put("productionVersion",head.getDisplayVersion());
+                            if (choice != null && choice.targetVersion() != null && !"CREATE".equals(choice.action())
+                                    && choice.targetId() != null && type != TransferResourceType.PROJECT) {
+                                head = fixedVersions.requirePublished(type, targetId, choice.targetVersion(), lock);
+                            }
                             var live=CanonicalJson.readMap(head.getSnapshotJson());
                             if (target.reused() || candidates.contains(key)) {
                                 item.put("environmentChecks", TransferEnvironmentReview.check(source.requiredEnvironmentFields(), live));
                             }
                             item.put("targetCode",live.get(type.codeField)); item.put("targetName",live.get(type.nameField));
                             item.put("targetVersion",head.getDisplayVersion()); item.put("targetSnapshotId",head.getId());
-                            item.put("targetDigest",head.getSnapshotDigest()); item.put("targetLatest",true);
+                            item.put("targetDigest",head.getSnapshotDigest()); item.put("targetLatest",head.getId().equals(governed.getEffectiveVersionId()));
                             item.put("differences",TransferResourceComparison.reviewValues(type,originalResources.get(key).configuration(),live));
                         }
                     }
@@ -709,6 +749,15 @@ public class OfflineResourceTransferService {
         result.put("ruleCaseCount", TransferSelection.ruleCaseCount(active));
         result.put("packageKind", TransferBundleCodec.PACKAGE_KIND);
         var versions=versionTransfers==null ? List.<Map<String,Object>>of() : versionTransfers.preview(active,options,review.mappedIds(targets));
+        for (var ref : versions) {
+            if (!(ref.get("includedModel") instanceof String bound)) continue;
+            var parent = options.decision(bound);
+            var mapped = targets.get(bound);
+            if (parent!=null && !"PUBLISH".equals(parent.delivery()) && (mapped==null || !mapped.reused())) {
+                ref.put("valid",false);
+                ref.put("message","依赖 " + bound + " 尚未发布，请为上游选择发布独立版或复用一致版");
+            }
+        }
         result.put("versionAssociations",versions);
         var refsBySource=associations.stream().collect(java.util.stream.Collectors.groupingBy(row->row.get("sourceResourceKey")));
         var versionsBySource=versions.stream().collect(java.util.stream.Collectors.groupingBy(row->row.get("sourceResourceKey")));
@@ -1492,7 +1541,19 @@ public class OfflineResourceTransferService {
         if(resource.configuration().get("_transferNewGlobalProject")!=null) return null;
         var selectedAction=options.decision(resource.key());
         boolean ownerExists=targetProject>=0 && (!newProject || targetProject==0 || resource.configuration().get("_transferGlobalDestination")!=null);
-        if (selectedAction!=null && ownerExists && "REUSE".equals(selectedAction.action())
+        if (protectedGlobal && !(key.type()==TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(resource.configuration()))) {
+            var existing = projectUpdates.find(key.type(),resource.configuration(),0,review.lock);
+            if (existing==null || selectedAction!=null && selectedAction.targetId()!=null && existing.id()!=selectedAction.targetId())
+                throw new IllegalArgumentException("内置资源仅能绑定目标环境的对应内容：" + code);
+            var builtin = fixedVersions.builtin(resource,existing.id(),review.lock);
+            if (builtin!=null) review.fixedHeads.put(resource.key(),builtin.getId());
+            Map<String,Long> fields = key.type()==TransferResourceType.DATA_OBJECT
+                    ? previewFieldIds(resource.configuration(),existing.configuration()) : Map.of();
+            targets.put(resource.key(),new PreviewTarget(existing.id(),fields,true));
+            return new TransferConflict(resource.key(),key.type().name(),code,"IDENTICAL",
+                    key.type()+":"+existing.id(),"REUSE","复用目标环境内置资源");
+        }
+        if (selectedAction!=null && ownerExists && !options.fixedImport(resource) && "REUSE".equals(selectedAction.action())
                 && !(key.type()==TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(resource.configuration()))) {
             var desired=review.configuration(resource,targets,targetProject);
             var match=selectedAction.targetId()==null ? projectUpdates.find(key.type(),desired,targetProject,review.lock)
@@ -1506,14 +1567,22 @@ public class OfflineResourceTransferService {
             targets.put(resource.key(),new PreviewTarget(match.id(),fields,true));
             return new TransferConflict(resource.key(),key.type().name(),code,"REVIEWED_REUSE",key.type()+":"+match.id(),"REUSE","按审批选择复用现有内容");
         }
-        if (options.fixedImport(resource) && ownerExists) {
+        if (options.fixedImport(resource) && ownerExists
+                && !(key.type()==TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(resource.configuration()))) {
             var desired = review.configuration(resource, targets, targetProject);
             var existing = selectedAction!=null && selectedAction.targetId()!=null ? projectUpdates.byId(key.type(),selectedAction.targetId(),targetProject,review.lock)
                     : projectUpdates.find(key.type(), desired, targetProject, review.lock);
             if (existing != null) {
-                boolean offerChoice = preserveSourceScope && options.updatingSetProject();
-                boolean overwrite = options.overwritesFixed(resource.key(), offerChoice);
-                var plan = fixedVersions.compare(resource, existing.id(), desired, overwrite, modelFile, review.lock);
+                if (key.type()==TransferResourceType.EXTERNAL_API) {
+                    desired.remove("projectId");
+                    desired.remove("scope");
+                }
+                TransferProjectUpdate.preserveConnection(key.type(),desired,existing.configuration());
+                var plan = fixedVersions.compare(resource, existing.id(), desired, modelFile, review.lock);
+                if (selectedAction!=null && "REUSE".equals(selectedAction.action()) && (plan.same()==null
+                        || selectedAction.targetVersion()!=null && !Objects.equals(plan.same(),plan.numbered())))
+                    throw TransferPlanIssue.resource(selectedAction,Map.of("resourceCode",code),"targetVersion",
+                            "所选版本与重绑后的制品不同，请选自动比对以新增独立版本");
                 var configuration = plan.same() == null ? existing.configuration() : CanonicalJson.readMap(plan.same().getSnapshotJson());
                 var fields = switch(key.type()) {
                     case MODEL -> TransferModelFields.existingOutputPaths(resource.configuration(),configuration);
@@ -1522,19 +1591,15 @@ public class OfflineResourceTransferService {
                 };
                 targets.put(resource.key(), new PreviewTarget(existing.id(), fields, plan.same() != null));
                 String target = key.type() + ":" + existing.id();
-                if ((offerChoice || overwrite) && plan.numbered() != null && !Objects.equals(plan.same(),plan.numbered())) {
-                    review.add(resource, existing.id(), targetProject, desired, CanonicalJson.readMap(plan.numbered().getSnapshotJson()),
-                            List.of("固定版本 v" + resource.fixedBusinessVersion()), plan.numbered().getId() + ":" + plan.numbered().getSnapshotDigest(), offerChoice ? resource.fixedBusinessVersion() : null);
-                }
                 if (plan.same() != null) {
+                    review.matchedHeads.put(resource.key(),plan.same().getId());
                     review.fixedHeads.put(resource.key(), key.type() == TransferResourceType.RULE
                             ? versionTransfers.ruleBinding(existing.id(),plan.same().getDisplayVersion()) : plan.same().getId());
                     return new TransferConflict(resource.key(),key.type().name(),code,"IDENTICAL",target,
                             "REUSE","复用已匹配的目标固定版本 v" + plan.same().getDisplayVersion());
                 }
                 return new TransferConflict(resource.key(),key.type().name(),code,"FIXED_VERSION",target,
-                        overwrite ? "OVERWRITE_FIXED" : "NEW_FIXED", overwrite ? "覆盖目标同号版本，将影响固定引用该版本的规则"
-                        : "新建独立业务版本，保留生产最新版和原有固定引用");
+                        "NEW_FIXED", "新建独立业务版本，保留生产最新版和原有固定引用");
             }
         }
         if (selectedAction!=null && selectedAction.targetId()!=null && ownerExists && !"CREATE".equals(selectedAction.action())) {
@@ -1565,7 +1630,13 @@ public class OfflineResourceTransferService {
                         preserveSourceScope, review.lock);
                 if (match != null) {
                     if (match.reused() || match.update()) targets.put(resource.key(), new PreviewTarget(match.id(), Map.of(), match.reused()));
-                    if (match.reused()) return null;
+                    if (match.reused()) {
+                    if (fixedVersions!=null && resource.configuration().containsKey(TransferFreeze.META)) {
+                        var builtin = fixedVersions.builtin(resource, match.id(), review.lock);
+                        if (builtin!=null) review.fixedHeads.put(resource.key(),builtin.getId());
+                    }
+                    return null;
+                }
                     if (match.update()) review.add(resource, match.id(), owner, incoming, match.current(),
                             TransferResourceComparison.differences(key.type(), incoming, match.current()), "");
                     return new TransferConflict(resource.key(), key.type().name(), code, match.type(),
@@ -1732,6 +1803,7 @@ public class OfflineResourceTransferService {
     private Map<String, Object> previewConfiguration(TransferBundle.Resource resource, Map<String, PreviewTarget> targets,
                                                      TransferImportOptions options) {
         Map<String, Object> value = TransferBundle.copyConfiguration(resource.configuration());
+        TransferFreeze.strip(value);
         var versionPaths = new LinkedHashSet<String>();
         for (var version : TransferVersionReferences.scan(resource.configuration())) {
             versionPaths.add(version.path());
@@ -1886,6 +1958,7 @@ public class OfflineResourceTransferService {
         final List<TransferOverwriteCandidate> items = new ArrayList<>();
         final Map<String,String> desiredSignatures = new LinkedHashMap<>();
         final Map<String,Long> fixedHeads = new LinkedHashMap<>();
+        private final Map<String,Long> matchedHeads = new LinkedHashMap<>();
 
         /**
          * 初始化当前预检的覆盖复核状态并识别重复出现的资源类别。

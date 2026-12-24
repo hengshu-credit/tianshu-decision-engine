@@ -9,7 +9,16 @@ import java.util.*;
  * 区分引用位置、资源主键和版本主键，扫描结构化配置与脚本调用，并保护相应属性不被普通引用重写重复处理。
  */
 final class TransferVersionReferences {
-    private static final Set<String> VALUES = Set.of("defaultValue", "exampleValue", "testParams", "testSampleParams", "sampleParams", "description", "optionValue");
+    static boolean script(String key, Map<?,?> map) {
+        return Set.of("script","requestScript","responseScript","conditionExpression","expression").contains(key)
+                || "implScript".equals(key) && "SCRIPT".equals(map.get("implType"));
+    }
+
+    static boolean sourceType(String type) {
+        return Set.of("EXTERNAL_API", "EXTERNAL_DATASOURCE","DATABASE","SFTP","LIST_LIBRARY","FIELD_VALIDATION").contains(type);
+    }
+
+    static final Set<String> VALUES = Set.of("defaultValue", "exampleValue", "testParams", "testSampleParams", "sampleParams", "description", "optionValue");
     /**
      * 限制实例化，迁移固定引用的扫描与清单校验共用静态方法。
      */
@@ -111,7 +120,7 @@ final class TransferVersionReferences {
                 String type = rule ? "RULE" : "FUNCTION".equals(map.get("kind")) ? "FUNCTION" : String.valueOf(map.get("refType"));
                 String idField = rule ? "ruleId" : "FUNCTION".equals(type) ? "functionId" : map.containsKey("refId") ? "refId" : map.containsKey("varId") ? "varId" : "_varId";
                 String versionField = rule ? "versionBindingId" : "versionId";
-                if (!Set.of("RULE", "VARIABLE", "CONSTANT", "MODEL", "MODEL_OUTPUT", "DATA_OBJECT", "DATA_OBJECT_ROOT", "EXTERNAL_API", "FUNCTION").contains(type))
+                if (!sourceType(type) && !Set.of("RULE", "VARIABLE", "CONSTANT", "MODEL", "MODEL_OUTPUT", "DATA_OBJECT", "DATA_OBJECT_ROOT", "EXTERNAL_API", "FUNCTION").contains(type))
                     throw new IllegalArgumentException("不支持的固定版本引用类型: " + type);
                 Long id = positive(map.get(idField)), version = positive(map.get(versionField));
                 List<String> aliases = new ArrayList<>();
@@ -120,7 +129,8 @@ final class TransferVersionReferences {
                         case "leftOperand" -> List.of("leftVarId", "_varId", "varId", "_condVarId");
                         case "rightOperand" -> List.of("rightVarId", "_rightVarId");
                         case "targetOperand" -> List.of("_targetVarId", "varId");
-                        case "matchOperand" -> List.of("_matchVarId");
+                        case "callOperand" -> "EXTERNAL_API".equals(type) ? List.of("apiId") : List.of("functionId");
+                    case "matchOperand" -> List.of("_matchVarId");
                         case "checkOperand" -> List.of("_checkVarId");
                         case "operand", "sourceOperand", "valueOperand" -> List.of("_varId", "varId");
                         default -> List.of();
@@ -132,7 +142,8 @@ final class TransferVersionReferences {
             }
             for (var entry : map.entrySet()) {
                 String key = String.valueOf(entry.getKey());
-                if (("script".equals(key) || "implScript".equals(key) && "SCRIPT".equals(map.get("implType"))) && entry.getValue() instanceof String script && !script.isBlank()) scanScript(script, TransferJsonPath.child(path, key), result);
+                if (key.startsWith("_transfer") || "modelContent".equals(key)) continue;
+                if (script(key,map) && entry.getValue() instanceof String script && !script.isBlank()) scanScript(script, TransferJsonPath.child(path, key), result);
                 String child = TransferJsonPath.child(path, key);
                 if (ExternalApiExecutionConfig.isRequestFieldDefault(key, path, map))
                     ExternalApiExecutionConfig.visitDefaultOperands(entry.getValue(), child, TransferJsonPath::child,
@@ -144,7 +155,7 @@ final class TransferVersionReferences {
         } else if (node instanceof String text && (text.stripLeading().startsWith("{") || text.stripLeading().startsWith("["))) {
             Object parsed;
             try { parsed = JSON.parse(text); } catch (com.alibaba.fastjson.JSONException invalid) { return; }
-            visit(parsed, path + "/@json", null, "", "", result);
+            visit(parsed, path + "/@json", parent, parentPath, property, result);
         }
     }
 
@@ -192,7 +203,7 @@ final class TransferVersionReferences {
      * @param value 脚本实参表达式原文
      * @return 可直接核验的实参文本
      */
-    private static String literal(String value) {
+    static String literal(String value) {
         if (value.matches("[1-9][0-9]*")) return value;
         if (value.length() < 2 || !(value.startsWith("\"") && value.endsWith("\"") || value.startsWith("'") && value.endsWith("'")))
             throw new IllegalArgumentException("动态脚本版本引用必须先改为明确的资源和版本 ID，不能猜测跨环境映射");

@@ -9,6 +9,10 @@ package com.hengshucredit.rule.server.transfer;
  * @param versionId 指定版本的记录主键，最新版可为空
  */
 public record TransferRootRequest(String resourceType, Long resourceId, String versionMode, Long versionId) {
+    public TransferRootRequest {
+        if (versionMode == null) versionMode = "LATEST";
+    }
+
     /**
      * 默认选择生产最新版作为导出起点。
      *

@@ -49,7 +49,7 @@ public record TransferImportDecisions(
      * @param targetCode 目标业务编码
      * @param targetName 目标展示名称
      * @param targetVersion 指定的目标业务版本号
-     * @param latest 新业务版本是否作为生产最新版
+     * @param latest 标记已发布资源待人工验证后切换，导入不改已有生产指向
      * @param action 复用、新建、覆盖或建立版本等操作
      * @param delivery 保留草稿、提交审核或发布
      * @param expectedTargetSnapshot 预检时确认的目标快照主键
@@ -82,7 +82,7 @@ public record TransferImportDecisions(
          * @param targetCode 目标编码
          * @param targetName 目标展示名称
          * @param targetVersion 指定的目标业务版本号
-         * @param latest 新增版本是否成为生产最新版
+         * @param latest 验证后是否计划切换生产版本
          * @param action 资源导入方式
          * @param delivery 保留草稿、提交审批或发布
          * @param expectedTargetSnapshot 首次预检确认的目标快照主键

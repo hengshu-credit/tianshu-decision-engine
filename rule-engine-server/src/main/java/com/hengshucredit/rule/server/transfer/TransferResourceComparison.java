@@ -241,9 +241,8 @@ final class TransferResourceComparison {
         }
         for (String marker:List.of("_transferOriginScope","_transferPreserveGlobal","_transferProtectedGlobal","_transferGlobalDestination","_transferNewGlobalProject"))
             config.remove(marker);
+        TransferFreeze.strip(config);
         config.remove("_transferSourceModelVersion");
-        config.remove("_transferSourceGovernedSnapshot");
-        config.remove("_transferSourceRuleBinding");
         config.remove("_transferSourceFunctionVersion");
         // 内置来源由目标环境持久化，不属于可覆盖的业务配置。
         if (type == TransferResourceType.FUNCTION || type == TransferResourceType.DATA_OBJECT || type == TransferResourceType.VARIABLE)
@@ -271,6 +270,7 @@ final class TransferResourceComparison {
                     config.put("unitPrice", new java.math.BigDecimal(price.toString()).stripTrailingZeros());
             }
             case MODEL -> {
+                TransferModelFields.remapLocalOutputs(config,null);
                 config.remove("currentVersion"); config.remove("publishedVersion"); config.remove("businessVersion");
                 children(config.get("inputFields"), "modelId", "sourceOperand", "defaultOperand");
                 children(config.get("outputFields"), "modelId", "targetOperand", "transformOperand");

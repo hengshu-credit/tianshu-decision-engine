@@ -15,7 +15,7 @@
           <el-option v-for="field in selectedVersion?.fields || []" :key="field.id" :value="String(field.id)" :label="`${field.label} · ${field.valueType || '未声明类型'}`" />
         </el-select>
       </template>
-      <el-tag v-else type="info">保持最新版策略</el-tag>
+      <el-tag v-else type="info">旧包缺少固定版本，请重新导出</el-tag>
     </div>
     <p v-if="error || !bindingValidated" role="status" class="version-binding-message">{{ error || (!source.valid && source.message) || '选择已变更，请重新预检' }}</p>
     <el-tag v-else type="success" size="small">归属、类型和修订校验通过</el-tag>
@@ -41,7 +41,7 @@ export default {
   methods: {
     async fetchResources({ query, pageNum, pageSize }) {
       const type = this.source.targetResourceType
-      const response = await listTransferResources({ nodeType: ({ EXTERNAL_API: 'API', DATABASE: 'DB', SFTP: 'SFTP', EXTERNAL_DATASOURCE: 'DATASOURCE' })[type] || type, keyword: query, pageNum, pageSize })
+      const response = await listTransferResources({ nodeType: ({ EXTERNAL_API: 'API', LIST_LIBRARY: 'LIST', DATABASE: 'DB', SFTP: 'SFTP', EXTERNAL_DATASOURCE: 'DATASOURCE' })[type] || type, keyword: query, pageNum, pageSize })
       return { ...response.data, records: (response.data?.records || []).map(row => ({ id: row.id, label: `${row.displayName || row.name || row.code} · ${row.scope === 'GLOBAL' ? '全局' : row.projectName || '项目 ' + row.projectId}` })) }
     },
     selectResource(id) { this.$emit('update:modelValue', { resourceId: id || null, versionId: null, fieldId: null, expectedSnapshotId: null }) },

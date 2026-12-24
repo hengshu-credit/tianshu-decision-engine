@@ -136,6 +136,16 @@ public record TransferImportOptions(Long targetProjectId,
         }
     }
 
+    /** 旧版覆盖请求一律拒绝，不能通过 API、合集或审批续办绕过生产隔离。 */
+    void requireIsolatedImport() {
+        if ("OVERWRITE".equals(normalizedResourcePolicy()) || Boolean.TRUE.equals(updateFunctions)
+                || normalizedResourceActions().values().stream().anyMatch(a -> a.startsWith("OVERWRITE"))
+                || overwriteSelection != null && !overwriteSelection.isEmpty()
+                || setOverwriteSelections != null && setOverwriteSelections.values().stream().anyMatch(m -> !m.isEmpty())
+                || decisions != null && decisions.rows() != null && decisions.rows().stream().anyMatch(r -> r.action().startsWith("OVERWRITE")))
+            throw new IllegalArgumentException("迁移禁止覆盖生产版本，请重新预检并选择新增独立版本");
+    }
+
     // 旧版请求可省略覆盖选择，显式提交空映射表示不覆盖任何资源。
     /**
      * 检查覆盖资源键和令牌，保留未提供选择与显式空选的区别。
@@ -255,7 +265,7 @@ public record TransferImportOptions(Long targetProjectId,
         }
         var actions = new java.util.LinkedHashMap<>(normalizedResourceActions());
         for (var row : selected) actions.put(row.key(), switch (row.action()) {
-            case "NEW_VERSION" -> row.latest() ? "OVERWRITE" : "NEW_FIXED";
+            case "NEW_VERSION" -> "NEW_FIXED";
             case "CREATE" -> "SUFFIX";
             default -> row.action();
         });
@@ -301,8 +311,12 @@ public record TransferImportOptions(Long targetProjectId,
      */
     boolean fixedImport(TransferBundle.Resource resource) {
         var choice = decision(resource.key());
-        if (choice == null) return resource.fixedBusinessVersion() != null;
-        return "OVERWRITE_FIXED".equals(choice.action()) || "NEW_VERSION".equals(choice.action()) && !choice.latest();
+        if (choice == null) return resource.fixedBusinessVersion() != null
+                || resource.configuration().containsKey(TransferFreeze.META) && !resource.key().startsWith("PROJECT:")
+                && !Boolean.TRUE.equals(resource.configuration().get("_transferProtectedGlobal"));
+        return "NEW_VERSION".equals(choice.action()) || "OVERWRITE_FIXED".equals(choice.action())
+                || "REUSE".equals(choice.action()) && !resource.key().startsWith("PROJECT:")
+                && !Boolean.TRUE.equals(resource.configuration().get("_transferProtectedGlobal"));
     }
 
     /**

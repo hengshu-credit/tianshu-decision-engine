@@ -108,7 +108,6 @@
           <el-button v-if="planReceipt.planId || planReceipt.id" link @click="openPlan(planReceipt.planId || planReceipt.id)">查看送审清单</el-button>
           <route-button v-permission="'approval:view'" link :to="'/approval/' + planReceipt.approvalRequestId">查看审批申请 {{ planReceipt.approvalRequestId }}</route-button>
         </el-alert>
-        <el-checkbox v-model="options.updateFunctions" :disabled="!importFile || applying">预检已有函数方法变更</el-checkbox>
         <el-checkbox v-model="options.skipTestCases" :disabled="!importFile || applying">跳过包内固定用例，保留目标环境用例</el-checkbox>
         <section v-if="!isProjectSet && inventory.length>1 && options.targetScope === 'PROJECT'" class="import-options" :inert="applying">
           <div v-for="member in inventory" :key="member.code" class="set-target-row">
@@ -152,17 +151,11 @@
               <summary>查看预检问题（{{ project.issues.length }} 项）</summary>
               <ul><li v-for="[message, count] in project.issueCounts" :key="message">{{ message }}<span v-if="count > 1">（{{ count }} 项）</span></li></ul>
             </details>
-            <p v-if="project.functionUpdates?.length">更新已有函数方法：{{ project.functionUpdates.join('、') }}</p>
-            <el-alert v-if="project.overwriteWarnings?.length && !setResult.applied" title="共享函数覆盖冲突"
-              type="warning" show-icon :closable="false">
-              <ul><li v-for="warning in project.overwriteWarnings" :key="warning">{{ warning }}</li></ul>
-            </el-alert>
             <transfer-skipped-resources v-if="setResult?.applied" title="实际跳过的资源" :rows="project.skippedResources || []" />
             <p v-if="setResult && !project.installationBound && !setResult.applied && !Object.hasOwn(setTargetsDraft, project.code) && project.lineage?.resources?.some(item => ['DATABASE', 'SFTP', 'EXTERNAL_DATASOURCE'].includes(item.resourceType))">新建项目尚未关联本安装的凭据。可先导入草稿，配置目标连接后再验证发布。</p>
-            <p v-if="project.overwriteCandidates?.length && !setResult.applied">待确认覆盖 {{ project.overwriteCandidates.length }} 项，可在导入时逐项选择。</p>
-            <details v-else-if="project.resourceUpdates?.length" class="set-resource-updates" open>
-              <summary>{{ setResult.applied ? '预检更新清单' : '将更新的资源' }}（{{ project.resourceUpdates.length }} 项）</summary>
-              <p>规则会按目标依赖重新编译，结果与生效版本一致时复用原版本。</p>
+            <details v-if="project.resourceUpdates?.length" class="set-resource-updates" open>
+              <summary>{{ setResult.applied ? '预检更新清单' : '需对照的资源' }}（{{ project.resourceUpdates.length }} 项）</summary>
+              <p>规则会按目标依赖重新编译，结果与已发布版本一致时复用，否则创建独立版本。</p>
               <ul><li v-for="item in project.resourceUpdates" :key="item">{{ item }}</li></ul>
             </details>
           </div>
@@ -212,28 +205,14 @@
             <span v-show="!(options.targetScope === 'PROJECT' && options.createProject)" class="project-create-fields__placeholder">开启“导入时新建项目”后，在此填写目标项目编码和名称。</span>
           </div>
           <div class="import-options__policies">
-            <el-checkbox v-model="options.publishRules">导入并发布规则</el-checkbox>
-            <div class="import-field">
-              <span class="import-field__label">变量同码策略</span>
-              <el-select v-model="options.variablePolicy" aria-label="变量同码策略" placeholder="变量同码策略">
-                <el-option label="同编码同类型复用" value="REUSE" />
-                <el-option label="新建并追加后缀" value="SUFFIX" />
-              </el-select>
-            </div>
-            <div class="import-field">
-              <span class="import-field__label">资源冲突策略</span>
-              <el-select v-model="options.resourcePolicy" aria-label="资源冲突策略" placeholder="资源冲突策略">
-                <el-option label="新建并追加后缀" value="SUFFIX" />
-                <el-option label="复用相同配置" value="REUSE" />
-              </el-select>
-            </div>
+            <el-checkbox v-model="options.publishRules">规则默认发布独立版</el-checkbox>
             <div class="import-field">
               <span class="import-field__label">新建后缀</span>
               <el-input v-model="options.suffix" aria-label="新建后缀" placeholder="新建后缀，如 _dev" />
             </div>
           </div>
         </el-form>
-        <p class="import-hint">修改去向或策略后需重新预览冲突，同一文件可复用上传结果。审批通过后才会写入目标环境。</p>
+        <p class="import-hint">修改去向后请重新预检。可在核对表中为每项资源选择生产目标、业务版本和交付方式。审批后发布独立版，已有资源需验证后再切换生产。</p>
         <el-alert v-if="preview?.modelScanIssue" :title="preview.modelScanIssue" type="error" :closable="false" />
         <p v-if="options.publishRules && preview?.ruleCaseCount" class="import-hint">
           所选规则携带 {{ preview.ruleCaseCount }} 个固定用例。用例按导入选项保留，发布时不会自动执行。需要回归时可在规则测试页运行。
@@ -303,16 +282,6 @@
               <el-tag v-if="item.recommendedAction === 'REUSE'" size="small" type="success">系统建议复用</el-tag>
               <span v-if="item.existingResourceKey" class="resource-reuse-target">目标候选：{{ item.existingResourceKey }}</span>
             </template>
-            <el-select
-              v-if="item.reviewable && item.resourceType !== 'PROJECT'"
-              v-model="resourceActionsDraft[item.key]"
-              size="small"
-              class="resource-action-select"
-              aria-label="迁移处理方式"
-              @change="explicitActionKeys.add(item.key)"
-            >
-              <el-option v-for="action in resourceActionOptions(item)" :key="action.value" :label="action.label" :value="action.value" />
-            </el-select>
           </div>
         </el-checkbox-group>
         <el-pagination v-if="preview.resources.length > reviewPageSize" v-model:current-page="resourcePage"
@@ -339,8 +308,12 @@
         <el-table-column prop="resourceType" label="资源类型" width="150" />
         <el-table-column prop="resourceCode" label="编码" min-width="180" />
         <el-table-column prop="conflictType" label="冲突" width="180" />
-        <el-table-column prop="recommendedAction" label="建议" width="150" />
-        <el-table-column prop="message" label="处理说明" min-width="260" />
+        <el-table-column label="建议" width="150">
+          <template #default="{ row }">{{ row.conflictType === 'TYPE_CONFLICT' || row.conflictType === 'RULE_CODE_CONFLICT' ? '另行新增' : '在核对表中比对版本' }}</template>
+        </el-table-column>
+        <el-table-column label="处理说明" min-width="260">
+          <template #default="{ row }">{{ conflictMessage(row) }}</template>
+        </el-table-column>
       </el-table>
       <el-pagination v-if="previewDifferences.length > reviewPageSize" v-model:current-page="differencePage"
         :total="previewDifferences.length" :page-size="reviewPageSize" :pager-count="5" size="small" layout="total, prev, pager, next" />
@@ -413,7 +386,7 @@
       </el-tab-pane>
     </el-tabs>
 
-    <transfer-import-review ref="resourceReview" :busy="applying" :activity="importActivity" @submit="submitReview" @search="item=>searchAssociationCandidates(item,true)" />
+    <transfer-import-review ref="resourceReview" :busy="applying" :activity="importActivity" @submit="submitReview" @search="searchAssociationCandidates" />
     <el-dialog v-if="pageActive" v-model="planVisible" title="迁移申请详情" width="min(960px, 94vw)" destroy-on-close>
       <transfer-plan-receipt v-if="planVisible && planId" :id="planId" />
     </el-dialog>
@@ -515,6 +488,7 @@ export default {
       setTargetsDraft: Object.create(null),
       preview: null,
       previewFile: null,
+      reviewedPreview: null,
       previewOptionsSignature: '',
       previewRequestId: 0,
       previewError: '',
@@ -537,13 +511,10 @@ export default {
       selectedExportRootKey: '',
       options: {
         targetScope: 'PROJECT', targetProjectId: '', createProject: false,
-        projectCode: '', projectName: '', publishRules: false, updateFunctions: false, skipTestCases: false,
-        variablePolicy: 'REUSE', resourcePolicy: 'SUFFIX', suffix: '_imported',
+        projectCode: '', projectName: '', publishRules: false, skipTestCases: false, suffix: '_imported',
         selectedResourceKeys: [], resourceBindings: {}, fieldBindings: {}
       },
       selectedResourceKeysDraft: [],
-      resourceActionsDraft: {},
-      explicitActionKeys: new Set(),
       resourceBindingsDraft: {},
       fieldBindingsDraft: {},
       versionBindingsDraft: {},
@@ -622,7 +593,6 @@ export default {
       return Boolean(this.preview && !this.previewing && this.importFile === this.previewFile
         && this.optionsSignature === this.previewOptionsSignature && !this.preview.permissionIssues?.length && !this.preview.missingFunctionLibraries?.length && !this.preview.modelScanIssue
         && !(this.preview.conflicts || []).some(row => ['FUNCTION_UPDATE_REQUIRED', 'FUNCTION_INCOMPATIBLE'].includes(row.conflictType))
-        && !(this.preview.resources || []).some(row => row.conflictType === 'TYPE_CONFLICT' && this.resourceActionsDraft[row.key] !== 'SUFFIX')
         && (this.preview.versionAssociations || []).every(row => row.valid))
     },
     previewFunctionJars() {
@@ -692,8 +662,6 @@ export default {
     optionsSignature() { this.planReceipt = null },
     setTargetsDraft: { deep: true, flush: 'sync', handler() { this.invalidatePreview() } },
     options: { deep: true, flush: 'sync', handler() { this.invalidatePreview() } },
-    'options.variablePolicy': { flush: 'sync', handler() { this.clearSuggestedActions(true) } },
-    'options.resourcePolicy': { flush: 'sync', handler() { this.clearSuggestedActions(false) } }
   },
   activated() { this.pageActive = true },
   deactivated() {
@@ -857,8 +825,9 @@ export default {
     resourceVersionLabel(item) {
       if (!item) return ''
       if (item.versionLabel) return item.versionLabel
-      const version = item.version ?? item.versionNo ?? item.configuration?.versionNo
-      return version == null ? '' : `指定 v${version}`
+      const version = item.sourceVersion ?? item.version ?? item.versionNo ?? item.configuration?.versionNo
+      if (version == null) return ''
+      return (item.sourceLatest === true ? '导出时最新 v' : '指定 v') + version
     },
     invalidatePreview() {
       this.resourcePage = this.differencePage = 1
@@ -873,22 +842,15 @@ export default {
       }
       this.previewRequestId += 1
       this.preview = null
+      this.reviewedPreview = null
       this.setResult = null
       this.previewFile = null
       this.previewOptionsSignature = ''
       this.previewError = ''
       this.previewing = false
     },
-    clearSuggestedActions(variables) {
-      // 切换默认策略时丢弃旧预检自动回填的建议，保留用户逐项指定的处理方式。
-      for (const key of Object.keys(this.resourceActionsDraft)) {
-        if (key.startsWith('VARIABLE:') === variables && !this.explicitActionKeys.has(key)) delete this.resourceActionsDraft[key]
-      }
-    },
     resetTargetBindings() {
-      // 目标 ID、覆盖动作和目标版本仅适用于原去向，不能跨项目复用。
-      this.resourceActionsDraft = {}
-      this.explicitActionKeys.clear()
+      // 资源、字段和版本绑定仅适用于原去向。
       this.resourceBindingsDraft = {}
       this.fieldBindingsDraft = {}
       this.versionBindingsDraft = {}
@@ -910,7 +872,6 @@ export default {
       this.importActivity?.controller.abort()
       this.importActivity = null
       this.options.skipTestCases = false
-      this.options.updateFunctions = false
       this.importFile = upload?.raw || null
       this.selectedLineageRoot = ''
       this.selectedLineageProject = ''
@@ -954,7 +915,12 @@ export default {
     async exportPackage() {
       if (this.exporting || this.readingBaseline) return
       this.exportError = ''
-      const roots = this.roots.map(item => ({ resourceType: item.resourceType, resourceId: item.resourceId, ...(item.versionSelection?.versionMode === 'FIXED' ? { versionMode: 'FIXED', versionId: item.versionSelection.versionId } : {}) }))
+      const roots = this.roots.map(item => ({
+        resourceType: item.resourceType, resourceId: item.resourceId,
+        ...(item.versionSelection?.versionMode === 'FIXED'
+          ? { versionMode: 'FIXED', versionId: item.versionSelection.versionId }
+          : { versionMode: 'LATEST' }),
+      }))
       if (!roots.length || roots.some(item => !/^[1-9]\d*$/.test(String(item.resourceId)) || BigInt(item.resourceId) > 9223372036854775807n)) {
         ElMessage.warning('请为每一行选择要导出的资源')
         return
@@ -1027,33 +993,45 @@ export default {
       const rows=projects.filter(group=>!this.skippedProjects.includes(group.code)).flatMap(group=>(group.reviewRows || []).map(item=>{
         const typeLabel=RESOURCE_TYPES.find(t=>t.value===item.resourceType)?.label || item.resourceType
         const member=item.member || group.code, sourceCode=item.sourceProjectCode || member
-        const global = item.destinationProjectId != null && Number(item.destinationProjectId) === 0
+        const global = String(item.destinationProjectId) === '0'
         const scopeLabel = global ? '全局' : item.destinationProjectId || item.destinationCode ? '项目' : item.scope === 'GLOBAL' ? '全局' : '项目'
-        const copyRule = item.conflictType === 'RULE_CODE_CONFLICT'
+        const copying = item.resourceType !== 'PROJECT' && (item.targetId != null || ['TYPE_CONFLICT', 'RULE_CODE_CONFLICT'].includes(item.conflictType))
         const suffix = this.isProjectSet ? '_imported' : this.options.suffix.trim() || '_imported'
         return {...item,initiallySelected:this.isProjectSet || selected.has(item.key),member,rowId:member+'|'+item.key,typeLabel,subtype:item.subtype || '—',
-          ...(copyRule && { targetCode: item.resourceCode + suffix, targetName: (item.resourceName || item.resourceCode) + suffix }),
+          ...(copying && { createCode: item.resourceCode + suffix, createName: (item.resourceName || item.resourceCode) + suffix }),
+          ...(item.resourceType === 'PROJECT' && item.targetId == null && {
+            createCode: item.destinationCode || this.memberCodesDraft[member] || this.options.projectCode || item.resourceCode,
+            createName: item.destinationName || this.memberNamesDraft[member] || this.options.projectName || item.resourceName,
+          }),
+          bindings: this.isProjectSet ? null : { resourceBindings: this.resourceBindingsDraft, fieldBindings: this.fieldBindingsDraft, versionBindings: this.versionBindingsDraft },
           builtin:item.builtIn===true?'是':item.builtIn===false?'否':'待核对',projectCode:global ? '全局' : item.destinationCode || sourceCode || '全局',
           projectName:global ? '全局' : item.destinationName || item.sourceProjectName || sourceCode || '全局', scopeLabel,
           defaultDelivery:item.resourceType === 'RULE' && this.options.publishRules ? 'PUBLISH' : null,
           sourceVersion:item.sourceVersion || item.sourceBusinessVersion || '未声明',sourceLatest:item.sourceLatest==null?'未声明':item.sourceLatest?'是':'否',
-          baselineVersion:item.targetVersion || null,comparison:item.reused?'一致':item.targetId?'有差异':'待新建',
+          baselineVersion:item.targetVersion || null,comparison:item.conflictType === 'IDENTICAL' || item.reused && !item.conflictType ? '一致' : item.targetId ? '有差异' : '待新建',
           differences:item.differences || (item.changedFields || []).map(field=>({field,source:'有变更',target:'现有版本'}))}
       }))
       if (!rows.length) {
         this.previewError = '没有可送审的资源明细，请重新预检'
         return
       }
-      this.$refs.resourceReview?.open?.(rows,keep)
+      // 仅返回同一轮预检时恢复表格，换包或重新预检不能复用旧目标和勾选。
+      const source = this.isProjectSet ? this.setResult : this.preview
+      this.$refs.resourceReview?.open?.(rows, keep && source === this.reviewedPreview)
+      this.reviewedPreview = source
     },
     async submitReview(rows) {
       if (this.applying || !rows.length || !this.importFile) return
       this.planReceipt = null
+      if (rows.some(row => !['NEW_VERSION', 'REUSE', 'CREATE'].includes(row.action))) {
+        this.$refs.resourceReview?.fail?.([{ message: '迁移操作已失效，请重新预检并选择版本处理方式' }])
+        return
+      }
       const selected = new Set(rows.map(row => row.key))
       const unresolvedFunction = this.preview?.conflicts?.some(row => ['FUNCTION_UPDATE_REQUIRED', 'FUNCTION_INCOMPATIBLE'].includes(row.conflictType)
         && (!row.resourceKey || selected.has(row.resourceKey)))
-      const invalidType = this.preview?.resources?.some(row => selected.has(row.key) && row.conflictType === 'TYPE_CONFLICT'
-        && this.resourceActionsDraft[row.key] !== 'SUFFIX')
+      const invalidType = this.preview?.resources?.some(item => item.conflictType === 'TYPE_CONFLICT'
+        && rows.some(row => row.key === item.key && row.action !== 'CREATE' && (!row.targetId || String(row.targetId) === String(item.targetId))))
       if (!(this.isProjectSet ? this.setResult?.digest : this.reviewIsCurrent) || this.preview?.modelScanIssue || unresolvedFunction || invalidType) {
         this.$refs.resourceReview?.fail?.([{ message: '导入目标或选项已变化，请重新预检' }])
         return
@@ -1061,9 +1039,19 @@ export default {
       const requestId = this.previewRequestId
       const file=this.importFile, set=this.isProjectSet
       const decisions=this.scopeDecisions(rows)
-      const options=set ? {setTargets:this.selectedSetTargets(),
-        updateFunctions:this.options.updateFunctions,skipTestCases:this.options.skipTestCases,decisions}
-        : {...this.normalizedOptions(),decisions}
+      const options = set
+        ? { setTargets: this.selectedSetTargets(), skipTestCases: this.options.skipTestCases, decisions }
+        : { ...this.normalizedOptions(), decisions }
+      if (!set) {
+        // 核对表内的显式选择取代初次预检的关联建议，防止旧建议与逐行绑定冲突。
+        for (const item of this.preview.resources || []) {
+          for (const edge of item.associations || []) {
+            delete options.resourceBindings[edge.targetKey]
+            delete options.fieldBindings[edge.referenceKey]
+          }
+          for (const ref of item.versionAssociations || []) delete options.versionBindings[ref.referenceKey]
+        }
+      }
       this.applying=true
       const activity=this.importActivity=startActivity('提交迁移审批',true)
       try {
@@ -1079,13 +1067,6 @@ export default {
         if (preview.modelScanIssue) issues.push({ message: preview.modelScanIssue })
         if(issues.length || set && !preview.ready || !((set ? preview.digest : preview.packageDigest))){this.$refs.resourceReview?.fail?.(issues.length?issues:[{message:'请重新预检迁移方案'}]);endActivity(activity,'warning','请处理预检问题');return}
         if (!set && preview.packageDigest !== this.preview.packageDigest) throw new Error('预检摘要已变化，请重新核对原始 ZIP')
-        const overwriteKeys = new Set(rows.filter(row => row.action === 'OVERWRITE' || row.action === 'OVERWRITE_FIXED'
-          || row.action === 'NEW_VERSION' && row.latest).map(row => (set ? row.member : '') + '|' + row.key))
-        const selectedTokens = group => Object.fromEntries((group.overwriteCandidates || [])
-          .filter(candidate => overwriteKeys.has((set ? group.code : '') + '|' + candidate.sourceKey))
-          .map(candidate => [candidate.sourceKey, candidate.token]))
-        if(set)options.setOverwriteSelections=Object.fromEntries(preview.projects.map(p=>[p.code,selectedTokens(p)]))
-        else options.overwriteSelection=selectedTokens(preview)
         const response=await executeTransferTask({operation:set?'SET_PLAN_SUBMIT':'PLAN_SUBMIT',digest:set?preview.digest:preview.packageDigest,options},file,activity)
         if (file !== this.importFile || requestId !== this.previewRequestId) return
         if(!response.data?.approvalRequestId)throw new Error('迁移审批申请未创建')
@@ -1109,12 +1090,13 @@ export default {
       this.previewError = ''
       this.planReceipt = null
       this.previewing = true
+      this.reviewedPreview = null
       this.setResult = null
       const activity = this.importActivity = startActivity('预检项目合集', true)
       try {
         const response = this.inventory.length
-          ? await executeTransferTask({ operation: 'SET_PREVIEW', options: { updateFunctions: this.options.updateFunctions, setTargets, skipTestCases: this.options.skipTestCases, decisions: this.scopeDecisions() } }, file, activity)
-          : await transferProjectSet(file, null, activity, 98, this.options.updateFunctions, setTargets, undefined, this.options.skipTestCases)
+          ? await executeTransferTask({ operation: 'SET_PREVIEW', options: { setTargets, skipTestCases: this.options.skipTestCases, decisions: this.scopeDecisions() } }, file, activity)
+          : await transferProjectSet(file, null, activity, 98, setTargets, this.options.skipTestCases)
         if (file !== this.importFile || requestId !== this.previewRequestId) return
         if (!response.data?.digest || !Array.isArray(response.data.projects)) throw new Error('服务端未返回完整的项目合集预检结果')
         this.setResult = response.data
@@ -1156,11 +1138,6 @@ export default {
         this.preview = response.data
         this.selectedResourceKeysDraft = (response.data.selectedResourceKeys
           || (response.data.resources || []).map((item) => item.key)).slice()
-        this.resourceActionsDraft = { ...this.resourceActionsDraft }
-        const previewResources = response.data.resources || []
-        previewResources.forEach((item) => {
-          if (item.selectedAction) this.resourceActionsDraft[item.key] = item.selectedAction
-        })
         this.resourceBindingsDraft = { ...(this.options.resourceBindings || {}), ...this.resourceBindingsDraft }
         for (const edge of this.preview.associations || []) {
           if (edge.sameCodeCandidateCount === 1 && edge.suggestedTargetId && this.resourceBindingsDraft[edge.targetKey] == null) {
@@ -1190,7 +1167,9 @@ export default {
       const singleTarget = this.inventory.length < 2 && this.options.targetScope === 'PROJECT'
       const createProject = singleTarget && Boolean(this.options.createProject)
       return {
-        ...this.options,
+        targetScope: this.options.targetScope,
+        skipTestCases: this.options.skipTestCases,
+        suffix: this.options.suffix,
         createProject,
         targetProjectId: singleTarget && !createProject && this.options.targetProjectId
           ? this.options.targetProjectId : null,
@@ -1199,14 +1178,21 @@ export default {
         projectBindings: {},
         publishRules: Boolean(this.options.publishRules),
         selectedResourceKeys: this.selectedResourceKeysDraft.slice(),
-        resourceActions: { ...this.resourceActionsDraft },
+        variablePolicy: 'REUSE', resourcePolicy: 'REUSE', resourceActions: {},
         resourceBindings: { ...this.resourceBindingsDraft },
         fieldBindings: { ...this.fieldBindingsDraft },
         versionBindings: { ...this.versionBindingsDraft },
       }
     },
-    async searchAssociationCandidates(association,fromReview=false) {
+    async searchAssociationCandidates(association, original) {
       if (!association) return
+      const target = original || (this.preview?.associations || []).find(item => item.referenceKey === association.referenceKey)
+      if (!target) return
+      const query = (target.searchId || 0) + 1
+      target.searchId = query
+      target.fieldCandidates = []
+      const targetResourceId = Object.hasOwn(association, 'targetResourceId')
+        ? association.targetResourceId : this.resourceBindingsDraft[association.targetKey]
       try {
         const response = await listTransferResources({
           nodeType: LINEAGE_TYPES[association.targetResourceType] || association.targetResourceType,
@@ -1222,30 +1208,22 @@ export default {
           projectId: item.projectId,
           fields: item.fields || [],
         }))
-        const target = fromReview ? association : (this.preview?.associations || []).find((item) => item.referenceKey === association.referenceKey)
-        if (target) {
-          target.candidates = candidates
-          const targetResourceId = association.targetResourceId || this.resourceBindingsDraft[association.targetKey]
-          if (target.childPath && targetResourceId) {
-            const fieldsResponse = await listTransferResourceFields(association.targetResourceType,targetResourceId)
-            target.fieldCandidates = fieldsResponse.data || []
-          }
+        if (target.searchId !== query) return
+        target.candidates = candidates
+        if (target.childPath && targetResourceId) {
+          const fieldsResponse = await listTransferResourceFields(association.targetResourceType, targetResourceId)
+          if (target.searchId === query) target.fieldCandidates = fieldsResponse.data || []
         }
       } catch (error) {
-        ElMessage.error(error.message || '加载关联候选失败')
+        if (target.searchId === query) ElMessage.error(error.message || '加载关联候选失败')
       }
     },
-    resourceActionOptions(item) {
-      if (item.sourceVersionMode === 'FIXED' && item.conflictType === 'FIXED_VERSION') return [
-        { value: 'NEW_FIXED', label: '新建独立版本，保留生产版' },
-        ...(item.canOverwriteVersion === true ? [{ value: 'OVERWRITE_FIXED', label: '覆盖生产同号版本' }] : []),
-      ]
-      if (['TYPE_CONFLICT','RULE_CODE_CONFLICT'].includes(item.conflictType)) return [{ value: 'SUFFIX', label: '新建并追加后缀' }]
-      return [
-        { value: 'REUSE', label: '复用现有内容' },
-        ...(item.canOverwriteVersion === true ? [{ value: 'OVERWRITE', label: '覆盖现有内容' }] : []),
-        { value: 'SUFFIX', label: '新建并追加后缀' },
-      ]
+    conflictMessage(row) {
+      if (row.conflictType === 'TYPE_CONFLICT') return '同码目标类型不同，请选择其他兼容资源或另行新增'
+      if (row.conflictType === 'RULE_CODE_CONFLICT') return '其他项目已使用此规则编码，请核对新增编码或选择目标项目中的资源'
+      if (/覆盖/.test(row.message || '') || ['OVERWRITE', 'OVERWRITE_FIXED'].includes(row.recommendedAction))
+        return '内容一致时复用已发布版本，否则新增独立版本。已有资源保持当前生产版'
+      return row.message
     },
     validateTargetOptions() {
       if(this.globalMode==='EXISTING' && !this.globalTarget){ElMessage.warning('请选择独立全局内容的目标项目');return false}
@@ -1339,7 +1317,7 @@ export default {
 .project-create-fields.is-enabled { border-color: var(--el-color-primary-light-5); background: var(--tianshu-info-bg); }
 .project-create-fields__inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 7px; }
 .project-create-fields__placeholder { display: block; margin-top: 7px; color: var(--el-text-color-placeholder); font-size: 12px; line-height: 1.5; }
-.import-options__policies { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.import-options__policies { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: end; }
 .import-options__policies .el-checkbox { white-space: nowrap; }
 .preview-card { margin-top: 18px; }
 .preview-summary { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px 0; color: var(--el-text-color-secondary); font-size: 13px; }
@@ -1352,7 +1330,6 @@ export default {
 .selected-resource-list__heading span { color: var(--el-text-color-secondary); font-size: 12px; }
 .selected-resource-list__items { display: grid; gap: 8px; margin-top: 8px; }
 .resource-review-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.resource-action-select { width: 150px; }
 .resource-reuse-target { color: var(--el-text-color-secondary); font-size: 12px; }
 .inline-lineage-panel, .log-lineage-section { margin-top: 16px; padding: 12px; border: 1px solid var(--el-border-color-light); border-radius: 10px; background: var(--el-fill-color-extra-light); }
 .inline-lineage-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; color: var(--el-text-color-secondary); font-size: 12px; }

@@ -29,6 +29,7 @@ public class RuleModelOutputField {
     private String fieldLabel;
 
     /** 脚本中的引用名（对应变量，用于关联引擎变量） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String scriptName;
 
     /** 字段类型：STRING/NUMBER/INTEGER/DOUBLE/PROBABILITY/VECTOR */
@@ -37,12 +38,14 @@ public class RuleModelOutputField {
     private Boolean recordResult;
 
     /** 对应的目标变量名。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String targetField;
 
     /** 统一 Operand JSON：模型输出写入的引擎字段/路径 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String targetOperand;
     /** 模型内部输出特征名。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String featureName;
 
     /** 函数转换 Operand；顶层必须是 FUNCTION */
@@ -53,6 +56,7 @@ public class RuleModelOutputField {
     private Integer isProbability;
 
     /** 类别标签（概率输出时指定） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String category;
 
     /** 排序序号。 */

@@ -29,6 +29,21 @@ import java.util.*;
 @Service
 public class TransferImportPlanService {
     public static final String TYPE = "TRANSFER_PLAN";
+
+    /** 在既有整包审批之外，显式登记人工验证并按核准的范围切换或回滚。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String,Object> changeProduction(long id, String action, String comment, String actor) {
+        var plan = store.find(id,true);
+        requireReceiptAccess(plan);
+        requireTargetVisibility(plan);
+        if (!"APPLIED".equals(plan.status()) || !"APPROVED".equals(store.review(plan).status()))
+            throw new IllegalStateException("只有已审批执行完成的方案可以切换版本");
+        var result = new LinkedHashMap<>(plan.result());
+        result.put("production",production.transition(result,action,comment,actor));
+        store.status(id,plan.status(),result);
+        return detail(id);
+    }
+
     private final TransferImportPlanStore store;
     private final OfflineResourceTransferService transfer;
     private final OfflineResourceImportService importer;
@@ -42,6 +57,7 @@ public class TransferImportPlanService {
     @jakarta.annotation.Resource
     private com.hengshucredit.rule.server.security.ConsoleResourceAccess resourceAccess;
 
+    @jakarta.annotation.Resource private TransferProduction production;
     @jakarta.annotation.Resource private TransferPlanPublication publication;
     @jakarta.annotation.Resource @Lazy private TransferTaskService tasks;
 
@@ -108,6 +124,7 @@ public class TransferImportPlanService {
         if (options.decisions() != null
                 && (options.decisions().rows() == null || options.decisions().rows().isEmpty()))
             throw new IllegalArgumentException("没有勾选需要提交的资源");
+        options.requireIsolatedImport();
         var inventory = new TransferPackageInventory();
         var reviewed = review(archive, set, options, inventory);
         // 普通包的预检摘要已经覆盖整个 ZIP。合集的确认摘要另含成员目标和选择，不能当作文件摘要。
@@ -120,6 +137,7 @@ public class TransferImportPlanService {
         intent.put("confirmation", reviewed.digest());
         var rows = new ArrayList<Map<String, Object>>();
         var choices = new HashMap<String, Map<String, TransferImportDecisions.Row>>();
+        var switchTargets = new HashSet<String>();
         if (options.decisions() != null) {
             for (var choice : options.decisions().rows())
                 choices.computeIfAbsent(choice.member(), ignored -> new HashMap<>()).put(choice.key(), choice);
@@ -130,6 +148,9 @@ public class TransferImportPlanService {
                 String member = Objects.toString(row.get("member"), "");
                 var choice = choices.getOrDefault(member, Map.of()).get(row.get("key"));
                 if (choice != null) {
+                    if (choice.targetId()!=null && !"CREATE".equals(choice.action())
+                            && !Objects.equals(choice.targetId().toString(),Objects.toString(row.get("targetId"),null)))
+                        throw TransferPlanIssue.resource(choice,row,"targetCode","所选生产资源已变化，请重新预检");
                     if (choice.expectedTargetSnapshot() != null
                                     && !Objects.equals(
                                             choice.expectedTargetSnapshot().toString(),
@@ -139,6 +160,16 @@ public class TransferImportPlanService {
                                             choice.expectedTargetDigest(), row.get("targetDigest")))
                         throw TransferPlanIssue.resource(
                                 choice, row, "targetVersion", "首次对照的生产版本已变化，请重新预检");
+                    row.put("latestRequested", choice.latest() && choice.targetId() != null
+                            && ("PUBLISH".equals(choice.delivery()) || "REUSE".equals(choice.action()))
+                            && !"PROJECT".equals(row.get("resourceType")) && !Boolean.TRUE.equals(row.get("builtIn")));
+                    if (Boolean.TRUE.equals(row.get("latestRequested"))) {
+                        if (row.get("productionSnapshotId")==null || !Objects.equals(choice.targetId().toString(),Objects.toString(row.get("targetId"))))
+                            throw TransferPlanIssue.resource(choice,row,"targetVersion","请重新核对计划切换的生产版本");
+                        if (!switchTargets.add(row.get("resourceType")+":"+choice.targetId()))
+                            throw TransferPlanIssue.resource(choice,row,"latest","同一资源只能选择一个待切换版本");
+                        resourceAccess.requirePermission(row.get("resourceType").toString(),choice.targetId(),"transfer:overwrite");
+                    }
                     row.put("plannedAction", choice.action());
                     row.put("delivery", choice.delivery());
                     row.put("plannedVersion", choice.targetVersion());
@@ -217,6 +248,9 @@ public class TransferImportPlanService {
         var candidates = new ArrayList<Object>();
         for (var slice : slices) {
             var part = transfer.preview(slice.decoded(), slice.options(), progress, true, false);
+            if (part.get("versionAssociations") instanceof List<?> refs)
+                for (var ref : refs) if (ref instanceof Map<?,?> binding && Boolean.FALSE.equals(binding.get("valid")))
+                    issues.add(slice.code() + " · " + binding.get("path") + " " + binding.get("message"));
             for (Object raw : (List<?>) part.get("resources")) {
                 var row = CanonicalJson.readMap(CanonicalJson.write(raw));
                 row.put("member", slice.code());
@@ -260,6 +294,9 @@ public class TransferImportPlanService {
                             "targetVersion",
                             "targetSnapshotId",
                             "targetDigest",
+                            "productionSnapshotId",
+                            "productionVersion",
+                            "matchedSnapshotId",
                             "overwriteToken"))
                 if (row.get(key) != null) keys.put(key, row.get(key));
             result.add(keys);
@@ -641,6 +678,7 @@ public class TransferImportPlanService {
                                             (List<?>) result.getOrDefault("deliveries", List.of());
                                     int index = ((Number) result.get("completedSteps")).intValue();
                                     if (index >= steps.size()) {
+                                        TransferProduction.prepare(reviewRows(plan), result);
                                         result.remove("issues");
                                         store.progress(id, 100, "迁移方案执行完成");
                                         store.status(id, "APPLIED", result);
@@ -789,10 +827,10 @@ public class TransferImportPlanService {
         var visible = TransferPackageInventory.visible(entries,projects.current());
         response.put("resources",safeRows(plan.intent().getOrDefault("receiptRows",plan.intent().get("resources")),
                 "member","key","resourceType","resourceCode","resourceName","sourceVersion","targetId","destinationProjectId","builtIn","pageSettingCount",
-                "plannedAction","plannedVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName","requiresOverwrite").stream()
+                "sourceSnapshotId","sourceDigest","sourceVersionMode","plannedAction","plannedVersion","latestRequested","productionVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName","requiresOverwrite").stream()
                 .filter(row -> !"SKIP".equals(row.get("selectedAction"))).toList());
         var execution = new LinkedHashMap<String,Object>();
-        execution.put("resources",safeRows(plan.result().get("resources"),"member","sourceKey","targetId","businessVersion","status"));
+        execution.put("resources",safeRows(plan.result().get("resources"),"member","sourceKey","targetId","businessVersion","targetVersionId","appliedSnapshotId","status"));
         execution.put("issues",safeRows(plan.result().get("issues"),"member","key","rowId","version","code","field","message","scope"));
         response.put("execution",execution);
         response.put("progress",store.progress(plan.id()));
@@ -814,6 +852,7 @@ public class TransferImportPlanService {
             response.put("execution",Map.of());
             response.put("progress",Map.of());
         } else {
+            if (plan.result().get("production") instanceof Map<?,?> state) response.put("production", state);
             if (plan.intent().get("confirmation") instanceof String digest) response.put("confirmationDigest",digest);
             if (plan.intent().get("options") instanceof Map<?,?> options && options.get("skipTestCases") instanceof Boolean skip)
                 response.put("skipTestCases",skip);

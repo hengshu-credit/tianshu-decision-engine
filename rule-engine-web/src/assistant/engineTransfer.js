@@ -39,10 +39,10 @@ function choices(row, member, delivery) {
   const reused = row.builtIn === true || !!row.reused || (project && !!row.targetId)
   const draft = row.pythonDraftOnly === true
   return {
-    member, key: row.key, targetId: row.targetId || null,
+    member, key: row.key, targetId: row.targetId ?? null,
     expectedTargetSnapshot: row.targetSnapshotId || null, expectedTargetDigest: row.targetDigest || null,
     targetCode: row.targetCode || row.resourceCode, targetName: row.targetName || row.resourceName,
-    targetVersion: row.targetVersion || null, latest: row.sourceLatest === true && !row.targetId,
+    targetVersion: reused ? row.targetVersion ?? null : null, latest: !reused && row.targetId == null,
     action: reused ? 'REUSE' : project || draft ? 'CREATE' : 'NEW_VERSION',
     delivery: reused || draft ? 'DRAFT' : project ? 'PUBLISH' : delivery,
     resourceBindings: {}, fieldBindings: {}, versionBindings: {},
@@ -74,7 +74,7 @@ function checkEnvironment(rows, delivery, issues) {
 
 function verifySelection(rows, checked) {
   const identity = list => list.map(row => [
-    row.member, row.key, row.targetId, row.expectedTargetSnapshot, row.expectedTargetDigest, row.action, row.delivery,
+    row.member, row.key, row.targetId, row.targetVersion, row.expectedTargetSnapshot, row.expectedTargetDigest, row.action, row.delivery, row.latest,
   ])
   same(identity(rows), identity(checked))
 }
@@ -117,12 +117,12 @@ export async function migration(args, supplied, signal) {
   let options, before, members, issues, rows, originalDigest
   if (set) {
     check(!args.projectId && !args.projectCode && !args.projectName, '合集按原项目分别新建，不能指定统一目标')
-    const report = await run('SET_PREVIEW', { updateFunctions: false, setTargets: {} })
+    const report = await run('SET_PREVIEW', { setTargets: {} })
     const plan = planSet(report, delivery)
     members = plan.members
     issues = plan.issues
     rows = plan.rows
-    options = { setTargets: {}, setOverwriteSelections: {}, updateFunctions: false, skipTestCases: false, decisions: plan.decisions }
+    options = { setTargets: {}, skipTestCases: false, decisions: plan.decisions }
   } else {
     const id = args.projectId ? engineId(args.projectId) : null
     if (id) requireAction('transfer:import', id)
@@ -130,9 +130,9 @@ export async function migration(args, supplied, signal) {
       '单包请选择目标项目 ID，或明确新建项目编码与名称')
     options = {
       targetScope: 'PROJECT', targetProjectId: id, createProject: !id, projectCode: args.projectCode || null,
-      projectName: args.projectName || null, publishRules: false, updateFunctions: false, variablePolicy: 'REUSE',
-      resourcePolicy: 'SUFFIX', suffix: '_imported', projectBindings: {}, resourceBindings: {}, fieldBindings: {},
-      versionBindings: {}, resourceActions: {}, overwriteSelection: {},
+      projectName: args.projectName || null, publishRules: false, variablePolicy: 'REUSE',
+      resourcePolicy: 'REUSE', suffix: '_imported', projectBindings: {}, resourceBindings: {}, fieldBindings: {},
+      versionBindings: {}, resourceActions: {},
     }
     const report = await run('PREVIEW', options)
     originalDigest = report.packageDigest

@@ -65,12 +65,11 @@ it('分块精确覆盖文件，确认导入复用已预检的上传，切换身�
   })
   const file = new File(['0123456789'], 'sample.project-set.zip')
   const targets = { A: '9007199254740993' }
-  await transferProjectSet(file, null, startActivity('预检'), 98, true, targets)
-  const selections = { A: { 'RULE:1': 'checked' }, B: {} }
-  await transferProjectSet(file, 'digest', startActivity('导入'), 98, true, targets, selections)
+  await transferProjectSet(file, null, startActivity('预检'), 98, targets, true)
+  await transferProjectSet(file, 'digest', startActivity('导入'), 98, targets, true)
   expect(request.mock.calls.find(([config]) => config.url.endsWith('/uploads'))[0].params).toEqual({ size: 10, name: 'sample.project-set.zip' })
   expect(tasks.map(t => [t.operation, t.digest, t.options])).toEqual([
-    ['SET_PREVIEW', null, { updateFunctions: true, setTargets: targets }], ['SET_PLAN_SUBMIT', 'digest', { updateFunctions: true, setTargets: targets, setOverwriteSelections: selections }],
+    ['SET_PREVIEW', null, { setTargets: targets, skipTestCases: true }], ['SET_PLAN_SUBMIT', 'digest', { setTargets: targets, skipTestCases: true }],
   ])
   expect(chunks).toEqual([[0, 4], [1, 4], [2, 2]].map(([i, size]) => ['/rule/transfer/uploads/1/' + i, size]))
   expect(tasks.map(t => t.uploadId)).toEqual(['1', '1'])
@@ -81,17 +80,17 @@ it('分块精确覆盖文件，确认导入复用已预检的上传，切换身�
   expect(tasks[2].uploadId).toBe('2')
 })
 
-it('同步项目合集预检与导入携带同一更新选项，旧调用默认关闭', async () => {
+it('同步项目合集预检与导入携带一致目标和用例选项，不再提供覆盖参数', async () => {
   const file = new File(['zip'], 's.project-set.zip')
   await transferProjectSet(file)
-  await transferProjectSet(file, null, null, 98, true, { A: '7' })
-  await transferProjectSet(file, 'digest', null, 98, true, { A: '7' }, {})
+  await transferProjectSet(file, null, null, 98, { A: '7' }, true)
+  await transferProjectSet(file, 'digest', null, 98, { A: '7' }, true)
   expect(request.mock.calls.map(([config]) => [
-    config.url, config.data.get('updateFunctions'), config.data.get('digest'), JSON.parse(config.data.get('setTargets')), config.data.get('setOverwriteSelections'),
+    config.url, config.data.get('updateFunctions'), config.data.get('skipTestCases'), config.data.get('digest'), JSON.parse(config.data.get('setTargets')), config.data.get('setOverwriteSelections'),
   ])).toEqual([
-    ['/rule/transfer/project-set/preview', 'false', null, {}, null],
-    ['/rule/transfer/project-set/preview', 'true', null, { A: '7' }, null],
-    ['/rule/transfer/project-set/plans/submit', 'true', 'digest', { A: '7' }, '{}'],
+    ['/rule/transfer/project-set/preview', null, null, null, {}, null],
+    ['/rule/transfer/project-set/preview', null, 'true', null, { A: '7' }, null],
+    ['/rule/transfer/project-set/plans/submit', null, 'true', 'digest', { A: '7' }, null],
   ])
 })
 

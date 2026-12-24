@@ -163,7 +163,9 @@ public final class OperandDependencyCollector {
      */
     private static void collectPersistedIdReferences(JSONObject object, String path,
                                                      List<Reference> result) {
-        if ("api-call".equals(object.getString("type"))) addFixedType(object, path, result, "apiId", "EXTERNAL_API", null);
+        boolean pinnedCall = object.get("callOperand") instanceof JSONObject call
+                && "FIXED".equals(call.getString("versionMode"));
+        if (!pinnedCall && "api-call".equals(object.getString("type"))) addFixedType(object, path, result, "apiId", "EXTERNAL_API", null);
         if ("list-write".equals(object.getString("type"))) {
             JSONArray ids = object.getJSONArray("listIds");
             if (ids != null) for (int i = 0; i < ids.size(); i++) addUnique(result, new Reference("LIST_LIBRARY", ids.getLong(i), null, path + ".listIds[" + i + "]"));
@@ -189,7 +191,7 @@ public final class OperandDependencyCollector {
                 object.getString("checkVar"));
         addPair(object, path, result, "_rightVarId", object.getString("_rightRefType"),
                 object.getString("value"));
-        addFixedType(object, path, result, "functionId", "FUNCTION",
+        if (!pinnedCall) addFixedType(object, path, result, "functionId", "FUNCTION",
                 object.getString("functionCode"));
         addFixedType(object, path, result, "modelId", "MODEL",
                 firstText(object.getString("modelCode"), object.getString("code")));

@@ -3141,6 +3141,9 @@ public class RuleModelService {
             }
             targetScope = target.getScope(); targetProjectId = target.getProjectId();
         } else if ("MODEL_OUTPUT".equals(normalized)) {
+            // 新导入模型的原始输出尚未分配主键，只能引用同一快照内真实存在的输出位置。
+            if ("输出字段".equals(section) && refId<0 && model.getOutputFields()!=null
+                    && refId>=-model.getOutputFields().size()) return;
             RuleModelOutputField output = outputFieldMapper.selectById(refId);
             RuleModel target = output == null ? null : modelMapper.selectById(output.getModelId());
             if (target == null) {

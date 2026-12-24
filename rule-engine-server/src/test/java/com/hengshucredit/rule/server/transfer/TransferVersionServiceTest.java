@@ -51,8 +51,10 @@ public class TransferVersionServiceTest {
         assertEquals(true, preview.get("valid"));
         assertEquals("MODEL:2", preview.get("includedModel"));
         var writable = TransferBundle.copyConfiguration(config);
+        assertThrows(IllegalArgumentException.class, () -> service.rewrite(writable, rule, options, Map.of("MODEL:2", 50L), 9L,
+                TransferSelection.index(resources), Map.of("MODEL:2", Map.of(3L, 601L))));
         service.rewrite(writable, rule, options, Map.of("MODEL:2", 50L), 9L, TransferSelection.index(resources),
-                Map.of("MODEL:2", Map.of(3L, 601L)));
+                Map.of("MODEL:2", Map.of(3L, 601L)), Map.of("MODEL:2",80L));
         assertEquals(601L, TransferJsonPath.read(writable, "/leftVarId"));
         assertEquals(601L, TransferJsonPath.read(writable, "/leftOperand/refId"));
         assertEquals(80L, TransferJsonPath.read(writable, "/leftOperand/versionId"));

@@ -38,6 +38,7 @@ public record DependencyVersionSelection(String refType, Long refId, String vers
         DependencyVersionSelection direct = from(owner);
         if (direct != null && Objects.equals(id, direct.refId()) && key.equals(idField(owner))) return direct;
         List<String> operands = switch (key) {
+            case "apiId", "functionId" -> List.of("callOperand");
             case "leftVarId", "_condVarId" -> List.of("leftOperand");
             case "rightVarId", "_rightVarId" -> List.of("rightOperand");
             case "_targetVarId" -> List.of("targetOperand");

@@ -619,7 +619,7 @@ public class TransferProjectSetService {
             if (zip.getNextEntry() != null) throw new IllegalArgumentException("合集含清单外文件");
             boolean lookup = !targets.isEmpty() || selections != null || expected == null && manifest.projects().stream().anyMatch(Member::restorePublished);
             boolean freshChoices = expected == null && selections == null && !tokens.isEmpty();
-            if (lookup && !freshChoices && canRecover) {
+            if (decisions == null && lookup && !freshChoices && canRecover) {
                 // 无剩余差异时，重新打开文件可找回上次发布步骤。仍有候选时只匹配同一份选择。
                 boolean discover = expected == null && selections == null && tokens.isEmpty();
                 var previous = recover(pending, projects, digest, selectionDigest, expected, discover);

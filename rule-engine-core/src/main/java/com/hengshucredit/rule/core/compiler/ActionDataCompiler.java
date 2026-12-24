@@ -112,6 +112,13 @@ public class ActionDataCompiler {
     private static String compileApiCall(JSONObject block, int indent, VarContext context) {
         long apiId = com.hengshucredit.rule.core.action.ListWriteConfig.positiveLong(block.get("apiId"), "外数 API ID");
         String call = "externalApiValue(" + apiId + ", \"$\")";
+        JSONObject selected = block.getJSONObject("callOperand");
+        if (selected != null) {
+            if (!"EXTERNAL_API".equals(selected.getString("refType")) || !"REFERENCE".equals(selected.getString("kind"))
+                    || !Long.valueOf(apiId).equals(selected.getLong("refId")) || OperandVersion.fixedVersionId(selected)==null)
+                throw new IllegalArgumentException("外数动作与指定接口版本不一致");
+            call = OperandCompiler.compile(selected,context);
+        }
         JSONObject operand = block.getJSONObject("targetOperand");
         if (operand == null) return pad(indent) + call;
         if (!java.util.Set.of("REFERENCE", "PATH").contains(operand.getString("kind"))
@@ -229,6 +236,16 @@ public class ActionDataCompiler {
                 JSONObject operand = new JSONObject();
                 operand.put("kind", "FUNCTION"); operand.put("functionId", b.get("functionId"));
                 operand.put("functionCode", functionCode); operand.put("args", operands);
+                JSONObject selected = b.getJSONObject("callOperand");
+                if (selected != null) {
+                    if (!"FUNCTION".equals(selected.getString("kind"))
+                            || !b.getLong("functionId").equals(selected.getLong("functionId"))
+                            || OperandVersion.fixedVersionId(selected)==null)
+                        throw new IllegalArgumentException("函数动作与指定函数版本不一致");
+                    operand.put("versionMode","FIXED");
+                    operand.put("versionId",selected.get("versionId"));
+                    operand.put("versionSource",selected.get("versionSource"));
+                }
                 call = OperandCompiler.compile(operand, varContext);
             } else {
                 // 旧版未携带资源ID的调用保留原协议；受管调用统一走 OperandCompiler。

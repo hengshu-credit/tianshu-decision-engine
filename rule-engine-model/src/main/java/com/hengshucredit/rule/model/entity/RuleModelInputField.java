@@ -29,12 +29,14 @@ public class RuleModelInputField {
     /** 字段中文名称。 */
     private String fieldLabel;
     /** 脚本引用名称，原样保留用户配置，不自动转换大小写或命名格式。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String scriptName;
 
     /** 数据类型：STRING/NUMBER/INTEGER/DOUBLE/BOOLEAN/DATE */
     private String fieldType;
 
     /** 数据用途类型：CONTINUOUS-连续/CATEGORICAL-类别/ORDINAL-有序 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String dataType;
 
     /** 该模型特征缺失时使用的固定默认值。 */
@@ -50,17 +52,22 @@ public class RuleModelInputField {
     private String defaultOperand;
 
     /** 有效值列表（JSON数组） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String validValues;
 
     /** 模型内部特征名称（如XGBoost的f0） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String featureName;
 
     /** 预处理类型：NONE/NORMALIZE/DISCRETIZE/MAPVALUES/MINMAX */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String transformType;
     /** 预处理参数。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String transformParams;
 
     /** 特征重要性得分。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal importanceScore;
     /** 排序序号。 */
     private Integer sortOrder;

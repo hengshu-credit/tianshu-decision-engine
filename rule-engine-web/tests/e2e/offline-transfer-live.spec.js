@@ -24,7 +24,7 @@ async function approveImport(page, { action, code, expectIssue } = {}) {
     await review.getByRole('combobox', { name: code + ' 迁移操作', exact: true }).press('ArrowDown')
     await page.getByRole('option', { name: action, exact: true }).click()
   }
-  await review.getByRole('button', { name: '发布', exact: true }).click()
+  await review.getByRole('button', { name: '发布独立版', exact: true }).click()
   const submit = review.getByRole('button', { name: /^提交迁移审批/ })
   if (expectIssue) {
     await submit.click()
@@ -67,7 +67,7 @@ test.afterEach(async ({ page }) => {
   for (const input of await page.locator('input[type="password"]').all()) await input.fill('')
 })
 
-test('真实函数复用：相同配置复用，变更后可选择后缀新建或显式更新原函数', async ({ page }, testInfo) => {
+test('真实函数复用：相同配置复用，变更后可选择后缀新建或独立版本并保留生产', async ({ page }, testInfo) => {
   const base = process.env.E2E_TRANSFER_BASE_URL
   test.skip(!base, '设置 E2E_TRANSFER_BASE_URL 后运行；会创建独立项目和函数副本')
   test.setTimeout(180000)
@@ -107,10 +107,6 @@ test('真实函数复用：相同配置复用，变更后可选择后缀新建�
   const filename = testInfo.outputPath('real-function-transfer.zip')
   await (await download).saveAs(filename)
 
-  const choosePolicy = async label => {
-    await page.getByRole('combobox', { name: '资源冲突策略', exact: true }).press('ArrowDown')
-    await page.getByRole('option', { name: label, exact: true }).click()
-  }
   const preview = async () => {
     const result = nextTransferResult(page, 'PREVIEW')
     await page.getByRole('button', { name: '预览冲突', exact: true }).click()
@@ -123,7 +119,6 @@ test('真实函数复用：相同配置复用，变更后可选择后缀新建�
   await page.getByText('导入时新建项目', { exact: true }).click()
   await page.getByPlaceholder('新项目编码（可覆盖源编码）').fill(newCode)
   await page.getByPlaceholder('新项目名称（可覆盖源名称）').fill(newName)
-  await choosePolicy('复用相同配置')
   await preview()
   const created = await apply()
   const copiedFunctionId = resultRow(created, `FUNCTION:${source.id}`).targetId
@@ -134,7 +129,7 @@ test('真实函数复用：相同配置复用，变更后可选择后缀新建�
   await page.getByRole('option', { name: new RegExp(` / ${newCode}$`) }).click()
   const samePreview = await preview()
   expect(samePreview.conflicts.find(item => item.resourceType === 'FUNCTION').conflictType).toBe('IDENTICAL')
-  const reused = await apply('复用')
+  const reused = await apply('仅复用一致版')
   expect(resultRow(reused, `FUNCTION:${source.id}`).status).toBe('REUSED')
   expect(resultRow(reused, `FUNCTION:${source.id}`).targetId).toBe(copiedFunctionId)
 
@@ -167,35 +162,41 @@ test('真实函数复用：相同配置复用，变更后可选择后缀新建�
   await page.locator('input[type="file"]').setInputFiles(filename)
   await page.getByRole('combobox', { name: '目标项目', exact: true }).fill(newCode)
   await page.getByRole('option', { name: new RegExp(` / ${newCode}$`) }).click()
-  await choosePolicy('复用相同配置')
   const changed = await preview()
-  expect(changed.conflicts.find(item => item.resourceType === 'FUNCTION').conflictType).toBe('CONFIG_CONFLICT')
-  await approveImport(page, { action: '复用', code: sourceCode, expectIssue: '复用' })
-  await choosePolicy('新建并追加后缀')
+  const production = changed.resources.find(item => item.key === 'FUNCTION:' + source.id)
+  expect(production.targetId).toBe(copiedFunctionId)
+  expect(production.targetSnapshotId).toBeTruthy()
+  expect(production.targetDigest).toBeTruthy()
+  expect(production.differences.map(item => item.field)).toContain('description')
+  await approveImport(page, { action: '仅复用一致版', code: sourceCode, expectIssue: '复用' })
   await page.getByPlaceholder('新建后缀，如 _dev').fill('_reuse_check')
   await preview()
   const suffixed = await apply('另行新增')
   expect(resultRow(suffixed, `FUNCTION:${source.id}`).targetId).not.toBe(copiedFunctionId)
   expect(resultRow(suffixed, `FUNCTION:${source.id}`).status).toBe('CREATED')
-  await page.getByText('预检已有函数方法变更', { exact: true }).click()
-  const update = await preview()
-  expect(update.conflicts.find(item => item.resourceType === 'FUNCTION')).toMatchObject({
-    conflictType: 'FUNCTION_UPDATE_SELECTED', recommendedAction: 'OVERWRITE',
-  })
-  const updated = await apply('覆盖')
-  expect(resultRow(updated, `FUNCTION:${source.id}`).targetId).toBe(copiedFunctionId)
-  expect(resultRow(updated, `FUNCTION:${source.id}`).status).not.toBe('SKIPPED')
-  await page.getByText('预检已有函数方法变更', { exact: true }).click()
-  await choosePolicy('复用相同配置')
+  await preview()
+  const action = page.getByRole('combobox', { name: sourceCode + ' 迁移操作', exact: true })
+  await action.press('ArrowDown')
+  await expect(page.getByRole('option', { name: /覆盖/ })).toHaveCount(0)
+  await page.getByRole('option', { name: '自动比对', exact: true }).click()
+  const updated = await apply()
+  const outcome = resultRow(updated, `FUNCTION:${source.id}`)
+  expect(outcome.targetId).toBe(copiedFunctionId)
+  expect(['REUSED', 'FIXED_CREATED', 'PUBLISHED']).toContain(outcome.status)
+  expect(outcome.businessVersion).toBeTruthy()
+  expect(String(outcome.businessVersion)).not.toBe(String(production.targetVersion))
   const finalPreview = await preview()
-  expect(finalPreview.conflicts.find(item => item.resourceType === 'FUNCTION').conflictType).toBe('IDENTICAL')
+  expect(finalPreview.resources.find(item => item.key === 'FUNCTION:' + source.id)).toMatchObject({
+    targetId: copiedFunctionId, targetVersion: production.targetVersion,
+    targetSnapshotId: production.targetSnapshotId, targetDigest: production.targetDigest,
+  })
   expect(pageErrors).toEqual([])
   console.log(JSON.stringify({ projectCode: newCode, copiedFunctionId,
     suffixedFunctionId: resultRow(suffixed, `FUNCTION:${source.id}`).targetId }))
 })
 
 // 显式指定独立验证环境后运行；所有创建与导入操作均通过页面完成。
-test('真实离线迁移：全局、已有项目覆盖策略、新建项目均保持明确归属', async ({ page }, testInfo) => {
+test('真实离线迁移：全局、已有项目绑定、新建项目均保持明确归属', async ({ page }, testInfo) => {
   const base = process.env.E2E_TRANSFER_BASE_URL
   test.skip(!base, '设置 E2E_TRANSFER_BASE_URL 后执行真实服务验收；会创建一个独立验证项目')
   test.setTimeout(120000)
@@ -225,7 +226,7 @@ test('真实离线迁移：全局、已有项目覆盖策略、新建项目均�
   const projectCode = (await row.locator('td').nth(0).innerText()).trim()
   await row.getByRole('button', { name: '进入', exact: true }).click()
   await expect(page).toHaveURL(/#\/project\/\d+/)
-  const sourceId = Number(/#\/project\/(\d+)/.exec(page.url())[1])
+  const sourceId = /#\/project\/(\d+)/.exec(page.url())[1]
   await page.getByRole('button', { name: '离线迁移', exact: true }).first().click()
   await expect(page.getByRole('tab', { name: '配置迁移', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '离线配置迁移' })).toHaveCount(0)
@@ -259,7 +260,6 @@ test('真实离线迁移：全局、已有项目覆盖策略、新建项目均�
   await choose('目标范围', '项目级')
   await page.getByRole('combobox', { name: '目标项目', exact: true }).fill(projectCode)
   await page.getByRole('option', { name: new RegExp(` / ${projectCode}$`) }).click()
-  await choose('资源冲突策略', '复用相同配置')
   const bound = await importFromUi()
   expect(String(bound.targetId)).toBe(String(sourceId))
   expect(bound.status).toBe('BOUND')
@@ -268,7 +268,6 @@ test('真实离线迁移：全局、已有项目覆盖策略、新建项目均�
   const newCode = `transfer_verify_${Date.now()}`
   await page.getByPlaceholder('新项目编码（可覆盖源编码）').fill(newCode)
   await page.getByPlaceholder('新项目名称（可覆盖源名称）').fill('离线迁移独立验收项目')
-  await choose('资源冲突策略', '复用相同配置')
   const created = await importFromUi()
   expect(Number(created.targetId)).toBeGreaterThan(0)
   expect(String(created.targetId)).not.toBe(String(sourceId))
@@ -328,7 +327,7 @@ test('跨部署迁移固定用例并处理第二次导入的同名冲突', async
     await dest.getByRole('textbox', { name: '新建后缀' }).fill('_verified')
     const repeated = await preview()
     expect(repeated.conflicts.some(item => item.resourceKey === resource.key)).toBe(true)
-    const second = await apply()
+    const second = await approveImport(dest, { action: '另行新增', code: rule })
     expect(resultRow(second, resource.key).targetId).toBeTruthy()
     expect(resultRow(second, resource.key).targetId).not.toBe(firstId)
   } finally { await session.close() }

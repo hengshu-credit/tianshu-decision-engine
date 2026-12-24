@@ -49,7 +49,7 @@ final class TransferSelection {
                 configuration = TransferBundle.copyConfiguration(configuration);
                 if (choice.targetCode()!=null && !choice.targetCode().isBlank()) configuration.put(type.codeField, choice.targetCode());
                 if (choice.targetName()!=null && !choice.targetName().isBlank()) configuration.put(type.nameField, choice.targetName());
-                if ("OVERWRITE_FIXED".equals(choice.action()) || "NEW_VERSION".equals(choice.action()) && !choice.latest())
+                if (options.fixedImport(resource))
                     business = choice.targetVersion();
             }
             result.add(new TransferBundle.Resource(resource.key(), configuration, references, resource.requiredEnvironmentFields(),

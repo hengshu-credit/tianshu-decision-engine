@@ -85,6 +85,8 @@ public final class TransferBundleCodec {
             archive.putMetadata("resourceFormatVersion", "5");
             files.bodies().forEach((sha, bytes) -> archive.addComponent("sftp-files/" + sha + ".bin", "application/octet-stream", bytes));
         }
+        if (bundle.resources().stream().anyMatch(r -> r.configuration().containsKey(TransferFreeze.META)))
+            archive.putMetadata("resourceFormatVersion","6");
         Set<String> attached = new LinkedHashSet<>();
         for (var resource : bundle.resources()) {
             var configuration = new LinkedHashMap<>(resource.configuration());
@@ -177,8 +179,8 @@ public final class TransferBundleCodec {
         Map<String,DecisionArtifactPackage.Component> modelFiles = new LinkedHashMap<>();
         var archive = decoded.getArtifactPackage();
         if (!PACKAGE_KIND.equals(archive.getMetadata().get("packageKind"))
-                || !Set.of("1","2","3","4","5").contains(archive.getMetadata().getOrDefault("resourceFormatVersion","")))
-            throw new IllegalArgumentException("请选择天枢离线配置迁移包（版本 1 至 5）");
+                || !Set.of("1","2","3","4","5","6").contains(archive.getMetadata().getOrDefault("resourceFormatVersion","")))
+            throw new IllegalArgumentException("请选择天枢离线配置迁移包（版本 1 至 6）");
         var sftpFiles = new LinkedHashMap<String, TransferSftpFiles.Attachment>();
         var sftpPaths = new LinkedHashSet<String>();
         List<TransferBundle.Resource> resources = new ArrayList<>();
@@ -206,7 +208,7 @@ public final class TransferBundleCodec {
             stripCredentials(key, configuration);
             if (configuration.containsKey("_transferSftp")) {
                 var meta = object(configuration.remove("_transferSftp"));
-                if (!"5".equals(archive.getMetadata().get("resourceFormatVersion")) || !key.startsWith("VARIABLE:")
+                if (!Set.of("5","6").contains(archive.getMetadata().get("resourceFormatVersion")) || !key.startsWith("VARIABLE:")
                         || !"SFTP".equals(configuration.get("varSource")) || !(meta.get("included") instanceof Boolean included)
                         || !(meta.get("size") instanceof Number size) || !size.toString().matches("[1-9][0-9]{0,7}"))
                     throw new IllegalArgumentException("SFTP 文件绑定无效");
@@ -228,7 +230,7 @@ public final class TransferBundleCodec {
             if (library != null) {
                 boolean bean = "BEAN".equals(configuration.get("implType"));
                 Object target = configuration.get(bean ? "implBeanName" : "implClass");
-                if (!Set.of("3","4","5").contains(archive.getMetadata().get("resourceFormatVersion")) || !key.startsWith("FUNCTION:")
+                if (!Set.of("3","4","5","6").contains(archive.getMetadata().get("resourceFormatVersion")) || !key.startsWith("FUNCTION:")
                         || (!bean && !"JAVA".equals(configuration.get("implType"))) || !(target instanceof String className) || className.isBlank()
                         || !(library instanceof String digest) || !digest.matches("[a-f0-9]{64}"))
                     throw new IllegalArgumentException("迁移函数 JAR 绑定无效：" + key);
@@ -252,7 +254,7 @@ public final class TransferBundleCodec {
             }
             List<Map<String,Object>> settings = value.get("pageSettings") instanceof List<?> list
                     ? list.stream().map(this::object).toList() : List.of();
-            if (!settings.isEmpty() && !Set.of("4","5").contains(archive.getMetadata().get("resourceFormatVersion")))
+            if (!settings.isEmpty() && !Set.of("4","5","6").contains(archive.getMetadata().get("resourceFormatVersion")))
                 throw new IllegalArgumentException("此迁移包版本不支持附属配置");
             resources.add(new TransferBundle.Resource(key, configuration, references,
                     strings(value.get("requiredEnvironmentFields")), value.get("versionReferences") instanceof List<?> versions
@@ -268,6 +270,7 @@ public final class TransferBundleCodec {
                 strings(archive.getMetadata().get("warnings")));
         bundle.resources().forEach(TransferVersionReferences::descriptors);
         validate(bundle);
+        if ("6".equals(archive.getMetadata().get("resourceFormatVersion"))) TransferFreeze.validate(bundle);
         return new Decoded(bundle, decoded.getPackageDigest(), Map.copyOf(libraries), Map.copyOf(modelFiles), Map.copyOf(sftpFiles));
     }
 

@@ -48,6 +48,8 @@ class TransferPlanPublication {
                         "PUBLISHED",
                         "targetVersionId",
                         version.getId(),
+                        "appliedSnapshotId",
+                        version.getId(),
                         "businessVersion",
                         version.getDisplayVersion());
             }

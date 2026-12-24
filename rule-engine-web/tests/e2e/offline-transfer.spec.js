@@ -1,6 +1,7 @@
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { platformResponse } = require('./support/platformResponse.cjs')
+const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 const baseUrl = process.env.TRANSFER_DEV_URL || 'http://tianshu.local/index.html'
 
 async function installTransferRoutes(page, projectSet, packagePreview = {}, importResult) {
@@ -220,7 +221,7 @@ test('按需携带 SFTP 快照，只向导出任务发送已核对的摘要基�
   const done = page.waitForEvent('download')
   await page.getByRole('button', { name: '生成并下载配置包' }).click()
   await done
-  expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101 }], includeDependencies: true,
+  expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101, versionMode: 'LATEST' }], includeDependencies: true,
     includeSftpFiles: true, sftpBaseline: [digest] }])
   await fixture.assertClean()
 })
@@ -300,6 +301,11 @@ test('导出前可只读预览所选资源的准确业务版本', async ({ page 
   await expect(dialog).toContainText('授信历史 1')
   await expect(dialog).not.toContainText('授信历史 2')
   expect(fixture.exports).toHaveLength(0)
+  await page.keyboard.press('Escape')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '生成并下载配置包' }).click()
+  await download
+  expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101, versionMode: 'FIXED', versionId: '71' }], includeDependencies: true }])
   fixture.assertClean()
 })
 
@@ -340,7 +346,7 @@ for (const width of [1440, 1280, 1024, 760, 560]) {
     const download = page.waitForEvent('download')
     await page.getByRole('button', { name: '生成并下载配置包', exact: true }).click()
     await (await download).saveAs(testInfo.outputPath('responsive-export.zip'))
-    expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101 }], includeDependencies: true }])
+    expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101, versionMode: 'LATEST' }], includeDependencies: true }])
     fixture.assertClean()
   })
 }
@@ -356,13 +362,13 @@ test('合集按子包切换血缘，返回送审核对后继续显示原图', as
   const fixture = await installTransferRoutes(page, { ready: true, digest: 'set-digest', projects })
   await page.goto(baseUrl + '#/transfer')
   await page.locator('input[type=file]').setInputFiles({ name: 'credit.project-set.zip', mimeType: 'application/zip', buffer: Buffer.from('set') })
-  const update = page.getByRole('checkbox', { name: '预检已有函数方法变更' })
+  const update = page.getByRole('checkbox', { name: '跳过包内固定用例，保留目标环境用例' })
   await expect(update).not.toBeChecked()
   await page.getByRole('button', { name: '预检项目合集', exact: true }).click()
   const apply = page.getByRole('button', { name: '核对导入资源', exact: true })
   await returnFromReview(page)
   await expect(apply).toBeEnabled()
-  await page.getByText('预检已有函数方法变更', { exact: true }).click()
+  await page.getByText('跳过包内固定用例，保留目标环境用例', { exact: true }).click()
   await expect(update).toBeChecked()
   await expect(apply).toBeDisabled()
   await page.getByRole('button', { name: '预检项目合集', exact: true }).click()
@@ -380,7 +386,8 @@ test('合集按子包切换血缘，返回送审核对后继续显示原图', as
   await review.getByRole('button', { name: '返回', exact: true }).click()
   await expect(current).toContainText('CreditB')
   expect(fixture.lineages).toEqual([])
-  expect(fixture.previews).toMatchObject([{ updateFunctions: false }, { updateFunctions: true }])
+  expect(fixture.previews.map(options => !!options.skipTestCases)).toEqual([false, true])
+  for (const options of fixture.previews) expect(options).not.toHaveProperty('updateFunctions')
   expect(fixture.imports).toHaveLength(0)
   fixture.assertClean()
 })
@@ -399,7 +406,7 @@ test('离线迁移页面展示导出、目标范围和冲突策略流程', async
   await page.getByText('导入时新建项目', { exact: true }).click()
   await expect(page.getByPlaceholder('新项目编码（可覆盖源编码）')).toBeVisible()
   await expect(page.getByPlaceholder('新项目名称（可覆盖源名称）')).toBeVisible()
-  await expect(page.getByText('导入并发布规则', { exact: true })).toBeVisible()
+  await expect(page.getByText('规则默认发布独立版', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '预览冲突', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '核对导入资源' })).toBeDisabled()
   await expect(page.locator('.menu-label', { hasText: '离线迁移' })).toBeVisible()
@@ -412,7 +419,7 @@ test('离线迁移页面展示导出、目标范围和冲突策略流程', async
 })
 
 test('合集首次预检将重复冲突按成员折叠，展开可核对每类问题的数量', async ({ page }) => {
-  const message = '目标环境已存在可复用的同编码资源，请确认复用、覆盖或添加后缀'
+  const message = '目标环境已存在可复用的同编码资源，请确认业务版本或另行新增'
   const collection = { digest: 'issues', ready: false, projects: [
     { code: 'Credit', resources: 121, settings: 0, issues: [...Array(25).fill(message), '目标环境已存在同编码项目'] },
   ] }
@@ -428,13 +435,13 @@ test('合集首次预检将重复冲突按成员折叠，展开可核对每类�
   fixture.assertClean()
 })
 
-test('合集绑定项目后按成员目标权限选择覆盖，送审时绑定原包', async ({ page }) => {
+test('合集绑定项目后按成员核对版本，任何权限均无覆盖选项，送审时绑定原包', async ({ page }) => {
   const project = { id: 7, projectCode: 'CREDIT_LIVE', projectName: '线上授信' }
   const fixture = await installTransferRoutes(page, task => {
     const updating = String(task.options.setTargets.Credit) === '7'
     return { digest: 'set-hash', ready: updating, projects: ['Credit', 'Supplier'].map(code => ({
       code, issues: [], reviewRows: !updating ? [] : [{ key: 'RULE:1', resourceType: 'RULE', resourceCode: code,
-        targetId: code === 'Credit' ? '9007199254740995' : '103', targetVersion: 3, canOverwriteVersion: code === 'Credit' }],
+        targetId: code === 'Credit' ? '9007199254740995' : '103', targetVersion: 3, targetSnapshotId: '201', targetDigest: 'digest-' + code, canOverwriteVersion: code === 'Credit' }],
       overwriteCandidates: [{ sourceKey: 'RULE:1', token: code + '-review' }]
     })) }
   })
@@ -447,48 +454,64 @@ test('合集绑定项目后按成员目标权限选择覆盖，送审时绑定�
   await page.getByRole('combobox', { name: 'Credit 目标项目' }).fill('线上授信')
   await page.getByRole('option', { name: '线上授信 · CREDIT_LIVE' }).click()
   await page.getByRole('button', { name: '预检项目合集', exact: true }).click()
-  await chooseAction(page, 'Credit', '覆盖指定版本')
+  await reviewDialog(page).getByRole('combobox', { name: 'Credit 迁移操作' }).press('ArrowDown')
+  await expect(page.getByRole('option', { name: /覆盖/ })).toHaveCount(0)
+  await page.getByRole('option', { name: '仅复用一致版', exact: true }).click()
   const supplier = reviewDialog(page).getByRole('combobox', { name: 'Supplier 迁移操作' })
   await supplier.press('ArrowDown')
   await expect(page.getByRole('option', { name: '覆盖指定版本' })).toHaveCount(0)
   await supplier.press('Escape')
   await submitReview(page, 2)
-  expect(fixture.imports[0]).toMatchObject({ setTargets: { Credit: '7' }, setOverwriteSelections: { Credit: { 'RULE:1': 'Credit-review' }, Supplier: {} } })
+  expect(fixture.imports[0]).toMatchObject({ setTargets: { Credit: '7' }, decisions: { rows: [
+    { member: 'Credit', targetId: '9007199254740995', targetVersion: 3, expectedTargetSnapshot: '201', expectedTargetDigest: 'digest-Credit', action: 'REUSE', latest: false },
+    { member: 'Supplier', targetId: '103', targetVersion: null, expectedTargetSnapshot: '201', expectedTargetDigest: 'digest-Supplier', action: 'NEW_VERSION', latest: false },
+  ] } })
+  expect(fixture.imports[0]).not.toHaveProperty('setOverwriteSelections')
   expect(fixture.submissions).toEqual([{ operation: 'SET_PLAN_SUBMIT', digest: 'set-hash', file: 'set' }])
   fixture.assertClean()
 })
 
-test('合集成员的共享函数定义冲突可在预检查看，并由用户选择保留哪个来源', async ({ page }) => {
-  const warning = 'Credit 和 Supplier 提供的共享函数 SCORE 定义不同，请只选择一个来源覆盖。'
+test('合集成员共享目标函数时可各自绑定不同业务版本，切换勾选不会丢失映射', async ({ page }) => {
   const projects = ['Credit', 'Supplier'].map(code => ({
-    code, resources: 1, settings: 0, issues: [], reviewRows: [{ key: 'FUNCTION:1', resourceCode: 'SCORE', resourceType: 'FUNCTION', targetId: '65', canOverwriteVersion: true }], overwriteWarnings: [warning],
-    overwriteCandidates: [{ sourceKey: 'FUNCTION:1', targetKey: 'FUNCTION:65', targetProjectId: 0,
-      resourceType: 'FUNCTION', resourceCode: 'SCORE', token: code, changedFields: ['implMethod'] }],
+    code, resources: 1, settings: 0, issues: [], reviewRows: [{
+      key: 'FUNCTION:1', resourceCode: 'SCORE', resourceType: 'FUNCTION', targetId: '65', targetVersion: 2,
+      targetSnapshotId: '9007199254740993', targetDigest: 'new', destinationProjectId: 0,
+    }],
   }))
-  const fixture = await installTransferRoutes(page, task => ({
-    projects, digest: 'set-hash', applied: task.operation === 'SET_PLAN_SUBMIT', ready: true,
-  }))
+  const fixture = await installTransferRoutes(page, { projects, digest: 'set-hash', ready: true })
+  await page.route('**/api/rule/resource-versions/FUNCTION/65', route => route.fulfill({ json: platformResponse({
+    latestVersionId: '9007199254740993', versions: [
+      { versionId: '9007199254740993', version: 2, revision: 8, status: 'ACTIVE' },
+      { versionId: '9007199254740992', version: 1, revision: 7, status: 'PUBLISHED' },
+    ], history: [{ id: '9007199254740993', snapshotDigest: 'new' }, { id: '9007199254740992', snapshotDigest: 'old' }],
+  }) }))
   await page.goto(baseUrl + '#/transfer')
-  await page.locator('input[type=file]').setInputFiles({ name: 'shared.project-set.zip', mimeType: 'application/zip', buffer: Buffer.from('shared') })
+  await upload(page, 'shared.project-set.zip', 'shared')
   await page.getByRole('button', { name: '预检项目合集', exact: true }).click()
-  await returnFromReview(page)
-  for (const project of projects) {
-    const member = page.locator('.set-target-row').filter({ hasText: project.code }).locator('..')
-    await expect(member.getByRole('alert')).toContainText(warning)
-  }
-  await page.getByRole('button', { name: '核对导入资源', exact: true }).click()
   const review = reviewDialog(page)
+  const versions = review.getByRole('combobox', { name: 'SCORE 目标业务版本' })
+  await versions.first().press('ArrowDown')
+  await page.locator('[id="' + await versions.first().getAttribute('aria-controls') + '"]').getByRole('option', { name: 'v1 · 修订 7' }).click()
+  await versions.last().press('ArrowDown')
+  await page.locator('[id="' + await versions.last().getAttribute('aria-controls') + '"]').getByRole('option', { name: /v2 · 修订 8/ }).click()
+  await expect(review.getByRole('row').filter({ hasText: 'Credit' })).toContainText('v1 · 修订 7')
+  await expect(review.getByRole('row').filter({ hasText: 'Supplier' })).toContainText('v2 · 修订 8')
   await review.getByRole('button', { name: '清空勾选' }).click()
   await review.getByRole('checkbox', { name: '勾选 SCORE' }).first().locator('xpath=ancestor::label').click()
-  const action = review.getByRole('combobox', { name: 'SCORE 迁移操作' }).first()
-  await action.press('ArrowDown')
-  await page.getByRole('option', { name: '覆盖', exact: true }).click()
-  await submitReview(page, 1)
-  expect(fixture.imports[0].setOverwriteSelections).toEqual({ Credit: { 'FUNCTION:1': 'Credit' }, Supplier: {} })
+  await returnFromReview(page)
+  await page.getByRole('button', { name: '核对导入资源', exact: true }).click()
+  await expect(review.getByRole('checkbox', { name: '勾选 SCORE' }).last()).not.toBeChecked()
+  await review.getByRole('checkbox', { name: '勾选 SCORE' }).last().locator('xpath=ancestor::label').click()
+  await submitReview(page, 2)
+  expect(fixture.imports[0].decisions.rows).toMatchObject([
+    { member: 'Credit', targetId: '65', targetVersion: 1, expectedTargetSnapshot: '9007199254740992', expectedTargetDigest: 'old' },
+    { member: 'Supplier', targetId: '65', targetVersion: 2, expectedTargetSnapshot: '9007199254740993', expectedTargetDigest: 'new' },
+  ])
+  expect(fixture.imports[0]).not.toHaveProperty('setOverwriteSelections')
   fixture.assertClean()
 })
 
-test('普通包覆盖清单可取消、全选或仅导入新增，窄屏表格独立滚动', async ({ page }) => {
+test('普通包版本清单可取消、全选或仅导入新增，窄屏表格独立滚动', async ({ page }) => {
   const candidate = { sourceKey: 'RULE:1', targetKey: 'RULE:9007199254740993', resourceType: 'RULE',
     resourceCode: 'BASE_RULE', changedFields: ['ruleName'], targetProjectId: '0', token: 'private-review-token' }
   const fixture = await installTransferRoutes(page, null, {
@@ -519,7 +542,7 @@ test('普通包覆盖清单可取消、全选或仅导入新增，窄屏表格�
   await dialog.getByRole('checkbox', { name: '勾选 NEW_RULE' }).locator('xpath=ancestor::label').click()
   await submitReview(page, 1)
   expect(fixture.imports[0].decisions.rows.map(row => row.key)).toEqual(['RULE:3'])
-  expect(fixture.imports[0].overwriteSelection).toEqual({})
+  expect(fixture.imports[0]).not.toHaveProperty('overwriteSelection')
   fixture.assertClean()
 })
 
@@ -546,29 +569,49 @@ test('混合配置包逐资源列出目标环境复核结论', async ({ page }) 
   fixture.assertClean()
 })
 
-test('普通包变量可从同码复用改为逐项覆盖，重新预检后单独授权', async ({ page }) => {
-  const variable = { key: 'VARIABLE:1', resourceCode: 'LIMIT', resourceType: 'VARIABLE',
-    targetId: '75', canOverwriteVersion: true, reviewable: true, conflictType: 'CONFIG_CONFLICT' }
-  const fixture = await installTransferRoutes(page, null, options => {
-    const overwrite = options.resourceActions['VARIABLE:1'] === 'OVERWRITE'
-    return { roots: [variable.key], resources: [{ ...variable, reused: !overwrite, selectedAction: overwrite ? 'OVERWRITE' : 'REUSE' }],
-      overwriteCandidates: overwrite ? [{ sourceKey: variable.key, resourceCode: variable.resourceCode, resourceType: 'VARIABLE',
-        targetKey: 'VARIABLE:75', targetProjectId: '0', changedFields: ['defaultValue'], token: 'limit-confirmed' }] : [] }
-  })
+test('普通包手动改选生产资源与业务版本，优先比对历史快照并登记验证后切换', async ({ page }) => {
+  const variable = { key: 'VARIABLE:1', resourceCode: 'LIMIT', resourceType: 'VARIABLE', sourceVersion: 3, sourceLatest: true,
+    targetId: '75', targetVersion: 2, targetSnapshotId: '123', targetDigest: 'initial', destinationProjectId: 0,
+    reviewable: true, conflictType: 'CONFIG_CONFLICT', canOverwriteVersion: true, selectedAction: 'OVERWRITE' }
+  const fixture = await installTransferRoutes(page, null, { resources: [variable] })
+  await page.route('**/api/rule/transfer/resources?**', route => route.fulfill({ json: platformResponse({
+    records: [{ id: '9007199254740993', displayName: '额度 (NEW_LIMIT)', code: 'NEW_LIMIT', label: '额度', scope: 'GLOBAL' }], total: 1,
+  }) }))
+  await page.route('**/api/rule/resource-versions/VARIABLE/9007199254740993', route => route.fulfill({ json: platformResponse({
+    latestVersionId: '9007199254740996', versions: [
+      { versionId: '9007199254740996', version: 4, revision: 6, status: 'ACTIVE' },
+      { versionId: '9007199254740995', version: 2, revision: 4, status: 'PUBLISHED' },
+      { versionId: '9007199254740994', version: 1, revision: 3, status: 'ACTIVE', deleted: true },
+    ], history: [{ id: '9007199254740996', snapshotDigest: 'new' }, { id: '9007199254740995', snapshotDigest: 'old' }],
+  }) }))
   await page.goto(baseUrl + '#/transfer')
-  await page.locator('input[type=file]').setInputFiles({ name: 'variables.zip', mimeType: 'application/zip', buffer: Buffer.from('variables') })
+  await upload(page, 'variables.zip', 'variables')
   await chooseScope(page, '全局')
-  const preview = page.getByRole('button', { name: '预览冲突', exact: true })
-  await preview.click()
-  await returnFromReview(page)
-  await expect(page.getByText('复用目标 ID 75', { exact: true })).toBeVisible()
-  await page.getByRole('combobox', { name: '迁移处理方式' }).press('ArrowDown')
-  await page.getByRole('option', { name: '覆盖现有内容', exact: true }).click()
-  await expect(page.getByRole('button', { name: '核对导入资源' })).toBeDisabled()
-  await preview.click()
-  await chooseAction(page, 'LIMIT', '覆盖')
+  await page.getByRole('button', { name: '预览冲突', exact: true }).click()
+  const review = reviewDialog(page)
+  await expect(review.getByRole('checkbox', { name: 'LIMIT 验证后切换' })).toBeDisabled()
+  const picker = review.getByRole('combobox', { name: 'LIMIT 目标资源' })
+  await picker.fill('NEW_LIMIT')
+  await page.getByRole('option', { name: /额度 .*NEW_LIMIT/ }).click()
+  await expect(review).toContainText('当前生产 v4')
+  await review.getByRole('combobox', { name: 'LIMIT 目标业务版本' }).press('ArrowDown')
+  await expect(page.getByRole('option', { name: /v1 ·/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /v2 · 修订 4/ }).click()
+  await review.getByRole('button', { name: '待复核' }).click()
+  const diff = page.getByRole('dialog', { name: '内容比较' })
+  await expect(diff).toContainText('9007199254740995')
+  await expect(diff).not.toContainText('initial')
+  await page.keyboard.press('Escape')
+  await review.getByRole('button', { name: '发布独立版', exact: true }).click()
+  const intent = review.getByRole('checkbox', { name: 'LIMIT 验证后切换' })
+  await expect(intent).not.toBeChecked()
+  await intent.locator('xpath=ancestor::label').click()
   await submitReview(page, 1)
-  expect(fixture.imports[0]).toMatchObject({ resourceActions: { 'VARIABLE:1': 'OVERWRITE' }, overwriteSelection: { 'VARIABLE:1': 'limit-confirmed' } })
+  expect(fixture.imports[0]).toMatchObject({ resourceActions: {}, decisions: { rows: [
+    { action: 'NEW_VERSION', delivery: 'PUBLISH', latest: true, targetId: '9007199254740993',
+      targetVersion: 2, targetCode: 'NEW_LIMIT', targetName: '额度', expectedTargetSnapshot: '9007199254740995', expectedTargetDigest: 'old' },
+  ] } })
+  expect(fixture.imports[0]).not.toHaveProperty('overwriteSelection')
   fixture.assertClean()
 })
 
@@ -654,17 +697,18 @@ test('离线迁移从下载到绑定项目导入始终使用当前预检选项',
   await returnFromReview(page)
   await expect(apply).toBeEnabled()
 
-  await page.getByRole('combobox', { name: '资源冲突策略' }).press('ArrowDown')
-  await page.getByRole('option', { name: '复用相同配置', exact: true }).click()
-  await page.getByText('预检已有函数方法变更', { exact: true }).click()
+  await expect(page.getByRole('combobox', { name: '资源冲突策略' })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: '预检已有函数方法变更' })).toHaveCount(0)
+  await page.getByText('跳过包内固定用例，保留目标环境用例', { exact: true }).click()
   await expect(apply).toBeDisabled()
   await expect(page.getByRole('heading', { name: '导入预检' })).toHaveCount(0)
   await page.getByRole('button', { name: '预览冲突', exact: true }).click()
   await submitReview(page, 1)
-  expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101 }], includeDependencies: true }])
+  expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101, versionMode: 'LATEST' }], includeDependencies: true }])
   expect(fixture.lineages).toContainEqual({ nodeType: 'RULE', nodeId: '101', direction: 'ALL', maxDepth: '2' })
   expect(fixture.submissions).toEqual([{ operation: 'PLAN_SUBMIT', digest: 'fixture-digest', file: 'transfer-test-package' }])
-  expect(fixture.imports[0]).toMatchObject({ targetProjectId: 7, targetScope: 'PROJECT', resourcePolicy: 'REUSE', updateFunctions: true })
+  expect(fixture.imports[0]).toMatchObject({ targetProjectId: 7, targetScope: 'PROJECT', resourcePolicy: 'REUSE', skipTestCases: true })
+  expect(fixture.imports[0]).not.toHaveProperty('updateFunctions')
   await expect(apply).toBeDisabled()
   fixture.assertClean()
 })
@@ -734,7 +778,7 @@ test('新建项目与发布策略显示和发送一致', async ({ page }, testIn
   await page.getByText('导入时新建项目', { exact: true }).click()
   await page.getByPlaceholder('新项目编码（可覆盖源编码）').fill('new_credit')
   await page.getByPlaceholder('新项目名称（可覆盖源名称）').fill('新授信项目')
-  await page.getByText('导入并发布规则', { exact: true }).click()
+  await page.getByText('规则默认发布独立版', { exact: true }).click()
   await page.getByRole('button', { name: '预览冲突', exact: true }).click()
   await submitReview(page, 1)
   expect(fixture.imports[0]).toMatchObject({ createProject: true, projectCode: 'new_credit', publishRules: true })
@@ -765,7 +809,7 @@ test('导出按名称选择，重复提示，切换类型后重新选择并提�
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '生成并下载配置包', exact: true }).click()
   await (await download).saveAs(testInfo.outputPath('multiple-resources.zip'))
-  expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101 }, { resourceType: 'MODEL', resourceId: 101 }], includeDependencies: false }])
+  expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101, versionMode: 'LATEST' }, { resourceType: 'MODEL', resourceId: 101, versionMode: 'LATEST' }], includeDependencies: false }])
   expect(fixture.lineages).toContainEqual({ nodeType: 'RULE', nodeId: '101', direction: 'ALL', maxDepth: '2' })
   expect(fixture.lineages).toContainEqual({ nodeType: 'MODEL', nodeId: '101', direction: 'ALL', maxDepth: '2' })
   expect(fixture.searches).toContainEqual(expect.objectContaining({ nodeType: 'RULE', keyword: 'risk_rule', pageNum: '1', pageSize: '20' }))
@@ -792,13 +836,13 @@ test('资源候选加载失败后显示行内说明，再次搜索可恢复', as
 })
 
 for (const scheme of ['LIGHT', 'DARK']) {
-  test(`${scheme} 全量导入对照保留跨页选择和目标编辑，提交后等待审批`, async ({ page }) => {
+  test(`${scheme} 全量导入对照保留跨页选择和目标编辑，提交后等待审批`, async ({ page }, testInfo) => {
     const items = Array.from({ length: 36 }, (_, index) => ({
       key: 'VARIABLE:' + (index + 1), resourceCode: 'v' + (index + 1), resourceName: '变量 ' + (index + 1),
       sourceProjectCode: 'credit', sourceProjectName: '授信项目', resourceType: 'VARIABLE', scope: 'PROJECT',
-      subtype: 'INPUT', builtIn: false, sourceVersion: 1, sourceLatest: null, targetVersion: 1, targetId: String(200 + index),
+      subtype: 'INPUT', builtIn: false, sourceVersion: 1, sourceLatest: null, targetVersion: 1, targetId: String(200 + index), targetSnapshotId: String(300 + index), targetDigest: 'digest' + index,
     }))
-    await page.addInitScript(value => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify({ colorScheme: value })), scheme)
+    await page.addInitScript(theme => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(theme)), { ...DEFAULT_THEME_CONFIG, colorScheme: scheme })
     const pending = []
     const fixture = await installTransferRoutes(page, null, { resources: items, selectedResourceKeys: items.map(item => item.key) })
     // The new server first advertises the source inventory, then returns the reviewed selection or its approval receipt.
@@ -822,7 +866,7 @@ for (const scheme of ['LIGHT', 'DARK']) {
       } else throw Error('未知操作 ' + task.operation)
       await route.fulfill({ json: platformResponse({ status: 'SUCCESS', result, actions: [] }) })
     })
-    await page.setViewportSize({ width: 1700, height: 920 })
+    await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(baseUrl + '#/transfer')
     await page.locator('input[type=file]').setInputFiles({ name:'credit.zip', mimeType:'application/zip', buffer:Buffer.from('credit') })
     await expect(page.locator('.transfer-activity').last()).toContainText('项目清单已读取')
@@ -834,6 +878,16 @@ for (const scheme of ['LIGHT', 'DARK']) {
     await expect(dialog.getByRole('button',{name:'提交迁移审批（0）'})).toBeDisabled()
     await dialog.getByRole('checkbox',{name:'勾选 v1',exact:true}).locator('xpath=ancestor::label').click()
     const table=dialog.locator('.review-table')
+    await expect.poll(() => table.locator('.el-scrollbar__wrap').first().evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', scheme.toLowerCase())
+    const action = dialog.getByRole('combobox', { name: 'v1 迁移操作', exact: true })
+    await action.press('ArrowDown')
+    const popper = page.locator('[id="' + await action.getAttribute('aria-controls') + '"]')
+    await expect(popper.getByRole('option', { name: '仅复用一致版' })).toBeVisible()
+    await expect(popper.getByRole('option', { name: /覆盖/ })).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath('transfer-review-' + scheme + '.png') })
+    await action.press('Escape')
+    await expect(popper).toBeHidden()
     const widths=await table.evaluate(el=>{
       const body=el.querySelector('.el-table__body tr')
       return [...el.querySelectorAll('.el-table__header-wrapper tr:last-child th')].map(header=>{
@@ -908,4 +962,98 @@ test('仅有导入权限的申请人重新登录后，从自己的迁移记录�
     return body.scrollWidth - body.clientWidth
   })).toBeLessThanOrEqual(1)
   assertClean()
+})
+
+test('复用必须指定已发布版本，服务端判定内容不一致时不能送审', async ({ page }) => {
+  const rule = { key: 'RULE:1', resourceType: 'RULE', resourceCode: 'REQ', targetId: '100', targetVersion: 3,
+    targetSnapshotId: '9007199254740993', targetDigest: 'target', sourceDigest: 'source' }
+  const fixture = await installTransferRoutes(page, null, options => ({
+    resources: [rule],
+    problems: options.decisions?.rows?.[0]?.action === 'REUSE'
+      ? [{ member: '', rowId: '|RULE:1', field: 'targetVersion', code: 'REQ', message: '所选版本内容不一致，不能复用' }] : [],
+  }))
+  await page.goto(baseUrl + '#/transfer')
+  await upload(page, 'conflict.zip', 'conflict')
+  await chooseScope(page, '全局')
+  await page.getByRole('button', { name: '预览冲突' }).click()
+  await chooseAction(page, 'REQ', '仅复用一致版')
+  const dialog = reviewDialog(page)
+  await dialog.getByRole('button', { name: '提交迁移审批（1）' }).click()
+  await expect(dialog).toContainText('所选版本内容不一致，不能复用')
+  expect(fixture.imports).toHaveLength(0)
+  expect(fixture.previews.at(-1).decisions.rows).toMatchObject([{
+    targetId: '100', targetVersion: 3, expectedTargetSnapshot: '9007199254740993', expectedTargetDigest: 'target', action: 'REUSE',
+  }])
+  await chooseAction(page, 'REQ', '另行新增')
+  await submitReview(page, 1)
+  expect(fixture.imports[0].decisions.rows).toMatchObject([{
+    targetId: null, targetVersion: null, expectedTargetSnapshot: null, expectedTargetDigest: null, action: 'CREATE', targetCode: 'REQ_imported',
+  }])
+  fixture.assertClean()
+})
+
+test('已发布的独立版本须按回执验证、切换，再允许回滚，每一步单独确认', async ({ page }) => {
+  const fixture = await installTransferRoutes(page)
+  const id = '9007199254740993'
+  const item = { resourceType: 'RULE', resourceCode: 'REQ', targetId: '9007199254740995', previousVersion: 1, businessVersion: 3, projectId: '7' }
+  const receipt = {
+    planId: id, planStatus: 'APPLIED', packageName: 'frozen.zip',
+    resources: [
+      { key: 'PROJECT:1', resourceType: 'PROJECT', targetId: '7', plannedAction: 'REUSE', plannedVersion: 1 },
+      { key: 'RULE:1', resourceType: 'RULE', resourceCode: 'REQ', targetId: item.targetId, plannedAction: 'NEW_VERSION',
+        plannedVersion: 1, delivery: 'PUBLISH', latestRequested: true },
+    ],
+    execution: { resources: [
+      { sourceKey: 'PROJECT:1', targetId: '7', status: 'BOUND' },
+      { sourceKey: 'RULE:1', targetId: item.targetId, businessVersion: 3, status: 'PUBLISHED' },
+    ] },
+    production: { state: 'PENDING', count: 1, items: [item] },
+  }
+  const calls = []
+  await page.route('**/api/rule/transfer/plans**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/rule/transfer/plans')
+      return route.fulfill({ json: platformResponse({ records: [receipt], total: 1 }) })
+    if (request.method() === 'POST') {
+      const action = path.split('/').at(-1)
+      expect(path).toBe('/api/rule/transfer/plans/' + id + '/' + action)
+      calls.push([action, request.postDataJSON()])
+      receipt.production.state = { verify: 'VERIFIED', activate: 'ACTIVE', rollback: 'ROLLED_BACK' }[action]
+      receipt.production.comment = request.postDataJSON().comment
+    } else expect(path).toBe('/api/rule/transfer/plans/' + id)
+    await route.fulfill({ json: platformResponse(receipt) })
+  })
+  await page.goto(baseUrl + '#/transfer')
+  await page.getByRole('button', { name: '查看我的申请' }).click()
+  await page.getByRole('row').filter({ hasText: 'frozen.zip' }).getByRole('button', { name: '查看' }).click()
+  const detail = page.getByRole('dialog', { name: '迁移申请详情' })
+  await expect(detail).toContainText('优先对照 v1')
+  await expect(detail).toContainText('0 项待核对')
+  await expect(detail).not.toContainText('实际版本与计划不符')
+  await expect(detail).not.toContainText('未记录实际版本')
+  await expect(detail.getByRole('button', { name: '切换生产' })).toHaveCount(0)
+  await expect(detail.getByRole('button', { name: '回滚生产' })).toHaveCount(0)
+  for (const [label, path, result] of [['确认验证', 'verify', '已验证'], ['切换生产', 'activate', '已切换生产'], ['回滚生产', 'rollback', '已回滚']]) {
+    const action = detail.getByRole('button', { name: label, exact: true })
+    const dialog = page.getByRole('dialog', { name: label, exact: true })
+    const confirm = dialog.getByRole('button', { name: '确认', exact: true })
+    const count = calls.length
+    await action.click()
+    await expect(confirm).toBeDisabled()
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(dialog).toBeHidden()
+    expect(calls).toHaveLength(count)
+    await action.click()
+    await dialog.getByRole('textbox', { name: '操作说明' }).fill('   ')
+    await expect(confirm).toBeDisabled()
+    await dialog.getByRole('textbox', { name: '操作说明' }).fill('  回放样例核对通过 · ' + label)
+    await confirm.click()
+    await expect(dialog).toBeHidden()
+    await expect(detail).toContainText(result)
+    await expect(action).toHaveCount(0)
+    expect(calls).toHaveLength(count + 1)
+    expect(calls.at(-1)).toEqual([path, { comment: '回放样例核对通过 · ' + label }])
+  }
+  fixture.assertClean()
 })

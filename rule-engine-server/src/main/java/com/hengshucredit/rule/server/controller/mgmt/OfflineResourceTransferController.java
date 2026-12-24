@@ -27,6 +27,14 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/rule/transfer")
 public class OfflineResourceTransferController {
+    /** 生产切换与迁移执行分离，作用范围、版本和回滚点均使用服务端审批记录。 */
+    @PostMapping("/plans/{id}/{action:verify|activate|rollback}")
+    @RequirePermission("transfer:import")
+    public ApiResponse<Map<String,Object>> changeProduction(@PathVariable long id, @PathVariable String action,
+            @RequestBody Map<String,String> body) {
+        return ApiResponse.ok(importPlans.changeProduction(id,action,body.get("comment"),operatorResolver.resolve()));
+    }
+
     @Resource private com.hengshucredit.rule.server.transfer.TransferVersionService versionTransfers;
 
     /**
