@@ -137,8 +137,10 @@ final class TransferFixedVersionPlan {
         var config = CanonicalJson.readMap(normalized.snapshotJson());
         List<String> configured = config.get("_secretConfigured") instanceof Map<?,?> fields
                 ? fields.entrySet().stream().filter(e->Boolean.TRUE.equals(e.getValue())).map(e->e.getKey().toString()).toList() : List.of();
-        return new Choice(same,numbered,draftId,workspace,
-                com.hengshucredit.rule.server.governance.ConnectionRequirements.missing(type.name(),config),configured);
+        var missing = new ArrayList<>(com.hengshucredit.rule.server.governance.ConnectionRequirements.missing(type.name(),config));
+        if (type==TransferResourceType.EXTERNAL_API || type==TransferResourceType.EXTERNAL_DATASOURCE)
+            missing.addAll(TransferPublicationCheck.missingAuthentication(type,secrets.restore(normalized)));
+        return new Choice(same,numbered,draftId,workspace,List.copyOf(missing),configured);
     }
 
     GovernedResourceVersion requirePublished(TransferResourceType type, long target, int business, boolean lock) {

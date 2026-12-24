@@ -87,6 +87,21 @@ public class TransferEnvironmentTest {
         assertThrows(IllegalArgumentException.class,()->service.writer(new TransferEnvironment.Export("short",Map.of("DATABASE:1",Map.of("password","")))));
     }
 
+    @Test public void correctionPreservesOnlyExplicitFieldsOnTheSameMemberAndResource() {
+        String key = "DATABASE:15";
+        var original = new TransferEnvironment.Binding("",key,null,List.of(),Map.of("password",password,"sshPassword","old"));
+        var token = service.bind(new TransferEnvironment.BindRequest(null,List.of(original))).get("|"+key);
+        var retry = new TransferEnvironment.Binding("",key,null,List.of(),Map.of("sshPassword","new"),token,List.of("password"));
+        var corrected = service.bind(new TransferEnvironment.BindRequest(null,List.of(retry))).get("|"+key);
+        var target = new HashMap<String,Object>();
+        service.apply(resource(key,Map.of()),choice(key,corrected),target);
+        assertEquals(password,target.get("password"));
+        assertEquals("new",target.get("sshPassword"));
+        var other = new TransferEnvironment.Binding("B",key,null,List.of(),Map.of(),token,List.of("password"));
+        assertThrows(IllegalArgumentException.class,()->service.bind(new TransferEnvironment.BindRequest(null,List.of(other))));
+        assertFalse(corrected.contains(password));
+    }
+
     @Test public void publishingRequiresActualCredentialGroups() {
         assertEquals(1,ConnectionRequirements.missing("SFTP",Map.of()).size());
         assertTrue(ConnectionRequirements.missing("SFTP",Map.of("_secretConfigured",Map.of("/privateKey",true))).isEmpty());

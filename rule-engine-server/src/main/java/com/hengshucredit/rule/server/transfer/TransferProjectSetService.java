@@ -47,6 +47,7 @@ public class TransferProjectSetService {
     @Resource private ConsoleResourceAccess access;
 
     @Resource private RuleRevisionMapper revisions;
+    @Resource private TransferFixedVersionPlan connectionVersions;
 
     @Resource private ConsoleProjectAccess projectAccess;
     @Resource private RuleProjectMapper projectMapper;
@@ -578,6 +579,22 @@ public class TransferProjectSetService {
                         ? installation.load(member.sha256()) : TransferInstallationBindings.Profile.EMPTY;
                 var skipped = new HashSet<>(labels(preview.get("skippedResourceKeys")));
                 Project project = summarize(member, preview, profile, decoded.bundle(), updateFunctions, target != null, skipped, options.overwriteSelection());
+                // 安装侧可能只提供了部分字段。按与执行相同的顺序合并并重新判断，不能用“任一已绑定”代替全部必要凭据。
+                if (profile.configured()) {
+                    var index = TransferSelection.index(decoded.bundle().resources());
+                    for (var row : project.reviewRows()) {
+                        String key = String.valueOf(row.get("key"));
+                        if (row.get("targetId")!=null || !row.containsKey("credentialFields") || !index.containsKey(key)) continue;
+                        var resource = index.get(key);
+                        var proposed = TransferBundle.copyConfiguration(resource.configuration());
+                        profile.bind(resource,proposed);
+                        var resolved = connectionVersions.prepareNew(resource,options.decision(key),proposed);
+                        row.put("configuredPaths",resolved.configured());
+                        row.put("credentialMissing",resolved.missing());
+                        row.put("installationBound",resolved.missing().isEmpty());
+                    }
+                }
+                TransferPublicationCheck.check(project.reviewRows(),options,expected!=null);
                 var memberTokens = new LinkedHashMap<String,String>();
                 var signatures = (Map<?,?>)preview.getOrDefault("desiredSignatures", Map.of());
                 for (var candidate : project.overwriteCandidates()) {
@@ -921,7 +938,6 @@ public class TransferProjectSetService {
                     if (profile.configured() && row.get("environmentChecks") instanceof List<?> checks) {
                         var bound = profile.review(String.valueOf(row.get("key")), checks);
                         row.put("environmentChecks", bound);
-                        row.put("installationBound",bound.stream().anyMatch(check -> "BOUND".equals(check.get("status"))));
                     }
                     row.put("member",code); return row;
                 }).toList());

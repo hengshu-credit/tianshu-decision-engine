@@ -170,10 +170,6 @@ public class TransferImportPlanService {
                             throw TransferPlanIssue.resource(choice,row,"latest","同一资源只能选择一个待切换版本");
                         resourceAccess.requirePermission(row.get("resourceType").toString(),choice.targetId(),"transfer:overwrite");
                     }
-                    if (!"DRAFT".equals(choice.delivery()) && !"REUSE".equals(choice.action())
-                            && !Boolean.TRUE.equals(row.get("reused")) && !Boolean.TRUE.equals(row.get("installationBound"))
-                            && row.get("credentialMissing") instanceof List<?> missing && !missing.isEmpty())
-                        throw TransferPlanIssue.resource(choice,row,"delivery","缺少目标环境必要凭据，只能保存草稿");
                     row.put("plannedAction", choice.action());
                     row.put("delivery", choice.delivery());
                     row.put("plannedVersion", choice.targetVersion());
@@ -244,14 +240,19 @@ public class TransferImportPlanService {
             TransferImportOptions options,
             TransferProgress progress) {
         var slices = TransferPackageProjects.split(decoded, options);
-        if (slices.size() == 1 && slices.get(0).code().isEmpty())
-            return transfer.preview(decoded, slices.get(0).options(), progress);
+        if (slices.size() == 1 && slices.get(0).code().isEmpty()) {
+            var slice = slices.get(0);
+            var report = transfer.preview(decoded, slice.options(), progress);
+            TransferPublicationCheck.check(report.get("resources"),slice.options(),false);
+            return report;
+        }
         var merged = new LinkedHashMap<String, Object>();
         var rows = new ArrayList<Map<String, Object>>();
         var issues = new LinkedHashSet<String>();
         var candidates = new ArrayList<Object>();
         for (var slice : slices) {
             var part = transfer.preview(slice.decoded(), slice.options(), progress, true, false);
+            TransferPublicationCheck.check(part.get("resources"),slice.options(),false);
             if (part.get("versionAssociations") instanceof List<?> refs)
                 for (var ref : refs) if (ref instanceof Map<?,?> binding && Boolean.FALSE.equals(binding.get("valid")))
                     issues.add(slice.code() + " · " + binding.get("path") + " " + binding.get("message"));
@@ -358,6 +359,7 @@ public class TransferImportPlanService {
             var rows = new ArrayList<Map<String, Object>>();
             for (var member : result.projects()) {
                 if (!options.setTargets().containsKey(member.code())) targetProjects.add(-1L);
+                if (options.decisions()==null) TransferPublicationCheck.check(member.reviewRows(),options,true);
                 for (var item : member.reviewRows()) rows.add(item);
             }
             return new Review(result.digest(), rows, List.copyOf(targetProjects), null);
@@ -384,6 +386,7 @@ public class TransferImportPlanService {
                                     + row.get("message"));
             }
         var rows = report.get("resources") instanceof List<?> list ? list : List.of();
+        if (options.decisions()==null) TransferPublicationCheck.check(rows,options,true);
         if (targetProjects.isEmpty()) targetProjects.add(0L);
         return new Review(decoded.packageDigest(), rows, List.copyOf(targetProjects), decoded);
     }
@@ -1072,7 +1075,10 @@ public class TransferImportPlanService {
         result.put("digest", plan.fileDigest());
         result.put("packageDigest",plan.fileDigest());
         result.put("packageName",plan.intent().get("packageName"));
-        result.put("packageSize",plan.size());
+        // 普通包保持原回执的整数类型，超出 32 位范围时仍返回完整字节数。
+        long size = plan.size();
+        if (size <= Integer.MAX_VALUE) result.put("packageSize",Math.toIntExact(size));
+        else result.put("packageSize",size);
         result.put("packageKind",Boolean.TRUE.equals(plan.intent().get("set")) ? "PROJECT_SET" : "RESOURCE_PACKAGE");
         // 提交结果可能缓存于临时任务；明细仅在按当前身份重新授权的详情入口返回。
         return result;

@@ -39,7 +39,7 @@
       <el-button link @click="picked = new Set()">清空勾选</el-button>
     </div>
     <div v-if="picked.size" class="selection-bar">
-      <el-button v-if="connectionRows.length" type="primary" plain @click="$refs.credentials.open(connectionRows)">
+      <el-button v-if="connectionRows.length" type="primary" plain @click="configureCredentials(connectionRows)">
         配置目标环境凭据（{{ connectionRows.length }}）
       </el-button>
       <span>勾选项审批后处理</span>
@@ -237,8 +237,7 @@
         ><template #default="{ row }">
           <el-select
             v-if="choices[row.rowId].action !== 'REUSE' && !row.pythonDraftOnly && row.resourceType !== 'PROJECT'"
-            :disabled="needsCredentials(row)"
-            :model-value="choices[row.rowId].delivery"
+            :model-value="deliveryFor(row)"
             @change="setDelivery(row, $event)"
             :aria-label="row.resourceCode + ' 审批后处理'"
           >
@@ -250,7 +249,8 @@
           <span v-else-if="row.pythonDraftOnly && choices[row.rowId].action !== 'REUSE'">草稿</span>
           <span v-else-if="choices[row.rowId].action === 'CREATE'">发布项目</span>
           <span v-else>复用现有内容</span>
-          <span v-if="choices[row.rowId].protectedEnvironment" class="cell-note">凭据已填写，送审前复核</span>
+          <el-button v-if="pendingDeliveries[row.rowId]" link type="warning" @click="configureCredentials([row])">待补填配置</el-button>
+          <span v-else-if="choices[row.rowId].protectedEnvironment" class="cell-note">凭据已填写，送审前复核</span>
           <span v-else-if="needsCredentials(row)" class="cell-note" :title="row.credentialMissing.join('、')">缺少{{ row.credentialMissing.join('、') }}</span>
           <span v-if="!choices[row.rowId].targetId || draftTarget(row)" class="cell-note">首次发布自动最新</span>
           <span v-else-if="row.builtin === '是' || row.resourceType === 'PROJECT'" class="cell-note">保持现状</span>
@@ -274,14 +274,17 @@
         prop="code"
         label="资源"
       /><el-table-column prop="version" label="目标版本" />
-      <el-table-column prop="field" label="问题字段" /><el-table-column
+      <el-table-column prop="field" label="问题字段">
+        <template #default="{ row }">{{ row.field === 'credentials' ? '目标环境凭据' : row.field }}</template>
+      </el-table-column><el-table-column
         prop="message"
         label="原因"
         min-width="200"
       />
-      <el-table-column label="操作" width="88"
+      <el-table-column label="操作" width="112"
         ><template #default="{ row }"
-          ><el-button v-if="row.rowId" link @click="locate(row)">定位</el-button></template
+          ><el-button v-if="row.field === 'credentials' && row.rowId" link type="primary" @click="repair(row)">重新配置</el-button>
+          <el-button v-else-if="row.rowId" link @click="locate(row)">定位</el-button></template
         ></el-table-column
       >
     </el-table>
@@ -296,6 +299,7 @@
         <span v-if="impact.switches">计划验证后切换 {{ impact.switches }} 项</span>
         <span>仅复用 {{ impact.reused }} 项</span>
         <span>计划发布 {{ impact.publish }} 项</span>
+        <span v-if="impact.incomplete" role="alert">还有 {{ impact.incomplete }} 项配置待补齐</span>
       </div>
       <el-button :disabled="busy" @click="visible = false">返回</el-button>
       <el-button type="primary" :loading="busy" :disabled="!picked.size" @click="submit"
@@ -402,6 +406,9 @@ export default {
     visible: false,
     rows: [],
     choices: {},
+    pendingDeliveries: {},
+    credentialFieldsByRow: {},
+    credentialEditing: [],
     targets: {},
     picked: new Set(),
     page: 1,
@@ -429,11 +436,12 @@ export default {
       return this.rows.filter(row => row.sftpFile && this.picked.has(row.rowId) && this.choices[row.rowId].action !== 'REUSE').length
     },
     impact() {
-      const result = { automatic: 0, switches: 0, reused: 0, publish: 0 }
+      const result = { automatic: 0, switches: 0, reused: 0, publish: 0, incomplete: 0 }
       for (const id of this.picked) {
         const choice = this.choices[id]
         if (choice.action === 'REUSE') result.reused++
-        else if (choice.delivery === 'PUBLISH') result.publish++
+        else if ((this.pendingDeliveries[id] || choice.delivery) === 'PUBLISH') result.publish++
+        if (this.pendingDeliveries[id]) result.incomplete++
         if (choice.action === 'NEW_VERSION') result.automatic++
         if (choice.latest && choice.targetId) result.switches++
       }
@@ -477,6 +485,11 @@ export default {
         choices[row.rowId] = (keep && this.choices[row.rowId]) || initialChoice(row, targets[row.rowId])
         if (keep ? this.picked.has(row.rowId) : row.initiallySelected !== false) picked.add(row.rowId)
       }
+      if (!keep) {
+        this.pendingDeliveries = {}
+        this.credentialFieldsByRow = {}
+      }
+      this.credentialEditing = []
       this.rows = rows
       this.choices = choices
       this.targets = targets
@@ -492,7 +505,7 @@ export default {
     },
     display(row, k) {
       if (k === 'comparison') return this.comparison(row)
-      const val = this.choices[row.rowId]?.[k] ?? row[k]
+      const val = k === 'delivery' ? this.deliveryFor(row) : this.choices[row.rowId]?.[k] ?? row[k]
       if (k === 'action') return this.actions(row).find((item) => item[0] === val)?.[1] || String(val)
       if (k === 'delivery') return { DRAFT: '草稿', SUBMIT: '提交', PUBLISH: '发布独立版' }[val] || String(val)
       return typeof val === 'boolean' ? (val ? '是' : '否') : String(val ?? '—')
@@ -519,17 +532,45 @@ export default {
       const choice = this.choices[row.rowId]
       return row.draftOnlyTarget && choice.targetId && String(choice.targetId) === String(row.targetId)
     },
-    needsCredentials(row) {
-      return !!row.credentialMissing?.length && !this.choices[row.rowId].protectedEnvironment && !row.installationBound
+    deliveryFor(row) {
+      return this.pendingDeliveries[row.rowId] || this.choices[row.rowId].delivery
     },
-    bindCredentials(tokens) {
-      for (const row of this.connectionRows) {
-        const choice = this.choices[row.rowId]
-        if (tokens[row.rowId]) choice.protectedEnvironment = tokens[row.rowId]
+    needsCredentials(row) {
+      return !!row.credentialMissing?.length && !this.choices[row.rowId].protectedEnvironment && this.sameBaseline(row)
+    },
+    configureCredentials(rows, retry = false, message = '') {
+      this.credentialEditing = rows
+      this.$refs.credentials.open(rows.map(row => ({
+        ...row,
+        targetCode: this.choices[row.rowId].targetCode,
+        configuredPaths: this.sameBaseline(row) ? row.configuredPaths : [],
+        previous: this.choices[row.rowId].protectedEnvironment,
+        filled: this.credentialFieldsByRow[row.rowId] || [],
+      })), false, retry, message)
+    },
+    repair(issue) {
+      const row = this.connectionRows.find(r => r.rowId === issue.rowId)
+      if (row) this.configureCredentials([row], true, issue.message)
+    },
+    bindCredentials(tokens, fields = {}, retry = false) {
+      const edited = this.credentialEditing.length ? this.credentialEditing : this.connectionRows
+      for (const row of edited) {
+        const id = row.rowId
+        const choice = this.choices[id]
+        const delivery = this.deliveryFor(row)
+        if (tokens[id]) choice.protectedEnvironment = tokens[id]
         else delete choice.protectedEnvironment
-        if (this.needsCredentials(row)) this.setDelivery(row, 'DRAFT')
+        this.credentialFieldsByRow[id] = fields[id] || []
+        this.setDelivery(row, delivery)
       }
-      this.issues = []
+      this.credentialEditing = []
+      this.issues = this.issues.filter(issue => !edited.some(row => row.rowId === issue.rowId && issue.field === 'credentials'))
+      if (retry) this.$nextTick(() => this.submit())
+    },
+    forgetCredentials(row) {
+      delete this.credentialFieldsByRow[row.rowId]
+      delete this.pendingDeliveries[row.rowId]
+      delete this.choices[row.rowId].protectedEnvironment
     },
     comparison(row) {
       const choice = this.choices[row.rowId]
@@ -543,18 +584,21 @@ export default {
     setDelivery(row, delivery) {
       const choice = this.choices[row.rowId]
       if (row.pythonDraftOnly || row.resourceType === 'PROJECT' || choice.action === 'REUSE') return
-      if (delivery !== 'DRAFT' && this.needsCredentials(row)) return
-      choice.delivery = delivery
+      if (delivery !== 'DRAFT' && this.needsCredentials(row)) {
+        this.pendingDeliveries[row.rowId] = delivery
+        choice.delivery = 'DRAFT'
+      } else {
+        delete this.pendingDeliveries[row.rowId]
+        choice.delivery = delivery
+      }
       if (choice.targetId && delivery !== 'PUBLISH') choice.latest = false
     },
     changeAction(row, action) {
       if (!this.actions(row).some(item => item[0] === action)) return
       const choice = this.choices[row.rowId]
       const target = this.targets[row.rowId]
-      if (action !== choice.action) {
-        delete choice.protectedEnvironment
-        if (row.credentialFields?.length) choice.delivery = 'DRAFT'
-      }
+      const delivery = this.deliveryFor(row)
+      if (action !== choice.action) this.forgetCredentials(row)
       if (action === 'CREATE' || choice.action === 'CREATE') applyTarget(row, choice, target, action)
       else {
         choice.action = action
@@ -565,14 +609,16 @@ export default {
           if (!choice.targetVersion) applyBaseline(choice, target, target.current)
         }
       }
+      if (row.credentialFields?.length) this.setDelivery(row, delivery)
     },
     async changeTarget(row, candidate) {
       if (!canMapTarget(row)) return
-      delete this.choices[row.rowId].protectedEnvironment
-      if (row.credentialFields?.length) this.choices[row.rowId].delivery = 'DRAFT'
+      const delivery = this.deliveryFor(row)
+      this.forgetCredentials(row)
       const target = reviewTarget(row, candidate)
       this.targets[row.rowId] = target
       applyTarget(row, this.choices[row.rowId], target, this.actions(row)[0][0])
+      if (row.credentialFields?.length) this.setDelivery(row, delivery)
       if (candidate) await this.loadVersions(row)
     },
     async loadVersions(row) {
@@ -599,8 +645,10 @@ export default {
       if (target.loading || choice.action === 'CREATE') return
       const version = target.versions.find(item => item.snapshot === snapshot)
       if (!version?.digest && !(snapshot === 'AUTO' && choice.action === 'NEW_VERSION')) return
-      delete choice.protectedEnvironment
+      const delivery = this.deliveryFor(row)
+      this.forgetCredentials(row)
       applyBaseline(choice, target, version)
+      if (row.credentialFields?.length) this.setDelivery(row, delivery)
       choice.latest = false
     },
     editing(row, k) {
@@ -674,7 +722,9 @@ export default {
         const issue = (field, message) => this.issues.push({
           rowId: row.rowId, member: row.member, code: row.resourceCode, version: choice.targetVersion, field, message,
         })
-        if (!this.actions(row).some(item => item[0] === choice.action)) issue('action', '请选择有效的迁移操作')
+        if (this.pendingDeliveries[row.rowId] || (choice.action !== 'REUSE' && choice.delivery !== 'DRAFT' && this.needsCredentials(row)))
+          issue('credentials', '缺少' + row.credentialMissing.join('、') + '，请补填目标环境配置后重新提交')
+        else if (!this.actions(row).some(item => item[0] === choice.action)) issue('action', '请选择有效的迁移操作')
         else if (canMapTarget(row) && choice.targetId) {
           const id = row.resourceType + ':' + choice.targetId
           if (choice.latest && switches.has(id)) issue('latest', '同一资源只能选择一个待切换版本')
@@ -689,6 +739,12 @@ export default {
         rows.push({ ...choice })
       }
       if (!this.issues.length) this.$emit('submit', rows)
+      else if (this.issues.every(issue => issue.field === 'credentials')) {
+        const missing = new Set(this.issues.map(issue => issue.rowId))
+        this.configureCredentials(this.connectionRows.filter(row => missing.has(row.rowId)), true,
+          (missing.size === 1 ? this.issues[0].message : '发布前需要补齐 ' + missing.size + ' 项连接配置') +
+            '。当前方案尚未送审，也未创建草稿。')
+      }
     },
   },
 }

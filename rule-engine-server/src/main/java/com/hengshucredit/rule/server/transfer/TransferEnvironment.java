@@ -40,7 +40,11 @@ public final class TransferEnvironment {
                          @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) Map<String,Map<String,String>> rows) {
         @Override public String toString() { return "加密导出"; }
     }
-    public record Binding(String member, String key, String salt, List<String> usePackage, Map<String,String> values) {
+    public record Binding(String member, String key, String salt, List<String> usePackage, Map<String,String> values,
+                          String previous, List<String> retain) {
+        public Binding(String member,String key,String salt,List<String> usePackage,Map<String,String> values) {
+            this(member,key,salt,usePackage,values,null,List.of());
+        }
         @Override public String toString() { return "目标环境配置"; }
     }
     public record BindRequest(String passphrase, List<Binding> rows) {
@@ -152,18 +156,48 @@ public final class TransferEnvironment {
                 var data = new LinkedHashMap<String,Object>();
                 data.put("purpose",PURPOSE);
                 data.put("id",id);
+                var edits = new LinkedHashMap<String,String>();
+                var selected = new LinkedHashSet<String>();
+                if (binding.retain()!=null && !binding.retain().isEmpty()) {
+                    var previous = unseal(binding.previous(),id);
+                    for (String field : binding.retain()) {
+                        if (previous.get("values") instanceof Map<?,?> saved && saved.get(field) instanceof String value)
+                            edits.put(field,value);
+                        else if (previous.get("fields") instanceof List<?> names && names.contains(field)) {
+                            selected.add(field);
+                            data.put("key",previous.get("key"));
+                        } else throw new IllegalArgumentException("原凭据字段已变化，请重新配置");
+                    }
+                }
                 if (binding.usePackage()!=null && !binding.usePackage().isEmpty()) {
                     if (!keys.containsKey(binding.salt()) && keys.size()>=32) throw new IllegalArgumentException("请分批配置加密子包");
                     byte[] key = keys.computeIfAbsent(binding.salt(),salt -> derive(request.passphrase(),salt));
                     data.put("key",encode(key));
-                    data.put("fields",binding.usePackage());
+                    selected.addAll(binding.usePackage());
+                    binding.usePackage().forEach(edits::remove);
                 }
-                data.put("values",binding.values()==null ? Map.of() : binding.values());
+                if (binding.values()!=null) {
+                    edits.putAll(binding.values());
+                    selected.removeAll(binding.values().keySet());
+                }
+                if (!selected.isEmpty()) data.put("fields",selected);
+                else data.remove("key");
+                data.put("values",edits);
                 if (result.putIfAbsent(id,cipher.encrypt(CanonicalJson.write(data)))!=null)
                     throw new IllegalArgumentException("重复的迁移凭据");
             }
             return result;
         } finally { keys.values().forEach(bytes -> Arrays.fill(bytes,(byte)0)); }
+    }
+
+    private Map<String,Object> unseal(String token, String id) {
+        try {
+            var data = CanonicalJson.readMap(cipher.decrypt(token));
+            if (PURPOSE.equals(data.get("purpose")) && id.equals(data.get("id"))) return data;
+        } catch (RuntimeException invalid) {
+            // 不回传密文、口令或原始解析异常。
+        }
+        throw new IllegalArgumentException("原凭据与当前资源不匹配，请重新配置");
     }
 
     /** 用目标配置打底后再合并明确选中的包内字段与人工输入。 */
@@ -177,9 +211,7 @@ public final class TransferEnvironment {
                 .filter(resource.requiredEnvironmentFields()::contains).toList());
         if (choice==null || choice.protectedEnvironment()==null) return;
         try {
-            var data = CanonicalJson.readMap(cipher.decrypt(choice.protectedEnvironment()));
-            if (!PURPOSE.equals(data.get("purpose")) || !(choice.member()+"|"+resource.key()).equals(data.get("id")))
-                throw new IllegalArgumentException();
+            var data = unseal(choice.protectedEnvironment(),choice.member()+"|"+resource.key());
             if (data.get("fields") instanceof List<?> selected) {
                 var envelope = (Map<?,?>)resource.configuration().get(META);
                 byte[] plain = crypt(Cipher.DECRYPT_MODE,decode(data.get("key")),decode(envelope.get("iv")),
@@ -191,7 +223,8 @@ public final class TransferEnvironment {
             if (data.get("values") instanceof Map<?,?> edits)
                 edits.forEach((name,value) -> write(incoming,allowed,name.toString(),value));
         } catch (RuntimeException failure) {
-            throw new IllegalArgumentException("迁移口令错误、字段与资源不匹配或鉴权 JSON 无效，请重新配置目标环境");
+            throw TransferPlanIssue.resource(choice,Map.of(),"credentials",
+                    "迁移口令错误、字段与资源不匹配或鉴权 JSON 无效，请重新配置目标环境");
         }
     }
 
@@ -216,7 +249,9 @@ public final class TransferEnvironment {
         else {
             if (name.endsWith("Config")) {
                 var parsed = com.alibaba.fastjson.JSON.parse(text);
-                if (!(parsed instanceof Map<?,?> || parsed instanceof List<?>)) throw new IllegalArgumentException();
+                if (!(parsed instanceof Map<?,?> map && !map.isEmpty()
+                        || "headerConfig".equals(name) && parsed instanceof List<?> list && !list.isEmpty()))
+                    throw new IllegalArgumentException();
             }
             incoming.put(name,text);
         }

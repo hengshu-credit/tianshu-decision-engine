@@ -779,9 +779,6 @@ public class OfflineResourceTransferService {
                 if (TransferEnvironment.supported(TransferKey.parse(key).type())) {
                     item.put("configuredPaths",comparison.configured());
                     item.put("credentialMissing",comparison.missing());
-                    if (choice!=null && !"DRAFT".equals(choice.delivery()) && comparison.same()==null
-                            && !comparison.missing().isEmpty() && !preserveSourceScope)
-                        throw TransferPlanIssue.resource(choice,item,"delivery","缺少"+String.join("、",comparison.missing())+"，只能保存草稿");
                 }
             }
             var candidate = overwrites.get(key);
