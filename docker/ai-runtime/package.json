@@ -1,0 +1,12 @@
+{
+  "name": "tianshu-ai-offline",
+  "private": true,
+  "dependencies": {
+    "dshmarket": "1.88.8",
+    "pnpm": "11.25.0"
+  },
+  "optionalDependencies": {
+    "node-linux-arm64": "24.24.0",
+    "node-linux-x64": "24.24.0"
+  }
+}

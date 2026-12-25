@@ -1,0 +1,5 @@
+services:
+  server:
+    pull_policy: never
+  web:
+    pull_policy: never

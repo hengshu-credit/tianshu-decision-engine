@@ -1,0 +1,14 @@
+{
+  "models": [
+    {
+      "id": "intranet",
+      "provider": "内网模型",
+      "model": "replace-with-model-id",
+      "api": "openai-completions",
+      "baseUrl": "https://inference.example.invalid/v1",
+      "keyEnv": "TIANSHU_AI_DEEPSEEK_KEY",
+      "maxTokens": 4096
+    }
+  ],
+  "tools": []
+}

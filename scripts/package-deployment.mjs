@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const sourceManifest = '.release-source-files.json'
@@ -35,6 +36,7 @@ export function releaseSourceFiles(directory) {
     if (typeof file !== 'string' || path.posix.isAbsolute(file) || path.win32.isAbsolute(file)
       || file.includes('\\') || file.split('/').includes('..')) throw new Error('源码清单包含非法相对路径')
     if (file.split('/').some(part => part.startsWith('.env') && !part.endsWith('.example'))) return false
+    if (/^(?:ai-config\/|tianshu-deployment-[\w-]+-images\/|offline-plan\.json$)/.test(path.posix.normalize(file))) return false
     if (path.posix.normalize(file).startsWith('rule-engine-server/src/main/resources/sql/migrations/')) return false
     if (/^(?:rule-engine-server\/)?data\/python-exchange\//.test(path.posix.normalize(file))) return false
     if (/^docker\/rule-engine-elasticsearch\/(data|logs|snapshots)\//.test(path.posix.normalize(file))) return false
@@ -49,10 +51,13 @@ export function testDescription(withTests, skipJavaBuild) {
 
 export const entryScripts = ['install-release.sh', 'compose-down.sh']
 
-export function writeDeploymentSelector(sourceRoot, stageRoot, archiveName) {
+export function writeDeploymentSelector(sourceRoot, stageRoot, archiveName, offline = false, platform = 'linux/amd64') {
   if (!/^tianshu-deployment-[a-z0-9_-]+\.zip$/i.test(archiveName)) throw new Error('发布包名称无效')
   const html = readFileSync(path.join(sourceRoot, 'docs/deployment-selector.html'), 'utf8')
-  const rendered = html.replace('tianshu-deployment-VERSION.zip', archiveName)
+  let rendered = html.replace('tianshu-deployment-VERSION.zip', archiveName)
+  if (offline) rendered = rendered
+    .replace('<option value="offline">完全断网', '<option value="offline" selected>完全断网')
+    .replace('<option value="' + platform + '">', '<option value="' + platform + '" selected>')
   mkdirSync(path.join(stageRoot, 'docs'), { recursive: true })
   writeFileSync(path.join(stageRoot, 'DEPLOY.html'), rendered)
   writeFileSync(path.join(stageRoot, 'docs/deployment-selector.html'), rendered)
@@ -63,6 +68,28 @@ export function writeDeploymentReadme(sourceRoot, stageRoot) {
   writeFileSync(path.join(stageRoot, 'README-DEPLOY.md'), readFileSync(path.join(sourceRoot, 'docs', 'server-upload.md'), 'utf8')
     .replace(/\]\(([\w-]+\.(?:md|html))(?=[)#])/g, '](docs/$1')
     .replaceAll('(../docker/', '(docker/'))
+}
+
+// 清单和打包共用同一份服务选择逻辑。全量归档可以按目标机的无凭据计划选择导入。
+export function fullOfflinePlan(html, archive, platform) {
+  const planSource = html.match(/<script id="plan">([\s\S]*?)<\/script>/)?.[1]
+  if (!planSource) throw new Error('缺少部署清单生成器')
+  const { planDeployment, deliveryManifest } = runInNewContext(planSource + '\n;({planDeployment, deliveryManifest})', {})
+  const local = Object.fromEntries('mysql redis sftp kafka es kibana clamd python sdk credit ai'.split(' ').map(key => [key, 'local']))
+  return deliveryManifest(planDeployment({ ...local, delivery:'offline', platform }, archive, '/opt/tianshu'))
+}
+
+function buildOfflineImages(sourceRoot, stamp, platform) {
+  const images = [
+    ['tianshu-python-runtime', 'rule-engine-python/Dockerfile', 'rule-engine-python'],
+    ['tianshu-credit-example', 'docker/rule-engine-mysql/example/Dockerfile', 'docker/rule-engine-mysql/example'],
+    ['tianshu-ai-server', 'docker/ai-runtime.Dockerfile', '.'],
+  ]
+  for (const [name, file, context] of images) {
+    const args = ['build', '--platform', platform, '--tag', name + ':' + stamp, '--file', file, context]
+    const build = spawnSync('docker', args, { cwd:sourceRoot, stdio:'inherit' })
+    if (build.status !== 0) throw build.error || new Error('预制镜像失败：' + name)
+  }
 }
 
 async function sha256(file) {
@@ -92,12 +119,14 @@ function listFiles(directory) {
 
 async function main() {
   if (process.argv.includes('--help')) {
+    console.log('--offline 使用联网准备机上的 Docker 和 Python 3.10+，构建同版 Python、AI、模拟供应商及所有默认依赖的断网镜像目录。')
     console.log('用法：node scripts/package-deployment.mjs [--with-tests] [--with-python-image]\nWindows: ./scripts/package-deployment.ps1\nmacOS/Linux: sh scripts/package-deployment.sh\n需要 Node.js 20.19+、Docker Linux 容器和现代 docker compose 或 docker-compose。\n输出 output/ 下的 ZIP、.zip.sha256、离线清单 DEPLOY.html、install-release.sh 和 compose-down.sh。\n--with-python-image 同时交付本版 Python Runtime 的离线镜像 TAR 和 SHA256。')
     return
   }
   for (const arg of process.argv.slice(2)) {
-    if (!['--with-tests', '--with-python-image'].includes(arg)) throw new Error(`未知参数：${arg}`)
+    if (!['--with-tests', '--with-python-image', '--offline'].includes(arg)) throw new Error(`未知参数：${arg}`)
   }
+  const offline = process.argv.includes('--offline')
   const withTests = process.argv.includes('--with-tests') || process.env.PACKAGE_RUN_TESTS === 'true'
   const withPythonImage = process.argv.includes('--with-python-image')
   const skipJavaBuild = process.env.PACKAGE_SKIP_JAVA === 'true'
@@ -108,6 +137,7 @@ async function main() {
   const sourceRoot = path.join(stageRoot, 'source')
   const runtimeRoot = path.join(stageRoot, 'docker', 'runtime')
   const configRoot = process.env.PACKAGE_CONFIG_DIR ? path.resolve(process.env.PACKAGE_CONFIG_DIR) : null
+  if (offline && configRoot) throw new Error('断网交付请单独保管配置，不支持附带私有环境文件。')
   const mavenImage = process.env.PACKAGE_MAVEN_IMAGE || 'maven:3.9.9-eclipse-temurin-17'
   const nodeImage = process.env.PACKAGE_NODE_IMAGE || 'node:26-bookworm'
   const buildPlatform = process.env.PACKAGE_PLATFORM || 'linux/amd64'
@@ -133,10 +163,11 @@ async function main() {
   cpSync(path.join(sourceRoot, 'rule-engine-python'), path.join(runtimeRoot, 'python-runtime'), { recursive: true })
   const pythonImage = `tianshu-python-runtime:${stamp}`
   const pythonArchive = path.join(outputRoot, `${archiveName}-python-runtime.tar`)
+  if (offline) buildOfflineImages(sourceRoot, stamp, buildPlatform)
   if (withPythonImage) {
     const docker = process.platform === 'win32' ? 'docker.exe' : 'docker'
     for (const args of [
-      ['build', '--platform', buildPlatform, '--tag', pythonImage, path.join(runtimeRoot, 'python-runtime')],
+      ...(offline ? [] : [['build', '--platform', buildPlatform, '--tag', pythonImage, path.join(runtimeRoot, 'python-runtime')]]),
       ['image', 'save', '--output', pythonArchive, pythonImage],
     ]) {
       const result = spawnSync(docker, args, { cwd: root, stdio: 'inherit' })
@@ -146,7 +177,8 @@ async function main() {
     writeFileSync(`${pythonArchive}.sha256`, `${await sha256(pythonArchive)}  ${path.basename(pythonArchive)}\n`)
   }
   cpSync(path.join(sourceRoot, 'scripts/deploy.py'), path.join(stageRoot, 'deploy.py'))
-  writeDeploymentSelector(sourceRoot, stageRoot, `${archiveName}.zip`)
+  cpSync(path.join(sourceRoot, 'scripts/offline-images.py'), path.join(stageRoot, 'offline-images.py'))
+  writeDeploymentSelector(sourceRoot, stageRoot, `${archiveName}.zip`, offline, buildPlatform)
   for (const script of entryScripts) cpSync(path.join(sourceRoot, 'scripts', script), path.join(stageRoot, script))
   writeDeploymentReadme(sourceRoot, stageRoot)
   if (configRoot) for (const name of ['.env.server', '.env.client']) cpSync(path.join(configRoot, name), path.join(stageRoot, name))
@@ -182,7 +214,8 @@ async function main() {
     `构建模式：Docker Compose（${testDescription(withTests, skipJavaBuild)}）`,
     `Java 产物：${skipJavaBuild ? '复用已有 target，未重新构建' : '本次 Docker Maven CPU 构建'}`,
     `构建平台：${buildPlatform}`, `构建镜像：${mavenImage} / ${nodeImage}`,
-    `Python Runtime 离线镜像：${withPythonImage ? `${path.basename(pythonArchive)}（PYTHON_RUNTIME_IMAGE=${pythonImage}）` : '未构建'}`,
+    `Python Runtime 离线镜像：${withPythonImage ? `${path.basename(pythonArchive)}（PYTHON_RUNTIME_IMAGE=${pythonImage}）` : offline ? 'PYTHON_RUNTIME_IMAGE=' + pythonImage : '未构建'}`,
+    ...(offline ? [`离线交付：${archiveName}-images/ 和 offline-images.py，AI_SERVER_IMAGE=tianshu-ai-server:${stamp}，供应商 tianshu-credit-example:${stamp}`] : []),
     `配置：${configRoot ? '附带指定配置；升级保留服务器现有配置' : '仅含示例模板，不含本机凭据'}`,
     '首次部署打开 DEPLOY.html，选择本机组件并下载统一项目 docker/compose.yaml 和对应的环境文件。默认依赖外接，原有安装保留原拓扑。',
     `已有安装日常更新在原目录执行 bash install-release.sh ${archiveName}.zip，详细说明见 README-DEPLOY.md。`,
@@ -199,7 +232,17 @@ async function main() {
   const digest = await sha256(archive)
   writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`)
   const entry = path.join(outputRoot, 'install-release.sh')
-  for (const script of [...entryScripts, 'deploy.py', 'DEPLOY.html']) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
+  for (const script of [...entryScripts, 'deploy.py', 'offline-images.py', 'DEPLOY.html']) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
+  if (offline) {
+    const manifest = fullOfflinePlan(readFileSync(path.join(stageRoot,'DEPLOY.html'),'utf8'), path.basename(archive), buildPlatform)
+    const planName = archiveName + '-all.json'
+    writeFileSync(path.join(outputRoot,planName), JSON.stringify(manifest, null, 2) + '\n')
+    const bundle = archiveName + '-images'
+    const exported = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+      ['-B', 'offline-images.py','export','--plan',planName,'--bundle',bundle], { cwd:outputRoot, stdio:'inherit' })
+    if (exported.status !== 0) throw exported.error || new Error('离线归档不完整，请核对镜像导出错误。')
+    console.log('镜像目录：' + path.join(outputRoot,bundle) + '\n脚本 SHA256：' + await sha256(path.join(outputRoot, 'offline-images.py')))
+  }
   console.log(`\n部署包：${archive}\nSHA256：${digest}\n校验文件：${archive}.sha256\n首次部署清单：${path.join(outputRoot, 'DEPLOY.html')}\n更新入口：${entry}\n停止入口：${path.join(outputRoot, 'compose-down.sh')}\n已有安装更新时执行 bash install-release.sh ${path.basename(archive)}`)
   if (withPythonImage) console.log(`Python Runtime 离线镜像：${pythonArchive}\n校验文件：${pythonArchive}.sha256\nPYTHON_RUNTIME_IMAGE=${pythonImage}`)
 }

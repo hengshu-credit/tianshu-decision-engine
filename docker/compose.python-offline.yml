@@ -1,0 +1,4 @@
+services:
+  python-runtime:
+    pull_policy: never
+    build: !reset null

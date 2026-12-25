@@ -81,6 +81,7 @@
               </div>
             </div>
             <p>本浏览器自动记住服务选择和普通参数。点击「恢复默认」可清除本地记录。重新打开时请补填凭据，新安装可生成 32 位随机编码。环境文件包含已填的值，请妥善保管。已有部署请沿用原主密钥。演示环境选择本机 MySQL、Redis 并启用 ClamD 后，可选择“衡枢真信”，单独执行第 5 步。</p>
+            <p>完全断网部署请在联网准备机执行 <code>node scripts/package-deployment.mjs --offline</code>，使用同版 DEPLOY.html 的“完全断网”选项。确认离线镜像、病毒库及内网依赖后再安装。<a href="offline-deployment.md">断网交付与验收</a></p>
             <details class="planner-panel">
               <summary>选择服务、生成环境文件和部署命令</summary>
               <iframe title="离线部署清单" src="deployment-selector.html?embed=1"></iframe>

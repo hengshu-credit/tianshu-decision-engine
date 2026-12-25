@@ -158,6 +158,15 @@ aside footer { border:0; margin-top:0 }
 #monitor-hint,.tip { font-size:13px }
 .tip { background:var(--soft); border-left:3px solid var(--brand); padding:10px 14px; color:var(--muted) }
 #error { color:var(--danger); overflow-wrap:anywhere }
+.delivery-tip { background:var(--tint); margin-bottom:16px; padding:12px 16px; font-size:13px; overflow-wrap:anywhere }
+.delivery-tip strong { color:var(--blue) }
+#image-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:8px; margin-block:16px }
+#image-list code { overflow-wrap:anywhere; font:12px/1.6 var(--mono); background:var(--soft); padding:8px 12px }
+#installation,#update { overflow-wrap:anywhere }
+#image-error { color:var(--danger) }
+#installation details p { font-size:14px }
+.checklist { padding-inline-start:20px; font-size:14px }
+.checklist li + li { margin-top:8px }
 .n { display:inline-grid; place-items:center; width:26px; height:26px; background:var(--tint); color:var(--blue); margin-right:10px }
 pre { padding:16px; background:var(--code); color:#e8f2ff; font:13px/1.75 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; min-width:0; tab-size:2 }
 pre.light { background:var(--soft); color:var(--ink) }
@@ -257,6 +266,15 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
   <p id="save-state" role="status">普通配置自动保存在当前浏览器。</p>
   <button class="compact-toggle" id="toggle-settings" aria-expanded="false" aria-controls="settings-body"></button>
   <div id="settings-body">
+  <label class="field">部署机网络
+    <select id="delivery">
+      <option value="online">可以联网 · 允许拉取和构建</option>
+      <option value="offline">完全断网 · 仅使用已导入镜像</option>
+    </select>
+  </label>
+  <label id="platform-field" class="field" hidden>目标架构
+    <select id="platform"><option value="linux/amd64">Linux · amd64</option><option value="linux/arm64">Linux · arm64</option></select>
+  </label>
   <label class="field">Compose 项目
     <select id="topology">
       <option value="unified">统一项目（新安装）</option>
@@ -270,6 +288,12 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
   <label class="field">新安装目录<input id="destination" value="/root/tianshu-decision-engine" spellcheck="false"></label>
   <div class="heading dependencies"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5"/></svg>服务选择</h2><button type="button" id="local-core" class="text-button">必需服务设为本机</button></div>
   <div id="choices"></div>
+  <label class="field" id="gpu-field" hidden>Python 计算设备
+    <select id="gpu"><option value="off">CPU</option><option value="local">NVIDIA GPU</option></select>
+  </label>
+  <label class="field" id="esCA-field" hidden>外部 Elasticsearch 证书
+    <select id="esCA"><option value="off">系统信任</option><option value="local">私有 CA · 挂载 PEM</option></select>
+  </label>
   <details>
     <summary>衡枢真信演示需要哪些服务？</summary>
     <p>在隔离的新环境选「统一项目」，将 MySQL、Redis 设为本机，启用 ClamD 后再选「衡枢真信」。平台 SFTP 可本机部署或外接，用于保存主 A 卡等文件。模拟供应商自带只读 SFTP，提供征信报告。</p>
@@ -297,6 +321,7 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
   <div id="error" role="alert" hidden></div>
   <div id="result">
     <div class="panel" id="configuration">
+      <div class="delivery-tip" id="delivery-summary" hidden><strong>完全断网</strong> · <span id="delivery-count"></span>。在「部署步骤」下载不含凭据的镜像清单。请分别保管环境文件和离线材料。</div>
       <section class="generator" aria-label="随机编码生成器">
         <div class="heading">
           <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 14a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-3h3z M16 7h.1"/></svg>32 位随机编码</h2>
@@ -374,6 +399,33 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
     </section>
     </div>
     <div id="installation" class="panel" hidden>
+    <section id="materials" hidden>
+      <div class="heading"><h3>断网前准备 · <span id="image-count"></span></h3><button type="button" class="primary" id="save-plan">下载镜像清单</button></div>
+      <p>先确定服务、架构和宿主端口。下列镜像包括一次性任务。配置变动后请重新下载 offline-plan.json。</p>
+      <div id="image-list"></div><p id="image-error" role="alert" hidden></p>
+      <details><summary>联网准备机 · 打包与按需导出</summary>
+        <p>在同版源码根目录使用 Node.js、Docker 和 Python 3.10+。全量包已导出所有默认镜像。自定义镜像要先在本机准备，再用下载的清单另行导出。</p>
+        <pre id="prepare-images"></pre>
+      </details>
+      <p class="tip">把 ZIP、同名 .sha256、offline-images.py、下载的 offline-plan.json 和对应镜像目录放在一起。通过独立可信渠道核对脚本和 manifest.json 摘要。不要把生产密钥带到联网准备机。</p>
+      <details open><summary>断网部署机 · 核验主机、导入并复核镜像</summary>
+        <p>在上传目录逐行运行，失败立即停止。已有同名异版镜像时先评估其他项目的使用情况。服务之间仍需内网互通。</p>
+        <pre id="load-images"></pre>
+      </details>
+    </section>
+    <section>
+      <div class="heading"><h3>主机与依赖核对</h3></div>
+      <p>目标机须预装 Linux、Bash、Python 3.10+、unzip、sha256sum、cmp、install、curl、vi 和 Docker Engine。Compose 须支持 include、extends、!reset 和 --wait。核对架构、端口、内存和 Docker 数据盘，另留数据与回退空间。</p>
+      <details><summary>主机检查命令</summary><pre>uname -m
+python3 --version
+docker version
+docker compose version
+docker compose up --help | grep -E -- '--wait|--wait-timeout'
+df -h .
+free -h
+ss -lnt</pre></details>
+      <ul id="extras" class="checklist"></ul>
+    </section>
     <section>
       <div class="heading"><h3><span class="n">1</span>检查发布包</h3><button data-copy="inspect">复制检查命令</button></div>
       <p>在 ZIP 与同名 .sha256 所在目录运行。核对通过才列出选定文件，不写入安装目录。</p>
@@ -398,22 +450,32 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
     </section>
     <section id="credit-step" hidden>
       <div class="heading"><h3><span class="n">5</span>导入衡枢真信样例</h3><button data-copy="creditImport">复制演示命令</button></div>
-      <p>仅在隔离演示库执行。先确认 server 就绪、平台 SFTP 指纹正确、ClamD 病毒库已加载。首次构建模拟供应商需获取基础镜像和 OpenSSH 软件包。</p>
+      <p>仅在隔离演示库执行。先确认 server 就绪、平台 SFTP 指纹正确、ClamD 病毒库已加载。<span id="supplier-mode"></span></p>
       <pre id="creditImport"></pre>
       <p>导入器创建 HENGSHUCREDIT 和 HENGSHU_SUPPLIER，并生成本次安装的凭据。保留凭据卷、主密钥和供应商服务。请勿手动执行 SQL。</p>
       <p>首次导入后，在隔离演示环境重启 server 并等待各副本就绪，让服务预热新规则的本地制品。重启会短暂中断应用。</p>
       <pre id="creditWarmup"></pre>
-      <p>在「规则测试 → 测试用例」搜索 CREDIT_ADMISSION，载入「衡枢 PASS · 正常授信与定价」，离线执行后应显示「校验通过」。验证实际调用时再用 CREDIT_HTTP 提交 DEMO-PASS。</p>
+      <p>在「规则测试 → 测试用例」搜索 CREDIT_ADMISSION，载入「衡枢 PASS · 正常授信与定价」，离线执行应校验通过。用 CREDIT_HTTP 提交 DEMO-PASS 核对额度 20000、期数 12、定价 16，再提交 DEMO-COURT-REJECT 核对三项均为 0。按 traceId 核对调用记录。</p>
+    </section>
+    <section id="acceptance">
+      <div class="heading"><h3>上线验收</h3><button data-copy="accept">复制检查命令</button></div>
+      <p>确认各副本健康，API 返回 UP，Web 返回 200。通过实际入口登录，核对项目权限、文件读写和一笔已知决策的追踪号与账单。</p>
+      <pre id="accept"></pre><div id="supplement"></div>
     </section>
     <footer>服务就绪后，通过控制台首次注册初始化管理员。已有环境请用获授权的账户登录。</footer>
     </div>
     <div class="panel" id="update" hidden>
     <section>
       <div class="heading"><h3>已有项目更新</h3><button data-copy="upgrade">复制更新命令</button></div>
+      <div id="offline-update" hidden><p>先用新包清单核对镜像。在上传目录执行以下命令，跳过运行中服务占用的端口。按 BUILD-INFO.txt 核对本版 Python 和 AI 镜像标签，更新原有生效配置。再回到原安装目录执行更新。</p><pre id="upgrade-images"></pre></div>
       <p>将新 ZIP 和校验文件上传至原安装目录。在维护窗口备份数据库及配置，再按原拓扑更新应用。保留项目名和数据卷，不替换现场 Compose 文件。</p>
       <pre id="upgrade"></pre>
       <p>更新前可预览历史目录占用。更新后按现场配置检查服务和入口。</p>
       <pre id="checks"></pre>
+      <details open><summary>备份和回退边界</summary>
+        <p>更新前记录原项目、网络、覆盖文件和副本数。备份 MySQL（含二进制制品）、配置、主密钥、SFTP 数据与主机密钥、模型文件、SDK 订单卷及密钥、Python 状态卷和其他持久卷。在独立恢复库核对行数与内容摘要。</p>
+        <p>共享布局用 config/ 下的生效配置及 deploy-prod/current，旧版在 previous。平铺安装核对 backups/。应用回退不会撤销数据库变更。失败时先停写，核对备份与结构升级日志，再按同一时间点恢复兼容制品、配置和数据。保留原卷与原密钥。</p>
+      </details>
     </section>
     </div>
   </div>
@@ -421,7 +483,7 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
 </main>
 <script id="plan">
 // Single-file offline catalogue. Contract tests compare these groups with both .env examples.
-function environmentFiles(local, enabled, unified, project, externalNetwork, proxyMode) {
+function environmentFiles(local, enabled, unified, project, externalNetwork, proxyMode, isolated, version) {
   const projectName = unified ? project : 'tianshu-server'
   const server = []
   const client = []
@@ -437,6 +499,8 @@ function environmentFiles(local, enabled, unified, project, externalNetwork, pro
   const optional = (title, ...entries) => group(server, title, entries)
   const reference = (title, ...entries) => group(server, title, entries, 'reference')
   const generate = ['RULE_AUTH_MASTER_KEY']
+  if (local('ai')) required('AI 工作台 · 预制镜像', 'AI_SERVER_IMAGE=tianshu-ai-server:' + version)
+  if (local('esCA')) required('Elasticsearch 私有 CA', 'KIBANA_ES_CA_FILE=')
   required('应用安全', 'RULE_AUTH_MASTER_KEY=', 'CORS_ALLOWED_ORIGIN_PATTERNS=http://127.0.0.1:9090')
   required('MySQL', 'MYSQL_HOST=' + (local('mysql') ? 'mysql' : ''), 'MYSQL_PORT=3306', 'MYSQL_DATABASE=rule_engine',
     'MYSQL_USERNAME=rule_engine_app', 'MYSQL_PASSWORD=', ...(local('mysql') ? ['MYSQL_ROOT_PASSWORD='] : []))
@@ -472,11 +536,11 @@ function environmentFiles(local, enabled, unified, project, externalNetwork, pro
   }
 
   optional('项目与网络', 'DEPLOY_PROJECT=' + projectName, 'ENGINE_NETWORK=' + projectName + '-engine',
-    'ENGINE_NETWORK_EXTERNAL=' + externalNetwork, 'RUNTIME_DIR=./runtime', 'SERVER_REPLICAS=2',
+    'ENGINE_NETWORK_EXTERNAL=' + externalNetwork, 'RUNTIME_DIR=./runtime', 'SERVER_REPLICAS=' + (local('ai') ? '1' : '2'),
     'APP_BIND_ADDRESS=127.0.0.1', 'FRONTEND_PORT=9090', 'SERVER_PUBLIC_BIND_ADDRESS=127.0.0.1', 'SERVER_PUBLIC_PORT=8080',
     'WEB_TRUSTED_PROXY=', 'RULE_AUTH_TRUSTED_PROXY_CIDRS=', 'WEB_REAL_IP_HEADER=X-Real-IP')
   optional('镜像与资源', 'JAVA_IMAGE=eclipse-temurin:17-jre-jammy', 'NGINX_IMAGE=nginx:1.29.1-alpine',
-    'SERVER_CPU_LIMIT=2', 'SERVER_MEMORY_LIMIT=3g', 'WEB_CPU_LIMIT=0.5', 'WEB_MEMORY_LIMIT=512m',
+    'SERVER_CPU_LIMIT=2', 'SERVER_MEMORY_LIMIT=' + (local('ai') ? '4g' : '3g'), 'WEB_CPU_LIMIT=0.5', 'WEB_MEMORY_LIMIT=512m',
     'SERVER_JAVA_TOOL_OPTIONS=-Xms256m -Xmx1536m -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=256m -XX:+ExitOnOutOfMemoryError',
     'SHUTDOWN_TIMEOUT=120s', 'SERVER_LOG_LEVEL=WARN', 'DOCKER_LOG_MAX_SIZE=10m', 'DOCKER_LOG_MAX_FILES=3')
   optional('数据库初始化与会话', 'SPRING_SQL_INIT_MODE=always', 'RULE_ENGINE_INITIAL_DATA_ENABLED=false',
@@ -504,14 +568,17 @@ function environmentFiles(local, enabled, unified, project, externalNetwork, pro
       ...(local('es') ? ['KIBANA_READER_USERNAME=', 'KIBANA_READER_PASSWORD=',
         'KIBANA_OPERATIONS_READER_USERNAME=', 'KIBANA_OPERATIONS_READER_PASSWORD='] : []))
   }
+  if (local('collector')) optional('组件日志与追踪', 'TIANSHU_SERVICE_LOGS=true', 'TIANSHU_TRUST_REQUEST_ID=true',
+    'TIANSHU_TRACE_HOSTS=hengshu-supplier,example-supplier,server,router')
   if (enabled('clamd')) optional('上传扫描', 'UPLOAD_ANTIVIRUS_TIMEOUT_MS=600000',
+    ...(local('clamd') && isolated ? ['CLAMAV_NO_FRESHCLAMD=true'] : []),
     ...(!unified && local('clamd') ? ['CLAMD_PROJECT=tianshu-upload-scan'] : []),
     ...(local('clamd') ? ['CLAMAV_IMAGE=clamav/clamav:1.4'] : []))
   if (enabled('python')) {
     optional('Python 模型', 'RULE_PYTHON_MAX_FILE_SIZE_BYTES=1073741824', 'RULE_PYTHON_PREPARE_SECONDS=600',
       'RULE_PYTHON_MAX_INFLIGHT=64', 'RULE_PYTHON_PREAPPROVED_ENVIRONMENTS=', 'RULE_PYTHON_TRACE_VALUE_FIELDS=')
     if (local('python')) optional('Python 容器与队列', 'RULE_PYTHON_ENDPOINTS=' + projectName + '-python-api:50051',
-      'PYTHON_RUNTIME_SOURCE=./runtime/python-runtime', 'PYTHON_RUNTIME_IMAGE=' + projectName + '-python-runtime:1',
+      'PYTHON_RUNTIME_SOURCE=./runtime/python-runtime', 'PYTHON_RUNTIME_IMAGE=' + (isolated ? 'tianshu-python-runtime:' + version : projectName + '-python-runtime:1'),
       'PYTHON_CPU_LIMIT=2', 'PYTHON_MEMORY_LIMIT=2g', 'PYTHON_PIDS_LIMIT=256', 'PYTHON_RUNTIME_MAX_WORKERS=4',
       'PYTHON_RUNTIME_PREVIEW_WORKERS=2', 'PYTHON_RUNTIME_PREVIEW_CPU_BUDGET=', 'PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES=',
       'PYTHON_RUNTIME_MAX_PROJECT_WORKERS=', 'PYTHON_RUNTIME_POOL_QUEUE_CAPACITY=2', 'PYTHON_RUNTIME_QUEUE_CAPACITY=',
@@ -554,11 +621,16 @@ function environmentFiles(local, enabled, unified, project, externalNetwork, pro
     'RULE_LIST_ACTION_JOURNAL_DIR=./logs/list-action-journal', 'RULE_LIST_ACTION_JOURNAL_SCAN_PARENT=false')
   if (enabled('clamd')) reference('旧版扫描与端口覆盖', 'LEDGER_ANTIVIRUS_HOST=', 'LEDGER_ANTIVIRUS_PORT=3310',
     'LEDGER_ANTIVIRUS_TIMEOUT_MS=10000', ...(local('clamd') ? ['CLAMD_HOST_PORT=3310'] : []))
-  if (local('kibana')) reference('Kibana 证书与代理覆盖', 'KIBANA_ES_CA_FILE=', ...(proxyMode === 'npm' ? [] : ['NPM_NETWORK=']))
+  if (local('kibana')) reference('Kibana 证书与代理覆盖', ...(local('esCA') ? [] : ['KIBANA_ES_CA_FILE=']), ...(proxyMode === 'npm' ? [] : ['NPM_NETWORK=']))
   if (local('sdk')) {
     generate.push('SDK_ACCESS_TOKEN')
-    group(client, 'SDK 访问', ['SDK_ACCESS_TOKEN=', 'RUNTIME_RULE_SERVER_URL=http://web:8080',
-      'RUNTIME_CORS_ALLOWED_ORIGINS=http://127.0.0.1:9090', 'RULE_AUTH_TYPE=LEGACY_TOKEN', 'RUNTIME_PROJECT_ACCESS_TOKEN=',
+    group(client, 'SDK 访问', ['SDK_RUNTIME_PROFILE=sdk', 'SDK_ACCESS_TOKEN=', 'RUNTIME_CORS_ALLOWED_ORIGINS=http://127.0.0.1:9090',
+      'RUNTIME_RULE_SERVER_URL=http://web:8080', 'RULE_AUTH_TYPE=LEGACY_TOKEN'], 'required')
+    group(client, '全局签名', ['RULE_GLOBAL_KEY_ID=default','RULE_GLOBAL_PRIVATE_KEY='], 'required')
+    group(client, '可靠投递', ['DELIVERY_STORE_KEY=', 'DELIVERY_CALLER_SCOPE=', 'DELIVERY_HTTP_TIMEOUT_MS=5000',
+      'DELIVERY_MAX_AGE_SECONDS=86400'], 'required')
+    group(client, '项目授权', ['RUNTIME_PROJECT_ACCESS_TOKEN=', 'RULE_USERNAME=', 'RULE_PASSWORD=', 'RULE_API_KEY_PLACEMENT=HEADER',
+      'RULE_API_KEY_NAME=X-Rule-Api-Key', 'RULE_API_KEY=', 'RULE_ACCESS_KEY=', 'RULE_HMAC_SECRET=', 'RULE_TOKEN_EXCHANGE_ENABLED=true',
       'RUNTIME_RULE_PROJECT_ID=', 'RUNTIME_RULE_PROJECT_CODE=', 'SDK_RULE_ALLOWED_CODES='], 'required')
     if (!unified) {
       group(client, '与服务端共用 Redis', server.find(g => g.title === 'Redis').fields.map(f => f.key + '=' + f.value), 'required')
@@ -566,24 +638,24 @@ function environmentFiles(local, enabled, unified, project, externalNetwork, pro
         'APP_BIND_ADDRESS=127.0.0.1', 'RUNTIME_DIR=./runtime', 'JAVA_IMAGE=eclipse-temurin:17-jre-jammy',
         'DOCKER_LOG_MAX_SIZE=10m','DOCKER_LOG_MAX_FILES=3','SHUTDOWN_TIMEOUT=120s'])
     }
-    group(client, '运行时与缓存', ['SDK_RUNTIME_PROFILE=sdk', 'RUNTIME_SDK_PORT=7071','RUNTIME_TRACE_ENABLED=false',
+    group(client, '运行时与缓存', ['RUNTIME_SDK_PORT=7071','RUNTIME_TRACE_ENABLED=false',
       'RULE_HTTP_TIMEOUT_MS=30000', 'SDK_CACHE_MAX_SIZE=1000', 'RUNTIME_LOG_LEVEL=WARN',
       'RUNTIME_SDK_JAVA_TOOL_OPTIONS=-Xms128m -Xmx768m -XX:MaxMetaspaceSize=160m -XX:MaxDirectMemorySize=160m -XX:+ExitOnOutOfMemoryError'])
     group(client, '日志上报', ['SDK_LOG_REPORT_ENABLED=true','SDK_LOG_REPORT_TRANSPORT=HTTP',
       ...(enabled('kafka') ? ['SDK_KAFKA_LOG_TOPIC=rule-execution-log', 'SDK_KAFKA_HTTP_FALLBACK_ENABLED=true',
         'KAFKA_SDK_APPLICATION_JSON=', ...(!unified ? ['KAFKA_BOOTSTRAP_SERVERS=' + (local('kafka') ? 'kafka:19092' : '')] : [])] : [])])
-    group(client, '全局签名与可靠投递', ['RULE_GLOBAL_KEY_ID=default','RULE_GLOBAL_PRIVATE_KEY=', 'DELIVERY_STORE_KEY=',
-      'DELIVERY_CALLER_SCOPE=','DELIVERY_HTTP_TIMEOUT_MS=5000', 'DELIVERY_MAX_AGE_SECONDS=86400'])
-    group(client, '其他鉴权方式与本地订单目录', ['RULE_USERNAME=', 'RULE_PASSWORD=', 'RULE_API_KEY_PLACEMENT=HEADER',
-      'RULE_API_KEY_NAME=X-Rule-Api-Key', 'RULE_API_KEY=', 'RULE_ACCESS_KEY=', 'RULE_HMAC_SECRET=',
-      'RULE_TOKEN_EXCHANGE_ENABLED=true', 'RUNTIME_ORDER_DIR=./data/orders'], 'reference')
+    group(client, '本地订单目录', ['RUNTIME_ORDER_DIR=./data/orders'], 'reference')
   }
   return { server, client, generate }
 }
 
 const sharedKeys = new Set(['REDIS_HOST','REDIS_PORT','REDIS_PASSWORD','REDIS_DATABASE','KAFKA_BOOTSTRAP_SERVERS','ENGINE_NETWORK'])
+const choicesByKey = {
+  SDK_RUNTIME_PROFILE:['sdk','delivery'], RULE_AUTH_TYPE:['LEGACY_TOKEN','BASIC','API_KEY','HMAC_SHA256','GLOBAL_KEY'],
+  RULE_API_KEY_PLACEMENT:['HEADER','QUERY'], SDK_LOG_REPORT_TRANSPORT:['HTTP','KAFKA'],
+}
 function lockedSetting(file, key, choices) {
-  return ['DEPLOY_PROJECT','ENGINE_NETWORK','ENGINE_NETWORK_EXTERNAL','SFTP_SERVER_JAR'].includes(key) ||
+  return ['DEPLOY_PROJECT','ENGINE_NETWORK','ENGINE_NETWORK_EXTERNAL','SFTP_SERVER_JAR','RUNTIME_DIR','PYTHON_RUNTIME_SOURCE'].includes(key) ||
     (file === 'sdkEnv' && sharedKeys.has(key)) ||
     (choices.mysql === 'local' && ['MYSQL_HOST','MYSQL_PORT'].includes(key)) ||
     (choices.redis === 'local' && ['REDIS_HOST','REDIS_PORT'].includes(key)) ||
@@ -601,6 +673,8 @@ function rememberedFields(groups, edits, file, choices) {
       const key = field.key
       const value = edits?.[key]
       if (typeof value !== 'string' || secretSetting(key) || lockedSetting(file, key, choices)) continue
+      if (choicesByKey[key] && !choicesByKey[key].includes(value)) continue
+      if (['RULE_USERNAME','RULE_GLOBAL_ACCESS_PUBLIC_KEY'].includes(key)) continue
       if (['true','false'].includes(field.value) && !['true','false'].includes(value)) continue
       // 地址与 JVM 参数也可能携带内嵌凭据。
       if (/[\r\n\0]|:\/\/[^/\s]*@|(?:password|passwd|token|secret|api[-_]?key|authorization)\s*[:=]|-----BEGIN .*PRIVATE KEY/i.test(value)) continue
@@ -620,9 +694,16 @@ function randomCode() {
   throw Error('浏览器随机数不可用，请换用支持 Web Crypto 的浏览器。')
 }
 
+function credentialKeys(plan, values) {
+  return plan.client.length && values.SDK_RUNTIME_PROFILE === 'delivery' ? [...plan.generate, 'DELIVERY_STORE_KEY'] : plan.generate
+}
+function newCredential(key) {
+  if (key === 'DELIVERY_STORE_KEY') return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+  return randomCode()
+}
 function fillSecrets(plan, values) {
-  for (const key of plan.generate) {
-    if (!values[key]) values[key] = randomCode()
+  for (const key of credentialKeys(plan, values)) {
+    if (!values[key]) values[key] = newCredential(key)
   }
 }
 
@@ -639,7 +720,9 @@ function envText(groups, values = {}) {
     if (group.title === '应用安全') lines.push('# 仅新安装时生成主密钥，已有环境应沿用已备份的原值。')
     if (group.title === 'SFTP') lines.push('# 核对 SFTP 主机指纹后，填入完整 SHA256:… 再启动 server。')
     if (group.title === 'Kafka') lines.push('# 创建项目后填写认证、主题与项目 ID 映射，再设 RULE_KAFKA_ENABLED=true。')
-    if (group.title === 'SDK 访问') lines.push('# 项目生效后取得上游凭据、项目 ID、编码和白名单。')
+    if (group.title === 'SDK 访问') lines.push('# 入口令牌由调用方使用，访问上游请另配对应的项目凭据或全局签名。')
+    if (group.title === '项目授权') lines.push('# 项目生效后按所选模式补齐授权，启动 SDK 前核对真实项目和已发布规则。')
+    if (group.title === '可靠投递') lines.push('# 长期保管订单密钥与 runtime-orders 卷。切换上游身份时使用新标识和独立卷。')
     for (const field of group.fields) {
       let value = values[field.key] ?? field.value
       if (/[\n\r\0]/.test(value)) throw Error(field.key + ' 仅支持单行配置。')
@@ -651,6 +734,36 @@ function envText(groups, values = {}) {
   return lines.join('\n').trimEnd()
 }
 
+// 只读取显式的镜像与宿主端口，绝不把整个环境或用户编辑历史带到联网准备机。
+function deliveryManifest(plan, edits = {}) {
+  const { choices, archive, version } = plan
+  const local = key => choices[key] === 'local'
+  const images = new Set()
+  const ports = []
+  for (const [file, groups] of [['env',plan.server],['sdkEnv',plan.client]]) {
+    for (const group of groups) {
+      if (group.kind === 'reference') continue
+      for (const {key,value} of group.fields) {
+        const current = edits[file]?.[key] ?? value
+        if (key.endsWith('_IMAGE')) {
+          if (key === 'JAVA_IMAGE' && file === 'env' && local('ai') && !local('sftp') && !local('credit') && !(plan.unified && local('sdk'))) continue
+          if (!/^(?:[a-z0-9.-]+:[0-9]+\/)?(?:[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*\/)*[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(current)) {
+            throw Error(key + ' 需要带版本标签的镜像名，不能包含凭据。')
+          }
+          images.add(current)
+        }
+        if (key.endsWith('_HOST_PORT') || ['FRONTEND_PORT','SERVER_PUBLIC_PORT','RUNTIME_SDK_PORT'].includes(key)) {
+          if (!/^\d+$/.test(current) || +current < 1 || +current > 65535) throw Error(key + ' 端口无效。')
+          if (ports.includes(+current)) throw Error('宿主机端口 ' + current + ' 重复，请调整后再导出。')
+          ports.push(+current)
+        }
+      }
+    }
+  }
+  if (local('es')) images.add('python:3.12-alpine')
+  if (local('credit')) images.add('tianshu-credit-example:' + version)
+  return { archive, platform: choices.platform || 'linux/amd64', images: [...images], ports }
+}
 function supportsCredit(choices, unified) {
   return unified && choices.mysql === 'local' && choices.redis === 'local' && ['local', 'external'].includes(choices.clamd)
 }
@@ -665,7 +778,14 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
   const local = key => choices[key] === 'local'
   const enabled = key => local(key) || choices[key] === 'external'
   const proxyMode = local('kibana') ? choices.kibanaProxy || 'local' : 'local'
-  const offline = local('python') && choices.pythonImage === 'offline'
+  const isolated = choices.delivery === 'offline'
+  const offline = local('python') && (isolated || choices.pythonImage === 'offline')
+  const version = archive.replace(/^tianshu-deployment-/, '').slice(0,-4)
+  if ((isolated || local('ai')) && !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/.test(version)) throw Error('请使用原发布包文件名，版本号须能用作镜像标签。')
+  if (unified && local('python') && project.includes('_')) throw Error('本机 Python 节点地址不支持下划线。新项目名请改用短横线，已有项目请保留原名称并核对网络别名。')
+  if (local('esCA') && choices.es !== 'external') throw Error('私有 CA 仅用于外部 Elasticsearch。')
+  if (local('collector') && (!enabled('es') || !enabled('kibana'))) throw Error('组件日志采集需要 Elasticsearch 和 Kibana。')
+  const noPull = isolated ? '--pull never ' : ''
   if (local('credit') && !supportsCredit(choices, unified)) throw Error('衡枢真信演示需要统一项目、本机 MySQL 和 Redis，以及可用的 ClamD。')
   if (enabled('kibana') && !enabled('es')) throw Error('使用 Kibana 时，请明确选择 Elasticsearch 的位置。')
   const serviceCommands = new Map()
@@ -674,7 +794,8 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
   const declarations = []
   const volumes = []
   function includeService(service, file, extra = []) {
-    declarations.push('  ' + service + ':', '    extends: {file: ' + file + ', service: ' + service + '}', ...extra)
+    declarations.push('  ' + service + ':', '    extends: {file: ' + file + ', service: ' + service + '}',
+      ...(isolated ? ['    pull_policy: never'] : []), ...extra)
   }
   const files = ['.env.server.example', 'install-release.sh', 'deploy.py', 'compose-down.sh', 'SHA256SUMS.txt', 'BUILD-INFO.txt', 'README-DEPLOY.md',
     'docker/docker-compose.server.yml', 'docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/runtime/server.jar', 'docker/runtime/dist/*']
@@ -685,7 +806,11 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     paths.unshift('docker/compose.yaml         保存下方生成的统一项目清单', 'docker/build.env            已有空文件，禁止模块隐式读取 .env')
   }
   const externalNetwork = !unified && ['sftp','es','kibana','clamd'].some(local) && !['mysql','redis','kafka'].some(local)
-  const configuration = environmentFiles(local, enabled, unified, project, externalNetwork, proxyMode)
+  const configuration = environmentFiles(local, enabled, unified, project, externalNetwork, proxyMode, isolated, version)
+  files.push('DEPLOY.html')
+  if (!isolated) files.push('docs/offline-deployment.md')
+  if (isolated) files.push('docs/*', 'docker/README.md', 'docker/rule-engine-elasticsearch/README.md', 'docker/rule-engine-mysql/README.md')
+  if (local('collector')) files.push('docker/rule-engine-elasticsearch/service-logs/*')
   const notes = ['核对外部依赖的真实端口、账号和地址。首次启动 server 会核对并升级目标库结构，使用已有库前请先备份。']
   const steps = []
   if (unified) {
@@ -702,6 +827,10 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
       // 授权由清单单独执行，外部 ES 使用已有令牌，不引入引导容器。
       if (service === 'kibana') {
         extra.push('    depends_on: !reset {}')
+        if (local('esCA')) extra.push('    environment:',
+          '      ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES: /usr/share/kibana/config/elasticsearch-ca.pem',
+          '    volumes:', '      - type: bind', '        source: "${KIBANA_ES_CA_FILE:?Set Elasticsearch CA path}"',
+          '        target: /usr/share/kibana/config/elasticsearch-ca.pem', '        read_only: true', '        bind: {create_host_path: false}')
         if (proxyMode === 'npm') extra.push('    networks: [rule-engine, npm-ingress]')
         if (proxyMode === 'lan') extra.push('    ports:',
           '      - "${TIANSHU_SERVICE_BIND_IP:?Set a trusted interface IP}:${KIBANA_HOST_PORT:-8090}:5601"')
@@ -713,7 +842,8 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     }
     steps.push('# ' + service)
     if (!unified) steps.push(cmd + ' config --services')
-    steps.push(cmd + ' up -d --no-deps --wait ' + options + service)
+    const flags = isolated ? '--no-build --pull never ' : ''
+    steps.push(cmd + ' up -d --no-deps --wait ' + flags + options + service)
     return cmd
   }
   function component(key, service = key, options = '') {
@@ -766,11 +896,12 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
       steps.push('install -d -m 0770 -o 1000 -g 0 docker/rule-engine-elasticsearch/data docker/rule-engine-elasticsearch/logs')
       const cmd = component('elasticsearch')
       if (unified) includeService('es-authorization', 'es-authorization.compose.yml', ['    profiles: [setup]'])
-      steps.push('# 本机 ES 的一次性授权任务', cmd + ' run --rm --no-deps es-authorization')
+      steps.push('# 本机 ES 的一次性授权任务', cmd + ' run --rm --no-deps ' + noPull + 'es-authorization')
     } else notes.push('外部 ES 填写已有写入账号，或单独提供 RULE_SEARCH_API_KEY。无需本机 ES 管理员密码。')
   }
   if (local('kibana')) {
     const kibanaStack = ['docker-compose.kibana.yml']
+    if (local('esCA') && !unified) kibanaStack.push('docker-compose.kibana.ca.yml')
     if (proxyMode === 'npm') {
       if (!unified) kibanaStack.push('docker-compose.kibana.npm-network.yml')
       notes.push('填写 NPM 所在的已有网络名，代理上游使用 http://kibana:5601，保留 /es/ 路径。')
@@ -786,21 +917,38 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     if (local('es')) {
       files.push('docker/rule-engine-elasticsearch/bootstrap_kibana.py', 'docker/docker-compose.kibana.ca.yml')
       const cmd = unified ? unifiedCmd : 'docker compose --env-file .env.server -f docker/docker-compose.kibana.yml'
-      steps.push('# 本机 Kibana 的一次性授权任务', cmd + ' run --rm --no-deps kibana-bootstrap')
+      steps.push('# 本机 Kibana 的一次性授权任务', cmd + ' run --rm --no-deps ' + noPull + 'kibana-bootstrap')
     } else {
       notes.push('本机 Kibana 连接外部 ES 需填已有服务令牌。')
     }
     compose(kibanaStack, 'kibana')
   }
   const stack = ['docker-compose.server.yml']
+  function overlay(name) {
+    stack.push(name)
+    files.push('docker/' + name)
+  }
+  if (isolated) overlay('compose.offline.yml')
+  if (local('ai')) {
+    overlay('compose.ai.yml')
+    files.push('docker/ai.config.example.json')
+    if (!isolated) files.push('docs/offline-ai.md')
+    paths.push('ai-config/ai.json           内网模型配置。命名卷 ai-profiles，个人文件仍在 SFTP')
+    steps.push('# 确认内网模型及授权；在 .env.server 仅现场追加 TIANSHU_AI_DEEPSEEK_KEY',
+      'install -d -m 0700 ai-config && test ! -e ai-config/ai.json && install -m 0600 docker/ai.config.example.json ai-config/ai.json',
+      'vi ai-config/ai.json', 'vi .env.server')
+  }
+  if (local('esCA')) overlay('compose.es-ca.yml')
   if (enabled('python')) {
     notes.push('Python 管理与执行令牌各至少 32 位，分别填写不同值。')
     if (local('python')) {
       files.push('docker/docker-compose.python.yml','docker/runtime/python-runtime/*')
       paths.push('docker/runtime/python-runtime/   运行源码。命名卷 python-state、python-incoming、python-exports')
       stack.push('docker-compose.python.yml')
+      if (local('gpu')) overlay('docker-compose.python-gpu.yml')
+      if (isolated) overlay('compose.python-offline.yml')
       if (offline) notes.push('先校验并导入镜像，PYTHON_RUNTIME_IMAGE 填写实际本地标签。升级时预先导入对应版本。')
-      compose(stack, 'python-runtime', offline ? '--no-build --pull never ' : '--build ')
+      compose(stack, 'python-runtime', isolated ? '' : offline ? '--no-build --pull never ' : '--build ')
     } else {
       files.push('docker/compose.python-external.yml')
       stack.push('compose.python-external.yml')
@@ -809,7 +957,8 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     }
   }
   compose(stack, 'server')
-  compose(stack, 'web')
+  const web = compose(stack, 'web')
+  steps.push('# 先核对服务副本，再通过 Web 注册首个管理员，创建项目并取得所需授权。', web + ' ps --all server web')
   // 演示任务由独立的 profile 和命令启用，不混入常规启动或更新。
   let creditImport = ''
   if (local('credit')) {
@@ -818,16 +967,19 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     paths.push('docker/rule-engine-mysql/example/   模拟供应商与征信取件服务，使用 example-data profile')
     volumes.push('example-credentials', 'example-supplier-credentials', 'example-supplier-receipts')
     includeService('example-provision', 'credit-example.compose.yml', ['    depends_on:', '      mysql: {condition: service_healthy}'])
-    includeService('example-supplier', 'credit-example.compose.yml', ['    depends_on:', '      example-provision: {condition: service_completed_successfully}'])
+    includeService('example-supplier', 'credit-example.compose.yml', [
+      ...(isolated ? ['    image: tianshu-credit-example:' + version, '    build: !reset null'] : []),
+      '    depends_on:', '      example-provision: {condition: service_completed_successfully}'])
     includeService('example-data-import', 'credit-example.compose.yml', ['    depends_on:',
       '      example-supplier: {condition: service_started}', '      redis: {condition: service_healthy}', '      server: {condition: service_started}'])
     const demo = unifiedCmd + ' --profile example-data'
-    creditImport = demo + ' build example-supplier &&\n' + demo + ' run --rm example-data-import'
+    creditImport = isolated ? demo + ' run --rm --pull never example-data-import'
+      : demo + ' build example-supplier &&\n' + demo + ' run --rm example-data-import'
   }
   if (local('sdk')) {
     files.push('.env.client.example','docker/runtime/runtime.jar')
     paths.push('.env.client、docker/runtime/runtime.jar   SDK 专用配置和制品。命名卷 runtime-sdk-logs、runtime-orders')
-    if (unified) steps.push('# 项目生效后，核对项目 ID、授权令牌和规则白名单，再启动 SDK', 'vi .env.client')
+    if (unified) steps.push('# 按 SDK 运行及鉴权模式补齐授权。项目模式核对项目和白名单，全局签名核对公私钥，delivery 核对订单密钥与调用方范围。', 'vi .env.client')
     else steps.push('# 按模板填写独立 .env.client，使用当前安装的项目凭据和可达的 server、Redis 地址', '(umask 077; set -C; : > .env.client) &&', 'vi .env.client')
     component('client','runtime-sdk')
   }
@@ -851,20 +1003,22 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
   const globs = files.map(file => "'" + file + "'").join(' ')
   const check = 'sha256sum ' + archive + ' | cmp - ' + archive + '.sha256'
   // 相同 Compose 文件和环境的组件可合并查询。stats 每次只能指定一个服务。
-  function monitor(mode, selected = '', shared = false) {
+  function monitor(mode, selected = '', shared = false, includeDemo = false) {
     const actions = {
       status: 'ps --all',
       stats: 'stats --no-stream',
       recent: 'logs --timestamps --tail 200',
       follow: 'logs --follow --timestamps --tail 100',
     }
+    const monitored = new Map(serviceCommands)
+    if (creditImport && (includeDemo || selected === 'example-supplier')) monitored.set('example-supplier', unifiedCmd + ' --profile example-data')
     if (['start','stop','restart'].includes(mode)) {
-      if (!selected || !serviceCommands.has(selected)) throw Error('请先选择一个已部署的本机服务。')
+      if (!selected || !monitored.has(selected)) throw Error('请先选择一个已部署的本机服务。')
       actions[mode] = mode
     }
     if (!Object.hasOwn(actions, mode)) throw Error('未知监控操作')
     const groups = new Map()
-    for (const [service, command] of serviceCommands) {
+    for (const [service, command] of monitored) {
       if (selected && service !== selected) continue
       const prefix = shared ? command.replaceAll('--env-file .env.', '--env-file config/.env.') : command
       const key = mode === 'stats' ? service : prefix
@@ -874,6 +1028,8 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     return [...groups.values()]
   }
   return { files, services: [...serviceCommands.keys()], monitor, composeYaml, creditImport, ...configuration,
+    monitored: [...serviceCommands.keys(), ...(creditImport ? ['example-supplier'] : [])],
+    choices, archive, version, isolated, project: unified ? project : 'tianshu-server', unified, web,
     upgrade: 'bash install-release.sh ' + archive + (offline ? ' --python-offline' : ''),
     checks: 'bash install-release.sh archive\nbash install-release.sh verify all' + (local('kibana') ? ' --public' : ''),
     env:envText(configuration.server), sdkEnv:envText(configuration.client), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
@@ -906,6 +1062,8 @@ const options = [
   ['python','Python Runtime','Python 模型推理','off'],
   ['sdk','SDK Runtime','独立客户端运行时','off'],
   ['credit','衡枢真信','仅演示库 · 统一项目、本机 MySQL 和 Redis，需启用 ClamD','off'],
+  ['collector','组件日志采集','宿主机常驻 · 需要 ES 和 Kibana','off'],
+  ['ai','AI 工作台','预制镜像、内网模型和个人文件','off'],
 ]
 const labels = { external:'外部已有', local:'本机部署', off:'不启用' }
 for (const [key,title,desc,initial] of options) {
@@ -925,7 +1083,7 @@ for (const [key,title,desc,initial] of options) {
   const input = document.createElement('select')
   input.setAttribute('aria-label',title)
   input.id = key
-  const modes = initial === 'external' ? ['external','local'] : ['sdk','credit'].includes(key) ? ['off','local'] : ['off','external','local']
+  const modes = initial === 'external' ? ['external','local'] : ['sdk','credit','collector','ai'].includes(key) ? ['off','local'] : ['off','external','local']
   for (const mode of modes) input.add(new Option(labels[mode],mode))
   row.append(name,input)
   byId('choices').append(row)
@@ -943,7 +1101,7 @@ function showMonitor() {
     button.setAttribute('aria-pressed', button.dataset.mode === monitorMode)
   }
   for (const button of document.querySelectorAll('.lifecycle button')) button.disabled = !selectedService
-  const lines = currentPlan.monitor(monitorMode, selectedService, byId('monitor-layout').value === 'shared')
+  const lines = currentPlan.monitor(monitorMode, selectedService, byId('monitor-layout').value === 'shared', true)
   const follow = monitorMode === 'follow'
   // 持续跟踪不会自行结束，不把不同项目的跟踪命令拼在同一个复制按钮下。
   const blocks = follow ? lines : [lines.join('\n')]
@@ -1001,8 +1159,19 @@ const fieldNames = {
   PYTHON_CLIENT_TLS_DIR:'客户端证书目录', PYTHON_SHARED_EXCHANGE_DIR:'共享交换目录',
   PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES:'Torch / PyG CPU 单进程内存上限（字节）',
   SDK_ACCESS_TOKEN:'SDK 入口令牌', RUNTIME_RULE_SERVER_URL:'上游服务地址', RUNTIME_CORS_ALLOWED_ORIGINS:'客户端允许来源',
-  RULE_AUTH_TYPE:'项目鉴权方式', RUNTIME_PROJECT_ACCESS_TOKEN:'上游项目令牌', RUNTIME_RULE_PROJECT_ID:'项目 ID',
+  RULE_AUTH_TYPE:'上游鉴权方式', RUNTIME_PROJECT_ACCESS_TOKEN:'上游项目令牌', RUNTIME_RULE_PROJECT_ID:'项目 ID',
   RUNTIME_RULE_PROJECT_CODE:'项目编码', SDK_RULE_ALLOWED_CODES:'规则白名单',
+  SDK_RUNTIME_PROFILE:'运行模式', RULE_USERNAME:'项目调用用户名', RULE_PASSWORD:'项目调用密码',
+  RULE_API_KEY_PLACEMENT:'传递位置', RULE_API_KEY_NAME:'参数名称', RULE_API_KEY:'项目 API Key',
+  RULE_ACCESS_KEY:'Access Key', RULE_HMAC_SECRET:'HMAC 密钥', RULE_TOKEN_EXCHANGE_ENABLED:'交换短期令牌',
+  RULE_GLOBAL_ACCESS_KEY_ID:'服务端密钥标识', RULE_GLOBAL_KEY_ID:'客户端密钥标识',
+  RULE_GLOBAL_ACCESS_PUBLIC_KEY:'Ed25519 公钥', RULE_GLOBAL_PRIVATE_KEY:'Ed25519 私钥',
+  RULE_GLOBAL_ACCESS_TIME_WINDOW_SECONDS:'签名有效期（秒）',
+  DELIVERY_STORE_KEY:'订单加密密钥', DELIVERY_CALLER_SCOPE:'上游调用身份标识',
+  DELIVERY_HTTP_TIMEOUT_MS:'单次超时（毫秒）', DELIVERY_MAX_AGE_SECONDS:'投递总期限（秒）',
+  SDK_LOG_REPORT_ENABLED:'本地执行日志上报', SDK_LOG_REPORT_TRANSPORT:'上报通道',
+  SDK_KAFKA_LOG_TOPIC:'执行日志主题', SDK_KAFKA_HTTP_FALLBACK_ENABLED:'失败后通过 HTTP 补报',
+  KAFKA_SDK_APPLICATION_JSON:'生产端认证与连接配置',
   DEPLOY_PROJECT:'项目名称', ENGINE_NETWORK:'共享网络', ENGINE_NETWORK_EXTERNAL:'外部网络', RUNTIME_DIR:'制品目录',
   SERVER_REPLICAS:'服务副本数', APP_BIND_ADDRESS:'Web 监听地址', FRONTEND_PORT:'Web 端口',
   SERVER_PUBLIC_BIND_ADDRESS:'API 监听地址', SERVER_PUBLIC_PORT:'API 端口', SESSION_TIMEOUT:'会话超时',
@@ -1022,7 +1191,10 @@ const placeholders = {
   KIBANA_SERVICE_ACCOUNT_TOKEN:'由外部 ES 签发', RULE_PYTHON_ENDPOINTS:'runtime.example.com:50051',
   PYTHON_RUNTIME_TORCH_PYG_CPU_WORKER_MEMORY_BYTES:'例如 1073741824（1 GiB），留空沿用默认值',
   RUNTIME_PROJECT_ACCESS_TOKEN:'项目生效后填写已签发的令牌',
-  DELIVERY_STORE_KEY:'delivery 模式使用 32 字节密钥的 Base64',
+  SDK_RULE_ALLOWED_CODES:'用英文逗号分隔，保留原始大小写',
+  RULE_GLOBAL_ACCESS_PUBLIC_KEY:'X.509 DER 单行 Base64', RULE_GLOBAL_PRIVATE_KEY:'PKCS#8 DER 单行 Base64',
+  DELIVERY_STORE_KEY:'32 字节随机密钥的标准 Base64',
+  DELIVERY_CALLER_SCOPE:'同一上游身份须保持稳定',
 }
 const values = { env: {}, sdkEnv: {} }
 let activeFile = 'env'
@@ -1072,10 +1244,11 @@ function restoreSettings() {
       if (![...byId(key).options].some(option => option.value === mode)) throw Error('无效的服务选择')
       choices[key] = mode
     }
-    for (const key of ['kibanaProxy','pythonImage']) {
+    for (const key of deliveryOptions) {
       const select = byId(key)
       const mode = saved.choices?.[key]
-      choices[key] = [...select.options].some(item => item.value === mode) ? mode : select.options[0].value
+      choices[key] = [...select.options].some(item => item.value === mode) ? mode : select.value
+      if (saved.defaultArchive !== byId('archive').defaultValue && ['delivery','platform'].includes(key)) choices[key] = select.value
     }
     // 配套 ZIP 随发布件更新，旧版文件名仅在同版页面恢复。
     const defaultArchive = byId('archive').defaultValue
@@ -1084,6 +1257,10 @@ function restoreSettings() {
     if (![archive,project,destination,topology].every(value => typeof value === 'string')) throw Error('无效的安装配置')
     const plan = planDeployment(choices, archive, destination, topology, project)
     values.env = rememberedFields(plan.server, saved.env, 'env', choices)
+    if (saved.defaultArchive !== defaultArchive) {
+      delete values.env.PYTHON_RUNTIME_IMAGE
+      delete values.env.AI_SERVER_IMAGE
+    }
     values.sdkEnv = rememberedFields(plan.client, saved.sdkEnv, 'sdkEnv', choices)
     previousChoices = choices
     for (const [key, value] of Object.entries({ ...choices, project, destination, topology, archive })) byId(key).value = value
@@ -1096,9 +1273,34 @@ function restoreSettings() {
 function storageFor(file, key) {
   return sharedKeys.has(key) ? values.env : values[file]
 }
+function usingKafka() {
+  const sdk = values.sdkEnv
+  return sdk.SDK_RUNTIME_PROFILE !== 'delivery' && sdk.SDK_LOG_REPORT_ENABLED !== 'false' && sdk.SDK_LOG_REPORT_TRANSPORT === 'KAFKA'
+}
+// 表单、校验和文件只使用当前模式的字段，切换方式不会将此前的凭据带进容器。
+function sdkFieldActive({key}) {
+  const sdk = values.sdkEnv
+  const auth = sdk.RULE_AUTH_TYPE ?? 'LEGACY_TOKEN'
+  const delivery = sdk.SDK_RUNTIME_PROFILE === 'delivery'
+  if (key.startsWith('DELIVERY_')) return delivery
+  if (key.startsWith('RULE_GLOBAL_')) return auth === 'GLOBAL_KEY'
+  if (key === 'RUNTIME_PROJECT_ACCESS_TOKEN') return auth === 'LEGACY_TOKEN'
+  if (['RULE_USERNAME','RULE_PASSWORD'].includes(key)) return auth === 'BASIC'
+  if (key.startsWith('RULE_API_KEY')) return auth === 'API_KEY'
+  if (['RULE_ACCESS_KEY','RULE_HMAC_SECRET'].includes(key)) return auth === 'HMAC_SHA256'
+  if (key === 'RULE_TOKEN_EXCHANGE_ENABLED') return ['BASIC','API_KEY','HMAC_SHA256'].includes(auth)
+  if (key === 'SDK_RULE_ALLOWED_CODES') return auth !== 'GLOBAL_KEY'
+  if (key === 'RUNTIME_RULE_PROJECT_CODE') return !delivery && auth !== 'GLOBAL_KEY'
+  if (key === 'RUNTIME_RULE_PROJECT_ID') return !delivery && (auth !== 'GLOBAL_KEY' || usingKafka())
+  if (key === 'SDK_LOG_REPORT_TRANSPORT') return !delivery && sdk.SDK_LOG_REPORT_ENABLED !== 'false'
+  if (key.startsWith('SDK_KAFKA_') || key.startsWith('KAFKA_')) return usingKafka()
+  if (['SDK_LOG_REPORT_ENABLED','SDK_CACHE_MAX_SIZE','RULE_HTTP_TIMEOUT_MS','RUNTIME_TRACE_ENABLED'].includes(key)) return !delivery
+  return true
+}
 function fieldsFor(file) {
   if (file === 'composeYaml') return []
-  return file === 'env' ? currentPlan.server : currentPlan.client
+  if (file === 'env') return currentPlan.server
+  return currentPlan.client.map(group => ({ ...group, fields:group.fields.filter(sdkFieldActive) })).filter(group => group.fields.length)
 }
 function readValue(file, field) {
   const custom = storageFor(file, field.key)[field.key]
@@ -1107,7 +1309,6 @@ function readValue(file, field) {
   if (['CORS_ALLOWED_ORIGIN_PATTERNS','RUNTIME_CORS_ALLOWED_ORIGINS'].includes(field.key)) {
     return 'http://127.0.0.1:' + (values.env.FRONTEND_PORT || '9090')
   }
-  if (field.key === 'PYTHON_RUNTIME_SOURCE') return (values.env.RUNTIME_DIR || './runtime') + '/python-runtime'
   return field.value
 }
 function clearChangedDependencies(choices) {
@@ -1139,22 +1340,162 @@ function newCode() {
     byId('notice').textContent = '无法生成安全随机数，请使用支持 Web Crypto 的浏览器。'
   }
 }
+function kafkaEnabled() {
+  return readValue('env', { key:'RULE_KAFKA_ENABLED', value:'false' }) === 'true'
+}
+function requiredField({key, kind}) {
+  if (kind === 'reference' || key === 'RULE_SEARCH_API_KEY') return false
+  if (key === 'KAFKA_SERVER_APPLICATION_JSON' || key === 'RULE_KAFKA_GROUP_ID') return kafkaEnabled()
+  if (key === 'SDK_KAFKA_LOG_TOPIC') return usingKafka()
+  if (key === 'RULE_PYTHON_ENDPOINTS') return true
+  if (['RULE_GLOBAL_ACCESS_PUBLIC_KEY','RULE_GLOBAL_ACCESS_KEY_ID','RULE_GLOBAL_ACCESS_TIME_WINDOW_SECONDS'].includes(key)) {
+    return values.env.RULE_GLOBAL_ACCESS_ENABLED === 'true'
+  }
+  if (previousChoices.es === 'external' && ['RULE_SEARCH_USERNAME','RULE_SEARCH_PASSWORD'].includes(key) &&
+      values.env.RULE_SEARCH_API_KEY?.trim()) return false
+  return kind === 'required'
+}
 function isMissing(field, file) {
-  if (field.kind !== 'required' || readValue(file, field).trim()) return false
-  if (field.key === 'RULE_SEARCH_API_KEY') return false
-  if (field.key === 'KAFKA_SERVER_APPLICATION_JSON' && values.env.RULE_KAFKA_ENABLED !== 'true') return false
-  if (['RULE_SEARCH_USERNAME','RULE_SEARCH_PASSWORD'].includes(field.key) && values.env.RULE_SEARCH_API_KEY) return false
-  return true
+  return requiredField(field) && !readValue(file, field).trim()
+}
+function validProjectId(value) {
+  return /^\d+$/.test(value) && BigInt(value) > 0n && BigInt(value) <= 9223372036854775807n
+}
+function validTopic(topic) {
+  return /^[a-zA-Z0-9._-]{1,245}$/.test(topic) && !['.','..'].includes(topic) && !topic.endsWith('.DLT')
+}
+function kafkaBindings() {
+  const data = JSON.parse(values.env.KAFKA_SERVER_APPLICATION_JSON || '{}')
+  const prefix = 'rule-engine.kafka.topic-projects'
+  const bindings = data?.['rule-engine']?.kafka?.['topic-projects'] ?? data?.[prefix] ??
+    Object.fromEntries(Object.entries(data).filter(([key]) => key.startsWith(prefix + '.'))
+      .map(([key, id]) => [key.slice(prefix.length + 1), id]))
+  if (typeof bindings !== 'object' || Array.isArray(bindings) || !Object.keys(bindings).length) return null
+  for (const [topic,id] of Object.entries(bindings)) {
+    if (!validTopic(topic) || !(typeof id === 'string' || Number.isSafeInteger(id)) || !validProjectId(id)) return null
+  }
+  return bindings
+}
+function validEndpoint(endpoint) {
+  const match = /^([A-Za-z0-9.-]+):([1-9][0-9]{0,4})$/.exec(endpoint.trim())
+  if (!match || +match[2] > 65535 || match[1].length > 253) return false
+  return match[1].split('.').every(label => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label))
+}
+function validBrokers(value) {
+  return value.split(',').every(endpoint => {
+    const parsed = /^([A-Za-z0-9_.-]+|\[[0-9A-Fa-f:.]+\]):(\d{1,5})$/.exec(endpoint.trim())
+    return parsed && +parsed[2] > 0 && +parsed[2] <= 65535
+  })
+}
+function validHttpUrl(value) {
+  try {
+    const url = new URL(value)
+    return /^https?:\/\//i.test(value) && !url.username && !url.password && !url.search && !url.hash && url.port !== '0'
+  } catch { return false }
+}
+function decodeBase64(value) {
+  const binary = atob(value)
+  if (btoa(binary) !== value) throw Error('请填写标准 Base64')
+  return Uint8Array.from(binary, char => char.charCodeAt(0))
+}
+// 仅在浏览器本地导入密钥，签署一次随机挑战。较晚完成的旧校验不能改变新输入的状态。
+let signatureCheck
+async function verifySignatureKeys(publicKey, privateKey) {
+  if (!crypto.subtle) return '请用支持 Ed25519 的浏览器在本机或 HTTPS 页面校验密钥'
+  let key
+  try {
+    key = await crypto.subtle.importKey('spki', decodeBase64(publicKey), 'Ed25519', false, ['verify'])
+  } catch { return '请核对 RULE_GLOBAL_ACCESS_PUBLIC_KEY 的 X.509 格式及浏览器 Ed25519 支持' }
+  if (!privateKey) return ''
+  try {
+    const signer = await crypto.subtle.importKey('pkcs8', decodeBase64(privateKey), 'Ed25519', false, ['sign'])
+    const challenge = crypto.getRandomValues(new Uint8Array(32))
+    const signature = await crypto.subtle.sign('Ed25519', signer, challenge)
+    if (await crypto.subtle.verify('Ed25519', key, signature, challenge)) return ''
+    return 'RULE_GLOBAL_PRIVATE_KEY 与 RULE_GLOBAL_ACCESS_PUBLIC_KEY 不匹配'
+  } catch { return '请核对 RULE_GLOBAL_PRIVATE_KEY 的 Ed25519 PKCS#8 格式' }
+}
+function checkSignature() {
+  const publicKey = values.env.RULE_GLOBAL_ACCESS_ENABLED === 'true' && values.env.RULE_GLOBAL_ACCESS_PUBLIC_KEY
+  const privateKey = values.sdkEnv.RULE_AUTH_TYPE === 'GLOBAL_KEY' && values.sdkEnv.RULE_GLOBAL_PRIVATE_KEY
+  if (!publicKey) {
+    signatureCheck = null
+    return
+  }
+  if (signatureCheck?.publicKey === publicKey && signatureCheck.privateKey === privateKey) return
+  const check = { publicKey, privateKey, message:'正在校验 Ed25519 密钥' }
+  signatureCheck = check
+  verifySignatureKeys(publicKey, privateKey).then(message => {
+    if (signatureCheck !== check || !window.document?.getElementById('result')) return
+    check.message = message
+    syncFiles()
+  })
+}
+const ranges = {
+  DELIVERY_HTTP_TIMEOUT_MS:10000, DELIVERY_MAX_AGE_SECONDS:604800, RULE_GLOBAL_ACCESS_TIME_WINDOW_SECONDS:86400,
+  RULE_HTTP_TIMEOUT_MS:2147483647, SDK_CACHE_MAX_SIZE:2147483647,
 }
 function validateFields(file) {
   const issues = []
+  const {env, sdkEnv:sdk} = values
   for (const {fields} of fieldsFor(file)) {
     for (const field of fields) {
+      if (field.kind === 'reference') continue
       const {key} = field
       const value = readValue(file,field)
       let message
+      if (requiredField(field) && value.startsWith('replace-with-')) message = '请填写真实值'
+      if (choicesByKey[key] && !choicesByKey[key].includes(value)) message = '请选择有效的配置'
+      if (value && ranges[key] && (!/^\d+$/.test(value) || +value < 1 || +value > ranges[key])) message = '请输入 1 至 ' + ranges[key] + ' 的整数'
+      if (value && ['RUNTIME_RULE_SERVER_URL','RULE_SEARCH_URL'].includes(key) && !validHttpUrl(value)) {
+        message = '请填写有效的 HTTP(S) 地址，去掉凭据、查询参数和片段'
+      }
+      if (value && key === 'RULE_PYTHON_ENDPOINTS' && !value.split(',').every(validEndpoint)) {
+        message = '请填写有效的主机名和端口，用英文逗号分隔。主机名不可包含下划线'
+      }
+      if (key === 'DELIVERY_STORE_KEY' && value) {
+        try {
+          if (decodeBase64(value).length !== 32) message = '密钥解码后必须为 32 字节'
+        } catch { message = '请填写 32 字节密钥的标准 Base64' }
+        if ([sdk.SDK_ACCESS_TOKEN, env.RULE_AUTH_MASTER_KEY, sdk.RUNTIME_PROJECT_ACCESS_TOKEN, sdk.RULE_PASSWORD,
+          sdk.RULE_API_KEY, sdk.RULE_HMAC_SECRET].includes(value)) message = '订单密钥须独立生成'
+      }
+      if (value && file === 'sdkEnv' && key !== 'SDK_ACCESS_TOKEN' && secretSetting(key) && value === sdk.SDK_ACCESS_TOKEN) {
+        message = '请与 SDK_ACCESS_TOKEN 入口令牌分开配置'
+      }
+      if (key === 'RUNTIME_RULE_PROJECT_ID' && value && !validProjectId(value)) message = '请填写有效的正整数项目 ID'
+      if (key === 'SDK_RULE_ALLOWED_CODES' && value && !value.split(',').some(code => code.trim())) message = '至少填写一个规则编码'
+      if (key === 'RULE_GLOBAL_ACCESS_PUBLIC_KEY' && signatureCheck) message = signatureCheck.message
+      if (key === 'RULE_GLOBAL_KEY_ID') {
+        if (env.RULE_GLOBAL_ACCESS_ENABLED !== 'true') message = '请先在 .env.server 开启 RULE_GLOBAL_ACCESS_ENABLED'
+        else if (!env.RULE_GLOBAL_ACCESS_PUBLIC_KEY?.trim()) message = '请先在 .env.server 填写 RULE_GLOBAL_ACCESS_PUBLIC_KEY'
+        else if (value !== (env.RULE_GLOBAL_ACCESS_KEY_ID ?? 'default')) message = '必须和 RULE_GLOBAL_ACCESS_KEY_ID 一致'
+      }
+      if (key === 'RULE_GLOBAL_PRIVATE_KEY' && signatureCheck?.message) message = signatureCheck.message
+      if (key === 'KAFKA_BOOTSTRAP_SERVERS' && value && !validBrokers(value)) message = '请逐项填写地址和端口，用英文逗号分隔'
+      if (value && key === 'KAFKA_USERNAME' && !/^[a-zA-Z0-9_-]+$/.test(value)) message = '仅用英文、数字、下划线或短横线'
+      if (value && key === 'KAFKA_ADVERTISED_HOST' && !/^[a-zA-Z0-9.-]+$/.test(value)) message = '请填写可达的主机名或地址'
+      if (key === 'SDK_LOG_REPORT_TRANSPORT' && usingKafka()) {
+        if (previousChoices.kafka === 'off') message = '请先在服务选择中启用 Kafka'
+        else if (!validBrokers(env.KAFKA_BOOTSTRAP_SERVERS ?? (previousChoices.kafka === 'local' ? 'kafka:19092' : ''))) {
+          message = '请先在 .env.server 配置 KAFKA_BOOTSTRAP_SERVERS'
+        } else if (!kafkaEnabled()) message = '在 .env.server 配置主题绑定并开启 RULE_KAFKA_ENABLED 后再切换至 KAFKA'
+      }
+      if (key === 'SDK_KAFKA_HTTP_FALLBACK_ENABLED' && value === 'true' && sdk.RULE_AUTH_TYPE === 'GLOBAL_KEY') {
+        message = '全局签名不支持 Kafka 的 HTTP 补报。单项目请关闭补报，跨项目请使用 HTTP 上报'
+      }
+      if (key === 'SDK_KAFKA_LOG_TOPIC' && value) {
+        if (!validTopic(value)) message = '请填写合法主主题，不能使用 .DLT 死信主题'
+        else if (kafkaEnabled()) {
+          let binding
+          try { binding = kafkaBindings()?.[value] } catch { /* 由服务端字段提示 JSON 格式 */ }
+          if (!validProjectId(binding) || !validProjectId(sdk.RUNTIME_RULE_PROJECT_ID) ||
+              BigInt(binding) !== BigInt(sdk.RUNTIME_RULE_PROJECT_ID)) message = '主题与项目 ID 须与服务端 topic-projects 的绑定一致'
+        }
+      }
       if (value && key.endsWith('_PORT') && (!/^\d+$/.test(value) || +value < 1 || +value > 65535)) message = '请输入 1 至 65535 的端口'
-      if (value && key === 'RULE_AUTH_MASTER_KEY' && (value.length < 32 || new Set(value).size < 8)) message = '至少 32 位且包含 8 种不同字符'
+      if (value && key === 'RULE_AUTH_MASTER_KEY' && (value.length < 32 || new Set(value).size < 8 ||
+          value === 'tianshu-dev-auth-master-key-change-me')) message = '请使用独立密钥，至少 32 位且包含 8 种不同字符'
       if (value && ['PYTHON_MANAGEMENT_TOKEN','PYTHON_EXECUTION_TOKEN','SDK_ACCESS_TOKEN'].includes(key) && value.length < 32) message = '至少 32 位'
       if (value && key === 'KAFKA_PASSWORD' && !/^[A-Za-z0-9_-]{32,}$/.test(value)) message = '至少 32 位，仅用英文、数字、下划线或短横线'
       if (value && key === 'PYTHON_EXECUTION_TOKEN' && value === values.env.PYTHON_MANAGEMENT_TOKEN) message = '执行令牌与管理令牌应使用不同值'
@@ -1166,31 +1507,77 @@ function validateFields(file) {
         !/^https?:\/\/[^/?#@\s]+\/es$/.test(value)) message = '请填写包含 /es 的公开地址，末尾去掉斜杠'
       if (value && key === 'ENGINE_SFTP_HOST_FINGERPRINT' && !/^SHA256:[A-Za-z0-9+/]{43}$/.test(value)) message = '请填写完整 SHA256 主机指纹'
       if (value && key.endsWith('_APPLICATION_JSON')) {
-        try { JSON.parse(value) } catch { message = '请填写单行 JSON' }
+        try {
+          const data = JSON.parse(value)
+          if (!data || typeof data !== 'object' || Array.isArray(data)) message = '请填写单行 JSON 对象'
+          else if (key === 'KAFKA_SERVER_APPLICATION_JSON' && kafkaEnabled() && !kafkaBindings()) {
+            message = '请在 rule-engine.kafka.topic-projects 绑定合法主主题与正项目 ID，大整数用字符串'
+          }
+        } catch { message = '请填写单行 JSON' }
       }
       if (message) issues.push(key + ' ' + message)
-      byId('setting-' + key)?.setAttribute('aria-invalid', String(Boolean(message)))
+      const input = byId('setting-' + key)
+      if (input) {
+        input.setAttribute('aria-invalid', String(Boolean(message)))
+        input.required = requiredField(field)
+        input.closest('.entry').querySelector('label span')?.classList.toggle('needed', input.required)
+      }
     }
   }
   return issues
 }
 function syncFiles() {
-  for (const file of ['env','sdkEnv']) {
-    const selected = Object.fromEntries(fieldsFor(file).flatMap(group =>
-      group.fields.map(field => [field.key, readValue(file, field)])))
-    byId(file).textContent = envText(fieldsFor(file), selected)
-  }
+  checkSignature()
   const issues = activeFile === 'composeYaml' ? [] : validateFields(activeFile)
-  byId('issues').hidden = !issues.length
-  byId('issues').textContent = issues.join('。')
-  const missing = fieldsFor(activeFile).flatMap(g => g.fields).filter(f => isMissing(f, activeFile)).length
-  byId('remaining').textContent = missing ? missing + ' 项待填写' : issues.length ? '请核对输入' : '已填写'
-  byId('remaining').classList.toggle('ready', !missing && !issues.length)
-  const count = currentPlan.generate.filter(key => !values.env[key] && !values.sdkEnv[key]).length
+  const missing = [], pending = []
+  for (const file of ['env','sdkEnv']) {
+    const groups = fieldsFor(file)
+    const selected = {}
+    const later = []
+    for (const group of groups) {
+      // 已开始填项目授权时按完整配置校验，避免把部分填写的凭据误当成初始文件。
+      const beforeProject = currentPlan.unified && group.title === '项目授权' && !usingKafka() &&
+        !group.fields.some(field => !field.value && readValue(file, field).trim())
+      for (const field of group.fields) {
+        const key = field.key
+        selected[key] = readValue(file, field)
+        if (!isMissing(field, file)) continue
+        // 本机指纹以首次启动日志为准。统一项目解析 Compose 时已需要客户端文件，项目凭据待控制台初始化后签发。
+        if ((key === 'ENGINE_SFTP_HOST_FINGERPRINT' && previousChoices.sftp === 'local') || beforeProject) later.push(key)
+        else if (file === activeFile) missing.push(key)
+      }
+    }
+    if (file === activeFile) pending.push(...later)
+    const stage = file === 'env' ? '启动本机 SFTP 后、启动 server 前' : '项目生效后、启动 SDK 前'
+    const note = later.length ? '# 初始配置，' + stage + '待回填 ' + later.join('、') + '\n' : ''
+    try {
+      byId(file).textContent = note + envText(groups, selected)
+    } catch (error) {
+      byId(file).textContent = ''
+      if (file === activeFile) issues.push(error.message)
+    }
+  }
+  const blocked = Boolean(missing.length || issues.length)
+  const messages = [...issues]
+  if (missing.length) messages.push('请先填写 ' + missing.join('、'))
+  if (blocked) messages.push('修正后可复制或下载此文件')
+  if (pending.length) messages.push('初始文件待回填 ' + pending.join('、') + '，补齐后再启动 ' + (activeFile === 'env' ? 'server' : 'SDK'))
+  byId('issues').hidden = !messages.length
+  byId('issues').textContent = messages.join('。')
+  byId('copy-file').disabled = blocked
+  for (const button of document.querySelectorAll('[data-download]')) button.disabled = button.dataset.download !== activeFile || blocked
+  const status = []
+  if (missing.length) status.push(missing.length + ' 项待填写')
+  if (issues.length) status.push('请核对输入')
+  if (pending.length) status.push(pending.length + ' 项待回填')
+  byId('remaining').textContent = status.join(' · ') || '已填写'
+  byId('remaining').classList.toggle('ready', !status.length)
+  const count = credentialKeys(currentPlan, values.sdkEnv).filter(key => !values.env[key] && !values.sdkEnv[key]).length
   byId('fill').disabled = !count
   byId('fill-note').textContent = count
     ? '可为 ' + count + ' 项空白凭据分别生成独立编码，外部凭据需自行填写。'
-    : '新建服务的凭据已填入，请核对外部连接与指纹。'
+    : '可生成的凭据已填入，请核对其余配置。'
+  syncDelivery()
 }
 function fieldControl(field, file) {
   const key = field.key
@@ -1201,8 +1588,7 @@ function fieldControl(field, file) {
   if (fieldNames[key]) {
     const name = document.createElement('span')
     name.textContent = fieldNames[key]
-    if (field.kind === 'required' && !['RULE_SEARCH_API_KEY','KAFKA_SERVER_APPLICATION_JSON'].includes(key) &&
-        !(previousChoices.es === 'external' && ['RULE_SEARCH_USERNAME','RULE_SEARCH_PASSWORD'].includes(key))) name.className = 'needed'
+    if (requiredField(field)) name.className = 'needed'
     label.append(name)
   }
   const code = document.createElement('code')
@@ -1211,32 +1597,42 @@ function fieldControl(field, file) {
   const set = document.createElement('div')
   set.className = 'input-set'
   const isSwitch = ['true','false'].includes(field.value) && key !== 'ENGINE_NETWORK_EXTERNAL'
-  const input = document.createElement(isSwitch ? 'select' : 'input')
+  const choices = choicesByKey[key]
+  const input = document.createElement(isSwitch || choices ? 'select' : 'input')
   if (isSwitch) {
     input.add(new Option('开启 · true','true'))
     input.add(new Option('关闭 · false','false'))
-  }
+  } else if (choices) for (const value of choices) input.add(new Option(value, value))
   input.id = label.htmlFor
   input.autocomplete = 'off'
   input.spellcheck = false
   input.setAttribute('aria-label', key)
   const secret = secretSetting(key)
-  const canGenerate = currentPlan.generate.includes(key)
-  if (!isSwitch) input.type = secret ? 'password' : 'text'
+  const canGenerate = credentialKeys(currentPlan, values.sdkEnv).includes(key)
+  if (!isSwitch && !choices) input.type = secret ? 'password' : 'text'
   input.value = readValue(file,field)
-  input.placeholder = placeholders[key] || (canGenerate ? '可自动生成 32 位编码' : field.kind === 'required' ? '填写已有服务的值' : '可留空')
+  input.placeholder = placeholders[key] || (canGenerate ? '可自动生成 32 位编码' : requiredField(field) ? '填写实际配置值' : '可留空')
   input.readOnly = lockedSetting(file, key, previousChoices)
   input.oninput = () => {
+    if (input.readOnly) {
+      input.value = readValue(file, field)
+      return
+    }
     storageFor(file,key)[key] = input.value
     byId('notice').textContent = ''
     if (key === 'KAFKA_SERVER_APPLICATION_JSON') {
       const enabled = byId('setting-RULE_KAFKA_ENABLED')
       if (enabled) enabled.value = readValue(file, { key:'RULE_KAFKA_ENABLED', value:'false' })
     }
-    if (key === 'FRONTEND_PORT' || key === 'RUNTIME_DIR') {
-      const name = key === 'FRONTEND_PORT' ? 'CORS_ALLOWED_ORIGIN_PATTERNS' : 'PYTHON_RUNTIME_SOURCE'
+    if (key === 'FRONTEND_PORT') {
+      const name = 'CORS_ALLOWED_ORIGIN_PATTERNS'
       const linked = byId('setting-' + name)
       if (linked) linked.value = readValue(file, { key:name })
+    }
+    if (['SDK_RUNTIME_PROFILE','RULE_AUTH_TYPE','SDK_LOG_REPORT_TRANSPORT','SDK_LOG_REPORT_ENABLED'].includes(key)) {
+      const focus = document.activeElement === input
+      drawFields()
+      if (focus) byId(input.id)?.focus({preventScroll:true})
     }
     syncFiles()
     if (!secret) saveSettings()
@@ -1250,7 +1646,7 @@ function fieldControl(field, file) {
     generate.onclick = () => {
       if (input.value && !confirm('替换已填写的 ' + key + '？')) return
       try {
-        input.value = randomCode()
+        input.value = newCredential(key)
       } catch {
         byId('notice').textContent = '浏览器无法生成安全随机数。'
         return
@@ -1277,6 +1673,7 @@ function fieldControl(field, file) {
 function drawFields() {
   const filter = byId('filter').value.trim().toLowerCase()
   const container = byId('fields')
+  const expanded = new Set([...container.querySelectorAll('details[open]')].map(item => item.dataset.group))
   container.replaceChildren()
   byId('required-title').firstChild.textContent = filter ? '搜索结果 ' : '必填配置 '
   byId('remaining').hidden = Boolean(filter)
@@ -1295,16 +1692,27 @@ function drawFields() {
         const count = document.createElement('span')
         count.textContent = fields.length + ' 项'
         heading.append(count)
-        block.open = Boolean(filter)
+        block.dataset.group = group.title
+        block.open = Boolean(filter) || expanded.has(group.title)
       } else block.className = 'required-group'
       block.append(heading)
-      if (group.title === 'Kafka' || group.title === 'SFTP' || (group.title === 'Elasticsearch' && previousChoices.es === 'external')) {
+      const help = {
+        'Kafka':'首次部署先准备 broker。填写认证和项目主题绑定后，默认开启消费，可在「Kafka 日志消费」中调整。',
+        'SFTP':previousChoices.sftp === 'local' ? '启动 SFTP 后，从日志核对指纹，在启动 server 前回填。' : '向服务提供方核对并填写主机指纹。',
+        'Elasticsearch':previousChoices.es === 'external' && '可使用已有 API Key，或同时填写写入账号与密码。',
+        'SDK 访问':'sdk 在本机执行纯计算规则。delivery 将加密订单投递至上游服务。入口令牌用于业务方调用，请与上游凭据分开保管。',
+        '全局签名':activeFile === 'env'
+          ? '开启后填入本站 Ed25519 公钥、密钥标识和 1 至 86400 秒的签名有效期。私钥只交给受信客户端。'
+          : '请先在 .env.server 启用全局签名并填入公钥。此处填入相同密钥标识和配对私钥。全局签名可访问全部项目，不受项目白名单限制。',
+        '可靠投递':'请单独生成并备份订单密钥，不能用页面顶部的 32 位编码代替。保留 runtime-orders 卷与稳定的调用身份，切换身份时须使用新标识和独立订单卷。',
+        '项目授权':values.sdkEnv.RULE_AUTH_TYPE === 'GLOBAL_KEY' ? 'Kafka 单主题只绑定一个真实项目 ID。跨项目请选择 HTTP。'
+          : '在控制台创建项目后按实际授权填写，启动前核对已发布规则白名单。sdk 模式还需真实项目 ID 和编码以订阅变更。',
+        '日志上报':'Kafka 仅适用于 sdk 本地执行。请先在服务端完成主题绑定并开启消费，跨项目上报请选择 HTTP。',
+      }[group.title]
+      if (help) {
         const hint = document.createElement('p')
         hint.className = 'muted group-help'
-        if (group.title === 'Kafka') hint.textContent = '首次部署先准备 broker。填写认证和项目主题绑定后，默认开启消费，可在「Kafka 日志消费」中调整。'
-        if (group.title === 'SFTP') hint.textContent = previousChoices.sftp === 'local'
-          ? '启动 SFTP 后，从日志核对指纹，在启动 server 前回填。' : '向服务提供方核对并填写主机指纹。'
-        if (group.title === 'Elasticsearch') hint.textContent = '可使用已有 API Key，或同时填写写入账号与密码。'
+        hint.textContent = help
         block.append(hint)
       }
       if (kind === 'reference') {
@@ -1360,7 +1768,7 @@ function showFile(file) {
   byId('sdkEnv').hidden = file !== 'sdkEnv'
   byId('editor-hint').textContent = file === 'env'
     ? '本机服务使用容器内地址与端口。外接服务请填写应用容器可访问的地址。'
-    : 'SDK 入口令牌单独生成。项目生效后填写项目授权和规则白名单，Redis 与服务端共用。'
+    : '请先选择运行模式和上游鉴权方式。导出文件只包含当前方式的凭据。'
   if (!yaml && !preview) drawFields()
   syncFiles()
 }
@@ -1402,7 +1810,7 @@ byId('filter').oninput = () => {
 byId('randomize').onclick = newCode
 byId('fill').onclick = () => {
   const additions = { ...values.env, ...values.sdkEnv }
-  const filled = currentPlan.generate.filter(key => !additions[key])
+  const filled = credentialKeys(currentPlan, additions).filter(key => !additions[key])
   try {
     fillSecrets(currentPlan, additions)
   } catch {
@@ -1410,7 +1818,7 @@ byId('fill').onclick = () => {
     return
   }
   for (const key of filled) {
-    const file = key === 'SDK_ACCESS_TOKEN' ? 'sdkEnv' : 'env'
+    const file = ['SDK_ACCESS_TOKEN','DELIVERY_STORE_KEY'].includes(key) ? 'sdkEnv' : 'env'
     values[file][key] = additions[key]
   }
   byId('notice').textContent = '已生成并填入 ' + filled.length + ' 项凭据，下载的环境文件将包含这些值。'
@@ -1467,14 +1875,125 @@ byId('finish-settings').onclick = () => {
   if (byId('error').hidden) toggleSettings(false)
   byId('toggle-settings').scrollIntoView({ block: 'center' })
 }
+function syncDelivery() {
+  const plan = currentPlan
+  if (!plan) return
+  const { isolated, choices, archive, web } = plan
+  const local = key => choices[key] === 'local'
+  const enabled = key => local(key) || choices[key] === 'external'
+  const config = Object.fromEntries(plan.server.flatMap(group => group.fields.map(f => [f.key, readValue('env', f)])))
+  for (const id of ['materials','delivery-summary','offline-update']) byId(id).hidden = !isolated
+  byId('supplier-mode').textContent = isolated ? '使用同版预制供应商镜像，不在现场构建。' : '首次构建需获取基础镜像和 OpenSSH 软件包。'
+  if (isolated) {
+    const bundle = archive.slice(0,-4) + '-images'
+    const action = name => 'python3 offline-images.py ' + name + ' --plan offline-plan.json --bundle ' + bundle
+    byId('prepare-images').textContent = 'PACKAGE_PLATFORM=' + choices.platform + ' node scripts/package-deployment.mjs --offline\n# 在 output 目录打开新生成的 DEPLOY.html，核对同版包名。\n# 仅需另导出自定义组合时，放入下载的 offline-plan.json，使用新的空目录：\n' + action('export') + '-custom'
+    byId('load-images').textContent = action('import') + ' &&\n' + action('check')
+    byId('upgrade-images').textContent = action('import') + ' --upgrade &&\n' + action('check') + ' --upgrade'
+    const error = byId('image-error')
+    error.hidden = true
+    try {
+      const manifest = deliveryManifest(plan, values)
+      byId('image-list').replaceChildren(...manifest.images.map(image => {
+        const node = document.createElement('code')
+        node.textContent = image
+        return node
+      }))
+      byId('image-count').textContent = manifest.images.length + ' 个镜像'
+      byId('delivery-count').textContent = manifest.platform + ' · ' + byId('image-count').textContent
+      if (!/^tianshu-deployment-[A-Za-z0-9_-]+\.zip$/.test(archive) || archive.includes('VERSION')) {
+        throw Error('请使用本次实际的 tianshu-deployment-版本号.zip 文件名。')
+      }
+    } catch (e) {
+      error.hidden = false
+      error.textContent = e.message
+      byId('image-list').replaceChildren()
+      byId('image-count').textContent = '请核对设置'
+      byId('delivery-count').textContent = e.message
+    }
+    byId('save-plan').disabled = !error.hidden
+  }
+  const extras = ['确认 MySQL、Redis 和平台 SFTP 可从 server 访问。各副本共用主密钥和 SFTP 指纹。原始 ZIP 请完整保留，手册在 docs/ 下。']
+  if (local('clamd')) extras.push('ClamD 使用含 main、daily 和 bytecode 病毒库的镜像，首次启动写入新 signatures 卷。隔离环境停用在线更新，已有卷须另行导入可信签名并验证扫描。')
+  if (!enabled('clamd')) extras.push('未选 ClamD。模型、素材和迁移文件的上传需要可用扫描服务。')
+  if (enabled('python')) extras.push('Python 模型另备已冻结的解释器、Wheel、状态卷和模型原件。新环境用内网源或预先登记的 Wheel，按 docs/python-model-packages.md 验证恢复。')
+  if (local('gpu')) extras.push('本机安装匹配驱动及 NVIDIA Container Toolkit。核对容器设备可见性，用目标 GPU 环境做实际推理。')
+  if (local('esCA')) extras.push('把可信 PEM 文件上传到宿主机绝对路径 KIBANA_ES_CA_FILE。使用 Temurin 证书入口导入 JVM，并核对 HTTPS 主机名。')
+  if (local('ai')) extras.push('准备内网模型和受控的 ai-config/ai.json，现场注入模型密钥。默认单副本，多副本先配置同实例会话亲和。核对 /dsh-native/、个人 SFTP 与 Office 预览。')
+  if (local('collector')) extras.push('另备宿主机 Python 3.10+ 和 Docker CLI，使用有权读取目标日志的专用系统身份。采集器单独常驻。')
+  byId('extras').replaceChildren(...extras.map(message => {
+    const item = document.createElement('li')
+    item.textContent = message
+    return item
+  }))
+  const endpoint = (bind,port) => {
+    const host = config[bind] || '127.0.0.1'
+    const number = config[port]
+    if (!/^[a-zA-Z0-9.-]+$/.test(host) || !/^\d{1,5}$/.test(number) || +number < 1 || +number > 65535) return null
+    return 'http://' + (host === '0.0.0.0' ? '127.0.0.1' : host) + ':' + number
+  }
+  const api = endpoint('SERVER_PUBLIC_BIND_ADDRESS','SERVER_PUBLIC_PORT')
+  const site = endpoint('APP_BIND_ADDRESS','FRONTEND_PORT')
+  byId('accept').textContent = [plan.checks.split('\n')[1], ...(api && site ? [
+    'curl -fsS ' + api + '/actuator/health/readiness', "curl -fsS -o /dev/null -w 'Web HTTP %{http_code}\\n' " + site + '/'
+  ] : ['# 请按实际绑定地址和端口检查 Web 与 API。'])].join('\n')
+  const supplement = byId('supplement')
+  supplement.replaceChildren()
+  function guide(title, hint, commands) {
+    const node = document.createElement('details')
+    for (const [tag,text] of [['summary',title],['p',hint],['pre',commands]]) {
+      const child = document.createElement(tag)
+      child.textContent = text
+      node.append(child)
+    }
+    supplement.append(node)
+  }
+  const prefix = service => plan.monitor('status',service)[0].split(' ps ')[0]
+  if (local('clamd')) guide('病毒库与扫描', '查看病毒库版本并上传无害样例。离线刷新见 docs/offline-deployment.md。', prefix('upload-clamd') + ' exec -T upload-clamd clamdscan --version')
+  if (local('python')) guide('核对 Python 运行环境', '新节点核对冻结版本、推理结果和资源预算。GPU 节点须能看到设备。', prefix('python-runtime') + ' exec -T python-runtime /opt/supervisor/bin/python -m tianshu_runtime.environment_cli profiles' +
+    (local('gpu') ? '\n' + prefix('python-runtime') + ' exec -T python-runtime nvidia-smi' : ''))
+  if (enabled('kafka')) {
+    const topic = values.sdkEnv.SDK_KAFKA_LOG_TOPIC || 'rule-execution-log'
+    const safe = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,244}$/.test(topic)
+    const cmds = local('kafka') && safe ? [topic,topic+'.DLT'].map(name =>
+      prefix('kafka') + ' exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 1 --replication-factor 1 --topic ' + name) : ['# 在实际集群创建主主题与同名 .DLT 主题并核对 ACL。']
+    guide('Kafka · 项目创建后启用', '核对项目 ID、生产消费权限和死信写入权限。先建主题，再填写 KAFKA_SERVER_APPLICATION_JSON 并启用 RULE_KAFKA_ENABLED。重建后验证实际消息、入库及失败补报。', [...cmds,'vi .env.server',web + ' up -d --no-deps --no-build --pull never --wait server'].join('\n'))
+  }
+  if (local('collector')) guide('部署服务日志采集器', '按该目录 README.md 配置项目、服务、集群和前缀，初始化时临时注入管理员凭据。最后一行交给系统服务管理器常驻，按请求 ID 核查 Discover。', [
+    'cd docker/rule-engine-elasticsearch/service-logs',
+    'install -d -m 0700 /var/lib/tianshu-logs',
+    'test ! -e /var/lib/tianshu-logs/config.json && install -m 0600 config.example.json /var/lib/tianshu-logs/config.json',
+    'vi /var/lib/tianshu-logs/config.json',
+    'python3 -B setup_logs.py /var/lib/tianshu-logs/config.json --issue-key',
+    'unset ES_ADMIN_USER ES_ADMIN_PASSWORD',
+    'python3 -B collector.py /var/lib/tianshu-logs/config.json --once',
+    'python3 -B collector.py /var/lib/tianshu-logs/config.json'
+  ].join('\n'))
+}
+byId('save-plan').onclick = () => {
+  if (byId('result').hidden || !currentPlan?.isolated || byId('save-plan').disabled) return
+  const plan = deliveryManifest(currentPlan, values)
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(plan,null,2) + '\n'], {type:'application/json'}))
+  link.download = 'offline-plan.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+const deliveryOptions = ['kibanaProxy','pythonImage','delivery','platform','gpu','esCA']
 function refresh(save = true) {
   byId('archive-hint').hidden = !byId('archive').value.includes('VERSION')
   const unified = byId('topology').value === 'unified'
   byId('project-field').hidden = !unified
   byId('project-info').hidden = unified
   byId('kibana-proxy-field').hidden = byId('kibana').value !== 'local'
-  byId('python-image-field').hidden = byId('python').value !== 'local'
-  const choices = { kibanaProxy: byId('kibanaProxy').value, pythonImage: byId('pythonImage').value }
+  const isolated = byId('delivery').value === 'offline'
+  byId('python-image-field').hidden = byId('python').value !== 'local' || isolated
+  byId('platform-field').hidden = !isolated
+  byId('gpu-field').hidden = byId('python').value !== 'local'
+  byId('esCA-field').hidden = byId('es').value !== 'external'
+  if (byId('esCA-field').hidden) byId('esCA').value = 'off'
+  if (byId('gpu-field').hidden) byId('gpu').value = 'off'
+  const choices = Object.fromEntries(deliveryOptions.map(key => [key,byId(key).value]))
   for (const [key] of options) {
     choices[key] = byId(key).value
     byId(key).classList.toggle('local',choices[key] === 'local')
@@ -1488,6 +2007,10 @@ function refresh(save = true) {
     const project = byId('project').value.trim()
     const archive = byId('archive').value.trim()
     const plan = planDeployment(choices, archive, byId('destination').value.trim(), byId('topology').value, project)
+    if (currentPlan && (currentPlan.archive !== archive || currentPlan.isolated !== isolated)) {
+      delete values.env.PYTHON_RUNTIME_IMAGE
+      delete values.env.AI_SERVER_IMAGE
+    }
     clearChangedDependencies(choices)
     byId('project-title').textContent = '统一项目 · ' + project
     byId('composeYaml').textContent = plan.composeYaml
@@ -1507,8 +2030,9 @@ function refresh(save = true) {
     currentPlan = plan
     if (activeFile !== 'env' && !plan[activeFile]) activeFile = 'env'
     showFile(activeFile)
-    if (!plan.services.includes(selectedService)) selectedService = ''
-    byId('services').replaceChildren(...['', ...plan.services].map(service => {
+    if (!plan.monitored.includes(selectedService)) selectedService = ''
+    byId('count').textContent = '· ' + plan.monitored.length + ' 项'
+    byId('services').replaceChildren(...['', ...plan.monitored].map(service => {
       const tag = document.createElement('button')
       tag.type = 'button'
       tag.dataset.service = service
@@ -1542,7 +2066,10 @@ byId('reset').onclick = () => {
   for (const id of ['project','archive','destination']) byId(id).value = byId(id).defaultValue
   byId('topology').value = 'unified'
   byId('kibanaProxy').value = 'local'
-  byId('pythonImage').value = 'build'
+  for (const key of deliveryOptions) {
+    const select = byId(key)
+    select.value = [...select.options].find(option => option.defaultSelected)?.value || select.options[0].value
+  }
   newCode()
   selectedService = ''
   monitorMode = 'status'
@@ -1562,7 +2089,11 @@ document.querySelector('aside').addEventListener('input', event => {
     byId('filter').value = ''
   }
   if (event.target.id === 'kibana' && event.target.value !== 'off' && byId('es').value === 'off') byId('es').value = 'external'
+  if (event.target.id === 'collector' && event.target.value === 'local') {
+    for (const id of ['es','kibana']) if (byId(id).value === 'off') byId(id).value = 'external'
+  }
   if (event.target.id === 'es' && event.target.value === 'off') byId('kibana').value = 'off'
+  if (byId('kibana').value === 'off') byId('collector').value = 'off'
   refresh()
 })
 for (const button of document.querySelectorAll('[data-download]')) {

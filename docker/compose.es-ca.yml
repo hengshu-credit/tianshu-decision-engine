@@ -1,0 +1,11 @@
+# Temurin 在容器启动时将指定 CA 加入 JVM 信任库。
+services:
+  server:
+    environment:
+      USE_SYSTEM_CA_CERTS: "1"
+    volumes:
+      - type: bind
+        source: ${KIBANA_ES_CA_FILE:?Set the absolute path to the Elasticsearch CA PEM file}
+        target: /certificates/tianshu-es.crt
+        read_only: true
+        bind: {create_host_path: false}

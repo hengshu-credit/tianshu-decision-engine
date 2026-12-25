@@ -1,0 +1,22 @@
+# 叠加在 server 所在的 Compose 上。镜像须在联网机预制，现场只导入并挂载受控配置。
+services:
+  server:
+    image: ${AI_SERVER_IMAGE:?Set AI_SERVER_IMAGE to the imported AI server image}
+    pull_policy: never
+    environment:
+      TIANSHU_AI_CONFIG: /opt/tianshu/ai.json
+      TIANSHU_AI_NODE: /opt/tianshu/rule-engine-ai/offline/node.sh
+      TIANSHU_AI_WORKER: /opt/tianshu/rule-engine-ai/src/worker.ts
+      TIANSHU_AI_PROFILE_ROOT: /data/ai/ai-profiles
+      TIANSHU_AI_DEEPSEEK_KEY: "${TIANSHU_AI_DEEPSEEK_KEY:-}"
+    volumes:
+      - type: bind
+        source: ${AI_CONFIG_FILE:-../ai-config/ai.json}
+        target: /opt/tianshu/ai.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - ai-profiles:/data/ai
+
+volumes:
+  ai-profiles:

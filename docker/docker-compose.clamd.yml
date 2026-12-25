@@ -9,6 +9,7 @@ services:
     mem_limit: 3g
     memswap_limit: 3g
     environment:
+      CLAMAV_NO_FRESHCLAMD: "${CLAMAV_NO_FRESHCLAMD:-false}"
       CLAMD_CONF_MaxThreads: "1"
       CLAMD_CONF_MaxQueue: "4"
       CLAMD_CONF_ConcurrentDatabaseReload: "no"

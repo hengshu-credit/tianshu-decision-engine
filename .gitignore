@@ -65,6 +65,9 @@ scripts/quality-gates/fixtures/request.local.json
 /legacy/
 /config/.env.server
 /config/.env.client
+/ai-config/
+/offline-plan.json
+/tianshu-deployment-*-images/
 /.deployment-layout.json
 
 /**/target/

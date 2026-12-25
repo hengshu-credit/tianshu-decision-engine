@@ -6,6 +6,8 @@
 
 ## 离线部署清单
 
+**部署机不能访问公网时**，请在联网准备机执行 `node scripts/package-deployment.mjs --offline`，用同版 DEPLOY.html 选择“完全断网”并下载镜像清单。按[断网交付与验收](offline-deployment.md)准备镜像归档和离线材料。目标机仅校验、导入并启动，模拟供应商已预装 OpenSSH。
+
 在[部署教程内使用清单](deployment.html#deployment-selector)，或[单独打开清单](deployment-selector.html)。填写实际 ZIP 文件名和新目录，按需选择本机服务，核对文件、挂载、配置模板和启动命令。默认只列出 server、web，外部依赖仅填写连接信息。当前浏览器自动保存上次的服务选择和普通参数。重新打开时请补填密码、令牌和密钥。点击「恢复默认」可清除本地记录。点击“下载离线版”可将清单保存为单个 `DEPLOY.html`，在没有网络的电脑上打开。
 
 新安装保持「统一项目」，在「环境配置」中核对必填项，可按变量名搜索可选项。先按[功能与组件对照表](deployment.html#modules)决定是否启用扫描、检索和模型运行环境。浏览器可生成 32 位随机编码，批量填充只为新建服务的空白凭据分别生成独立值。已有外部凭据、证书和 SFTP 指纹从可信来源取得。逐个选择文件并下载 compose.yaml、env.server 和可选的 env.client。环境文件包含已填的值，请妥善保管。按[统一项目步骤](deployment-quickstart.md#新安装使用统一项目)放入原目录。切换拓扑不会操作已部署实例，旧项目合并需单独执行[迁移检查](deployment-quickstart.md#已有部署迁移)。
@@ -38,6 +40,8 @@
 仅在隔离演示环境使用，建议先完成[管理员初始化](deployment.html#console-bootstrap)。清单中选择“统一项目”，将 MySQL 和 Redis 设为“本机部署”，为平台 SFTP 提供可达连接，启用本机或外部 ClamD。最后将“衡枢真信”设为“本机部署”。下载本次生成的配置，并按“部署步骤”重新核对 ZIP 文件清单。普通启动、版本更新和 `RULE_ENGINE_INITIAL_DATA_ENABLED` 都不会导入这两个项目。
 
 ### 统一项目的第 5 步
+
+以下现场构建命令仅适用于可联网的部署机。完全断网时使用清单第 5 步的预制镜像命令。
 
 前四步完成后，确认 server 就绪、SFTP 指纹已填写，ClamD 已加载病毒库。示例只使用 `.env.server`，没有选择独立 SDK 或本机 Python。其他组合请直接复制清单第 5 步命令。首次构建需要基础镜像和 OpenSSH 软件包。
 
