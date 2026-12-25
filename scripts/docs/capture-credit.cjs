@@ -80,6 +80,28 @@ async function main() {
     await expect(page).toHaveURL(/#\/project\/\d+/)
     const projectId = page.url().match(/#\/project\/(\d+)/)[1]
     const inProject = route => open(route + (route.includes('?') ? '&' : '?') + 'projectId=' + projectId)
+    const openCreditCases = async () => {
+      await inProject('/test')
+      await tab('测试用例').click()
+      const keyword = page.locator('.el-form-item:visible').filter({ hasText: '关键词' }).locator('input').first()
+      await keyword.fill('CREDIT_ADMISSION')
+      await page.getByRole('button', { name: '查询', exact: true }).first().click()
+      await expect(row('衡枢 EARLY · 基础准入短路')).toContainText('CREDIT_ADMISSION')
+    }
+    if (process.argv[2] === 'offline') {
+      await openCreditCases()
+      await row('衡枢 PASS · 正常授信与定价').getByRole('button', { name: '载入测试' }).click()
+      await expect(page.getByRole('radio', { name: '离线测试' })).toBeChecked()
+      const result = page.locator('.test-result-content')
+      await page.getByRole('button', { name: '执行测试', exact: true }).click()
+      await expect(result.getByTestId('test-validation-result')).toContainText('校验通过', { timeout: 15000 })
+      assert.deepEqual(JSON.parse(await result.locator('.result-pre').first().innerText()), {
+        result: '0', credit_limit: 20000, credit_period: 12, priced_rate: 16, main_a_score: 594.02, multi_score: 550
+      })
+      await shot('credit-offline-pass', page.locator('.test-result-card'))
+      save('credit-offline', { project: 'HENGSHUCREDIT', rule: 'CREDIT_ADMISSION',
+        source: '控制台从测试用例目录载入 PASS，未修改输入或预期，离线执行后核对六个输出字段。仅截取结果区域。' })
+    }
     // 使用随包样例及其固定用例，独立于用于订单历史和分流截图的演示库。
     if (process.argv[2] === 'modules') {
       await open('/dashboard')
@@ -91,12 +113,7 @@ async function main() {
       await inProject('/sftp')
       await expect(row('HS_PBOC_SFTP')).toContainText('/reports')
       await shot('credit-sftp')
-      await inProject('/test')
-      await tab('测试用例').click()
-      const keyword = page.locator('.el-form-item:visible').filter({ hasText: '关键词' }).locator('input').first()
-      await keyword.fill('CREDIT_ADMISSION')
-      await page.getByRole('button', { name: '查询', exact: true }).first().click()
-      await expect(row('衡枢 EARLY · 基础准入短路')).toContainText('CREDIT_ADMISSION')
+      await openCreditCases()
       await shot('credit-cases')
       await open('/system/settings')
       await tab('对外结果码').click()
@@ -365,6 +382,6 @@ async function main() {
     fs.rmSync(stage, { recursive: true, force: true })
   }
 }
-const groups = ['catalog', 'modules', 'order', 'strategy', 'strategy-flow', 'analysis', 'lineage', 'calls', 'test', 'runtime']
+const groups = ['catalog', 'modules', 'offline', 'order', 'strategy', 'strategy-flow', 'analysis', 'lineage', 'calls', 'test', 'runtime']
 assert.ok(!process.argv[2] || groups.includes(process.argv[2]), 'Unknown capture group')
 main().catch(error => { console.error(error.message); process.exitCode = 1 })

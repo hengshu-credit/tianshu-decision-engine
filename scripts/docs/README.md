@@ -40,6 +40,8 @@ try {
 
 使用新导入的衡枢真信样例时，可单独运行 `node scripts/docs/capture-credit.cjs modules`。该组通过控制台展示项目看板、征信 SFTP 数据源、授信固定用例、系统对外结果码和台账编辑器。账号需有相应查看权限和台账编辑权限。文章仅在新建页面输入合成示例，不保存、不发布。无需历史演示库或分流扩展。要复现看板中的三笔进件，先完成[开放接口两种场景](../../docs/java-service-integration.html#example)，再使用文中的独立申请号执行一次 SDK 通过样例。使用采集账号按[数据看板说明](../../docs/index.html#dashboard)为衡枢真信配置期数和金额的输出字段。
 
+核对授信离线用例时，在同一登录环境执行 `node scripts/docs/capture-credit.cjs offline`。脚本从控制台载入原始 PASS 固定用例并执行离线校验，核对六个输出字段后只截取结果面板，不需要历史订单。
+
 只更新授信策略流原图时，运行 `node scripts/docs/capture-credit.cjs strategy-flow`。只更新血缘图时，运行 `node scripts/docs/capture-credit.cjs lineage`。血缘截图选择三个下游节点并展开“对齐与分布”，展示八种排列操作。这两个分组均可直接使用已登录账号的凭据采集，无需提供历史流水号。
 
 ## Kibana 订单视图

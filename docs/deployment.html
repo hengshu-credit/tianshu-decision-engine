@@ -152,10 +152,11 @@
 docker compose --env-file .env.server -f docker/compose.yaml --profile example-data run --rm example-data-import
 </code></pre>
 <p>导入器在目标库绑定资源 ID，校验模型、编译规则并为本次安装生成凭据。保留 <code>example-credentials</code>、<code>example-supplier-credentials</code>、<code>example-supplier-receipts</code> 和平台 SFTP 数据，演示期间保持模拟供应商运行。不要把样例 SQL 直接交给 mysql 客户端。已有同码项目时先检查来源。重复导入不会替换已发布的自定义策略。若旧样例提示 MODEL_OUTPUT 只允许业务版本，请在 SFMX 和 CREDIT_ADMISSION 的草稿中用字段选择器重新选择主 A 卡 V9 的标准分，核对依赖并按审批流程发布。</p>
+<p>首次导入后，在隔离演示环境重启 server 并等待各副本就绪，让服务加载新规则的本地制品。重启会短暂中断应用。已有样例升级时，使用同版导入器和样例 SQL 再次执行导入，未编辑的随包用例会原位更新，原有自定义输入和预期保留。</p>
 <h3>从项目到调用记录</h3>
 <ol>
 <li><strong>项目管理</strong>应出现衡枢真信 <code>HENGSHUCREDIT</code> 和模拟供应商 <code>HENGSHU_SUPPLIER</code>。主项目使用授信准入策略 V3、主 A 卡 V9 和八个外数接口。模拟供应商通过 <code>example-supplier:28084</code> 提供 HTTP 服务，并在 <code>22084</code> 端口提供独立的只读征信取件服务。</li>
-<li><strong>规则测试 → 测试用例</strong>搜索 <code>CREDIT_ADMISSION</code>，载入“衡枢 EARLY · 基础准入短路”，执行离线测试，检查拒绝分支与预期快照。离线模式不访问真实外部来源。</li>
+<li><strong>规则测试 → 测试用例</strong>搜索 <code>CREDIT_ADMISSION</code>，找到“衡枢 PASS · 正常授信与定价”，点击“载入测试”，保持离线模式直接执行。确认“校验通过”，额度 20000、期数 12、定价 16、主 A 卡分 594.02、多头分 550。再从“当前规则用例”选择全部启用用例，批量核对六条主流程场景。</li>
 <li><strong>项目管理 → 衡枢真信 → 鉴权</strong>核对 <code>CREDIT_HTTP</code>。按<a href="java-service-integration.html#example">开放接口示例</a>分别发起 <code>DEMO-PASS</code> 和 <code>DEMO-COURT-REJECT</code>。通过申请的额度、期数和定价依次为 20000、12、16，法院拒绝时三项均为 0。</li>
 <li><strong>执行日志 → 详情</strong>按这两次响应的 <code>traceId</code> 分别查看调用与费用。留存完整快照时可进一步查看表达式追踪树。样例不带历史进件或账单明细。可参照<a href="kibana-order-history.html">订单查询示例</a>核对自己的记录。</li>
 </ol>

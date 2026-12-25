@@ -2,7 +2,9 @@ package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.server.RuleEngineApplication;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
+import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.example.CreditExampleImport;
+import com.hengshucredit.rule.server.ruletest.CreditOfflineCaseAssertions;
 import org.junit.Assume;
 import org.junit.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -58,6 +60,7 @@ public class ExampleDataImportIntegrationTest {
                         """, Integer.class));
                 assertEquals(1, db.count("rule_model_output_field"));
                 assertEquals(115, db.count("rule_api_doc_scenario"));
+                if (mode.equals("OFF") || mode.equals("SHIFTED")) CreditOfflineCaseAssertions.verify(db.context);
                 assertEquals(46, db.count("rule_api_test_case"));
                 assertEquals(95, db.count("rule_variable_test_case"));
                 assertEquals(2, db.count("rule_model_test_case"));
@@ -80,15 +83,43 @@ public class ExampleDataImportIntegrationTest {
                         """, Integer.class));
                 if (!mode.equals("OFF")) assertEquals("已有用户标签",db.jdbc.queryForObject(
                         "SELECT var_label FROM rule_variable WHERE scope='GLOBAL' AND var_code='mobile_no'",String.class));
+                db.finishLineageIndex();
                 var snapshot = db.snapshot();
                 db.load();
                 assertEquals(mode, snapshot, db.snapshot());
                 if (!mode.equals("OFF")) {
                     db.initial();
                     assertEquals("initial-data after example changed configuration", snapshot, db.snapshot());
+                } else {
+                    verifyLegacyCaseUpgrade(db);
                 }
             }
         }
+    }
+
+    private static void verifyLegacyCaseUpgrade(Database db) throws Exception {
+        long id = db.jdbc.queryForObject("""
+                SELECT s.id FROM rule_api_doc_scenario s JOIN rule_definition d ON d.id=s.definition_id
+                WHERE d.rule_code='CREDIT_ADMISSION' AND s.scenario_name='衡枢 PASS · 正常授信与定价'
+                """, Long.class);
+        String query = "SELECT request_json FROM rule_api_doc_scenario WHERE id=?";
+        String current = db.jdbc.queryForObject(query, String.class, id);
+        String original = """
+                {"clientAppName":"rule-test","params":{"request_id":"DEMO-STRATEGY-PASS","name":"合成申请人",\
+                "idcard_no":"110105199002030718","mobile_no":"13862097542","idcard_expiry_date":"长期",\
+                "contact":{"mobile_no":"13928046173"},"device_id":"CASE-FIXED-DEV","gps_latitude":28.489,"gps_longitude":101.351}}""";
+        assertNotEquals(original, current);
+        String reset = """
+                UPDATE rule_api_doc_scenario SET request_json=?,description='衡枢样例，核对完整业务输出。',update_time=create_time
+                WHERE id=?
+                """;
+        db.jdbc.update(reset, original, id);
+        db.load();
+        assertEquals(current, db.jdbc.queryForObject(query, String.class, id));
+        String custom = original.replace("CASE-FIXED-DEV", "custom-device");
+        db.jdbc.update(reset, custom, id);
+        db.load();
+        assertEquals(custom, db.jdbc.queryForObject(query, String.class, id));
     }
 
     @Test(timeout = 240000)
@@ -153,8 +184,41 @@ public class ExampleDataImportIntegrationTest {
         private void runSql(String path) { new ResourceDatabasePopulator(new ClassPathResource(path)).execute(Objects.requireNonNull(jdbc.getDataSource())); }
         private void initial() { runSql("sql/initial-data.sql"); }
         private int count(String table) { return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class); }
-        private List<Map<String,Object>> snapshot() {
-            return jdbc.queryForList("CHECKSUM TABLE rule_project,rule_project_auth,rule_variable,rule_variable_option,rule_data_object,rule_data_object_field,rule_model,rule_model_version,rule_definition,rule_definition_version,rule_version_binding,rule_published,decision_artifact,decision_artifact_component,governed_resource,governed_resource_version,governance_approval_request,governance_dependency_snapshot,rule_list_library,rule_list_record,rule_db_datasource,rule_sftp_datasource,rule_external_datasource,rule_external_api_config,rule_billing_config,rule_variable_test_case,rule_api_test_case,rule_model_test_case,rule_api_doc_scenario");
+        // 建立基线前等待发布后异步回填的血缘列稳定，重跑导入后仍逐列核对。
+        private void finishLineageIndex() throws InterruptedException {
+            var index = context.getBean(RuleLineageReferenceIndex.class);
+            for (int attempt = 0; attempt < 50; attempt++) {
+                index.processBatch();
+                int pending = 0;
+                for (String table : List.of("rule_definition_content", "rule_revision", "rule_definition_version", "rule_published")) {
+                    pending += jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE lineage_index_pending=1", Integer.class);
+                }
+                if (pending == 0) return;
+                Thread.sleep(100);
+            }
+            fail("样例血缘索引回填未完成");
+        }
+
+        private Map<String, List<String>> snapshot() {
+            // 含 JSON 多值索引的表连续 CHECKSUM TABLE 也可能不同。按主键比较全部字段，摘要避免失败时打印凭据。
+            var snapshot = new LinkedHashMap<String, List<String>>();
+            for (String table : List.of(
+                    "rule_project", "rule_project_auth", "rule_variable",
+                    "rule_variable_option", "rule_data_object", "rule_data_object_field",
+                    "rule_model", "rule_model_version", "rule_definition",
+                    "rule_definition_content", "rule_revision", "rule_definition_version",
+                    "rule_version_binding", "rule_published", "decision_artifact",
+                    "decision_artifact_component", "governed_resource", "governed_resource_version",
+                    "governance_approval_request", "governance_dependency_snapshot", "rule_list_library",
+                    "rule_list_record", "rule_db_datasource", "rule_sftp_datasource",
+                    "rule_external_datasource", "rule_external_api_config", "rule_billing_config",
+                    "rule_variable_test_case", "rule_api_test_case", "rule_model_test_case",
+                    "rule_api_doc_scenario")) {
+                String order = table.equals("rule_definition_version") ? "id,definition_id" : "id";
+                var rows = jdbc.queryForList("SELECT * FROM " + table + " ORDER BY " + order);
+                snapshot.put(table, rows.stream().map(row -> Sha256Digests.bytes(CanonicalJson.writeBytes(row))).toList());
+            }
+            return snapshot;
         }
         private void cleanup() throws Exception {
             Files.deleteIfExists(credentials);

@@ -5,7 +5,7 @@
 ## 跟做一笔授信
 
 1. 在隔离环境按[部署教程](deployment.html#credit-demo)选择衡枢真信，执行独立的演示导入步骤。已有项目可直接核对授权。
-2. 在[规则测试](index.html#credit-test)中载入 EARLY 用例查看离线拒绝分支。在[Java 与 HTTP 接入指南](java-service-integration.html#example)中用 `CREDIT_HTTP` 分别验证正常授信和法院拒绝。两种入口的请求结构与结果层级见[执行模式对照](java-service-integration.html#mode)。
+2. 在[规则测试](index.html#credit-test)中直接载入 PASS 用例核对授信额度、期数、定价和两项评分，再切换 EARLY 与 LATE 检查不同拒绝分支。在[Java 与 HTTP 接入指南](java-service-integration.html#example)中用 `CREDIT_HTTP` 分别验证正常授信和法院拒绝。两种入口的请求结构与结果层级见[执行模式对照](java-service-integration.html#mode)。
 3. 按本次流水查看调用与费用，核对[征信取件](index.html#sftp)和主 A 卡。用 [AI 工作台](index.html#assistant)辅助复核，整理到[台账记录](ledger-records.md)。平台结果码映射见[系统配置](system-settings.md)。
 
 ## 离线部署清单

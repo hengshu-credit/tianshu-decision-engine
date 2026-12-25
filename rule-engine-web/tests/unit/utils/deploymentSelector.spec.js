@@ -87,6 +87,24 @@ describe('离线部署清单的配置记忆', () => {
     expect({ ...dom.window.localStorage }).toEqual({ 'tianshu-manual-theme': 'dark' })
   })
 
+  test('仅在演示步骤单独展示预热重启，选择 SDK 后沿用两份环境文件', () => {
+    open()
+    expect(field('credit').disabled).toBe(true)
+    field('local-core').click()
+    edit('clamd', 'local')
+    expect(field('credit').disabled).toBe(false)
+    edit('credit', 'local')
+    edit('sdk', 'local')
+    expect(field('credit-step').hidden).toBe(false)
+    expect(field('creditWarmup').textContent).toBe('docker compose --env-file .env.client --env-file .env.server -f docker/compose.yaml restart server')
+    expect(field('creditImport').textContent).toContain('run --rm example-data-import')
+    expect(field('creditImport').textContent).not.toContain('restart')
+    edit('mysql', 'external')
+    expect(field('credit-step').hidden).toBe(true)
+    expect(field('creditWarmup').textContent).toBe('')
+    expect(field('creditImport').textContent).toBe('')
+  })
+
   test('同版记住自定义文件名，新版采用随包文件名并保留服务选择', () => {
     open()
     edit('archive', 'custom.zip')

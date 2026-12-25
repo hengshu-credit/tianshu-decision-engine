@@ -152,13 +152,49 @@ public final class CreditExampleImport {
         int marker = lines.indexOf("-- @test-cases");
         if (marker < 0) return; // Older release fixture.
         int added = 0;
+        int upgraded = 0;
         for (String line : lines.subList(marker + 1, lines.size())) {
+            if ("-- @offline-case".equals(line)) {
+                upgraded += upgradeOfflineCase();
+                added += insertOfflineCase();
+                continue;
+            }
             if (line.isBlank() || line.startsWith("--")) continue;
             if (line.startsWith("SET ")) db.execute(line);
             else if (line.startsWith("INSERT INTO rule_api_doc_scenario ") || line.startsWith("INSERT INTO rule_variable_test_case ") || line.startsWith("INSERT INTO rule_api_test_case ") || line.startsWith("INSERT INTO rule_model_test_case ")) added += db.update(line);
             else throw new IllegalStateException("不支持的用例导入语句");
         }
-        System.out.println("样例测试用例新增 " + added + " 条");
+        System.out.println("样例测试用例新增 " + added + " 条，更新原版离线输入 " + upgraded + " 条");
+    }
+
+    /** 只升级与原版请求、预期、发布修订及启停状态一致的样例，保留原用例 ID 和历史报告。 */
+    private int upgradeOfflineCase() {
+        return db.update("""
+                UPDATE rule_api_doc_scenario s JOIN rule_published p ON p.definition_id=s.definition_id
+                  AND p.status=1 AND p.version=s.rule_version AND p.revision_id=s.revision_id
+                  AND p.artifact_digest=s.artifact_digest
+                SET s.request_json=@case_request, s.description=@case_description, s.status=1
+                WHERE s.definition_id=@case_owner AND CAST(s.scenario_name AS BINARY)=CAST(@case_name AS BINARY)
+                  AND s.create_time=s.update_time AND s.sort_order=@case_order AND s.status=@legacy_status
+                  AND s.include_in_doc=0 AND s.response_source='MANUAL'
+                  AND s.expectation_json='{"version":1,"mode":"SNAPSHOT"}'
+                  AND CAST(s.response_json AS BINARY)=CAST(@case_response AS BINARY)
+                  AND SHA2(CONCAT(s.description,CHAR(10),s.request_json),256)=CAST(@legacy_sha AS BINARY)
+                """);
+    }
+
+    /** 预期快照由样例独立提供，绑定本次安装的发布记录；导入时不运行测试。 */
+    private int insertOfflineCase() {
+        return db.update("""
+                INSERT INTO rule_api_doc_scenario
+                  (definition_id,scenario_name,description,request_json,response_json,expectation_json,
+                   response_source,rule_version,revision_id,artifact_digest,include_in_doc,sort_order,status)
+                SELECT p.definition_id,@case_name,@case_description,@case_request,@case_response,
+                       '{"version":1,"mode":"SNAPSHOT"}','MANUAL',p.version,p.revision_id,p.artifact_digest,0,@case_order,1
+                FROM rule_published p WHERE p.definition_id=@case_owner AND p.status=1
+                  AND NOT EXISTS (SELECT 1 FROM rule_api_doc_scenario WHERE definition_id=@case_owner
+                                  AND scenario_name=CONVERT(@case_name USING utf8mb4) COLLATE utf8mb4_unicode_ci)
+                """);
     }
 
     /**

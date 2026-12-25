@@ -324,8 +324,8 @@
           <div class="subsection-block" id="credit-test">
             <div class="subsection-heading"><span>TEST</span><h3>执行测试并看懂追踪</h3></div>
             <div class="two-column align-start">
-              <div><ol class="numbered-list"><li>在“规则测试”选择衡枢真信和 CREDIT_ADMISSION，确认已发布的测试版本。</li><li>在“测试用例”搜索 CREDIT_ADMISSION，找到“衡枢 EARLY · 基础准入短路”，点击“载入测试”。</li><li>在“单笔测试”选择“离线测试”并执行。检查是否显示“校验通过”，再打开追踪树，确认流程从基础准入直接拒绝。</li><li>离线单笔和批量测试不会请求生产来源，缺失来源按空值处理。只载入 PASS 的业务输入可能显示“预期不符”。验证完整取数请用<a href="java-service-integration.html#example">隔离环境的开放接口</a>。控制台生产调用需另行核对授权、审批和费用。</li></ol></div>
-              <div class="thumb-pair"><figure class="screenshot"><img src="project-usage/project-usage-credit-cases.png" alt="按 CREDIT_ADMISSION 筛选授信固定测试用例" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>在测试用例中比较正常授信、基础准入短路与人行呆账拒绝。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-05-rule-trace-tree.png" alt="实际授信执行步骤" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>在已完成的授信执行日志中查看实际步骤与结果。</figcaption></figure></div>
+              <div><ol class="numbered-list"><li>在“规则测试 → 测试用例”搜索 CREDIT_ADMISSION，找到“衡枢 PASS · 正常授信与定价”，点击“载入测试”。</li><li>保持“离线测试”，直接点击“执行测试”。应显示“执行成功”和“校验通过”，额度 20000、期数 12、定价 16、主 A 卡 594.02、多头分 550。</li><li>在追踪树核对七项准入和后续定价。换用 EARLY、LATE，分别检查户籍地禁入 JCR0002 和人行呆账 ZX0001。</li><li>在“测试用例 → 当前规则用例”选中全部启用用例，点击“批量执行”。六条场景均可离线验证。要验证供应商与真实取数，请使用<a href="java-service-integration.html#example">隔离环境的开放接口</a>。</li></ol></div>
+              <div class="thumb-pair"><figure class="screenshot"><img src="project-usage/project-usage-credit-cases.png" alt="按 CREDIT_ADMISSION 筛选授信固定测试用例" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>在测试用例中比较正常授信、基础准入短路与人行呆账拒绝。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-credit-offline-pass.png" alt="离线 PASS 用例校验通过，显示完整授信结果与追踪树" loading="lazy" class="zoomable" width="1772" height="1026"><figcaption>原样载入 PASS 后的离线校验结果。</figcaption></figure></div>
             </div>
           </div>
 

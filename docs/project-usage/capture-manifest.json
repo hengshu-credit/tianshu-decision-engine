@@ -185,6 +185,15 @@
         "project-usage-credit-settings.png",
         "project-usage-credit-sftp.png"
       ]
+    },
+    "credit-offline": {
+      "source": "控制台从测试用例目录载入 PASS，未修改输入或预期，离线执行后核对六个输出字段。仅截取结果区域。",
+      "capturedAt": "2026-12-25T00:21:48.505Z",
+      "project": "HENGSHUCREDIT",
+      "rule": "CREDIT_ADMISSION",
+      "images": [
+        "project-usage-credit-offline-pass.png"
+      ]
     }
   }
 }

@@ -401,7 +401,9 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
       <p>仅在隔离演示库执行。先确认 server 就绪、平台 SFTP 指纹正确、ClamD 病毒库已加载。首次构建模拟供应商需获取基础镜像和 OpenSSH 软件包。</p>
       <pre id="creditImport"></pre>
       <p>导入器创建 HENGSHUCREDIT 和 HENGSHU_SUPPLIER，并生成本次安装的凭据。保留凭据卷、主密钥和供应商服务。请勿手动执行 SQL。</p>
-      <p>在「规则测试 → 测试用例」搜索 CREDIT_ADMISSION，载入 EARLY 观察离线拒绝分支。完整取数请从衡枢真信项目的「鉴权」核对 CREDIT_HTTP，再按项目 API 文档提交 DEMO-PASS。执行日志和账单明细由实际调用产生。</p>
+      <p>首次导入后，在隔离演示环境重启 server 并等待各副本就绪，让服务预热新规则的本地制品。重启会短暂中断应用。</p>
+      <pre id="creditWarmup"></pre>
+      <p>在「规则测试 → 测试用例」搜索 CREDIT_ADMISSION，载入「衡枢 PASS · 正常授信与定价」，离线执行后应显示「校验通过」。验证实际调用时再用 CREDIT_HTTP 提交 DEMO-PASS。</p>
     </section>
     <footer>服务就绪后，通过控制台首次注册初始化管理员。已有环境请用获授权的账户登录。</footer>
     </div>
@@ -1491,6 +1493,7 @@ function refresh(save = true) {
     byId('composeYaml').textContent = plan.composeYaml
     byId('credit-step').hidden = !plan.creditImport
     byId('creditImport').textContent = plan.creditImport
+    byId('creditWarmup').textContent = plan.creditImport ? plan.monitor('restart', 'server')[0] : ''
     byId('upgrade').textContent = plan.upgrade
     byId('checks').textContent = plan.checks
     byId('file-reminder').textContent = unified
