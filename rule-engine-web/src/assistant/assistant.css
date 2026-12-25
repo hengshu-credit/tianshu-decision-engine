@@ -302,6 +302,14 @@
 .ts-ai-chat .ts-thread-nav.is-attention {
   opacity: 1;
 }
+.ts-ai-chat .ts-thread-nav.is-loading {
+  width: 40px;
+  height: 40px;
+  justify-content: center;
+  gap: 0;
+  padding: 3px;
+  border-radius: 50%;
+}
 .ts-ai-chat .ts-thread-loader {
   position: relative;
   width: 24px;
@@ -361,8 +369,13 @@
 .ts-ai-chat .ts-thread-jump.is-loading .ts-thread-jump-label {
   display: none;
 }
-.ts-ai-chat .ts-thread-jump.is-loading:is(:hover, :focus-visible) .ts-thread-jump-label {
-  display: inline;
+.ts-ai-chat .ts-thread-jump.is-loading {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 4px;
+  border-radius: 50%;
 }
 .ts-ai-chat .ts-thread-jump:disabled {
   cursor: default;
