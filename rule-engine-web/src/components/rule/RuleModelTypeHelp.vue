@@ -1,30 +1,33 @@
 <template>
-  <div class="model-type-help" aria-live="polite">
-    <details ref="chooser" class="scenario-chooser">
-      <summary ref="toggle">按业务场景选型</summary>
+  <help-popover class="model-type-help" label="按业务场景选型" placement="right" :width="396" v-slot="{ close }">
+    <div v-if="guide" class="current-model" aria-live="polite">
+      <strong>{{ labels[modelType] }}</strong>
+      <p>{{ guide.purpose }}</p>
+      <p>{{ guide.example }}</p>
+      <p>{{ checks[modelType] }}</p>
+    </div>
+    <p v-else>先选择业务场景。条件判断可从决策表开始，累计打分选评分卡，多步骤编排选决策流。</p>
+    <div class="scenario-chooser" role="group" aria-label="选择规则模型">
       <button
         v-for="(item, type) in guides"
         :key="type"
         type="button"
         :disabled="disabled"
         :aria-pressed="type === modelType"
-        @click="choose(type)"
+        @click="choose(type, close)"
       >
         <span>{{ item.scenario }}</span>
         <strong>{{ labels[type] }}</strong>
+        <Check v-if="type === modelType" aria-hidden="true" />
       </button>
-    </details>
-    <template v-if="guide">
-      <strong>{{ guide.purpose }}</strong>
-      <p>{{ guide.example }}</p>
-      <p>{{ checks[modelType] }}</p>
-    </template>
-    <p v-else>先按业务目标选择类型：条件判断可从决策表开始；累计打分选评分卡；多步骤编排选决策流。</p>
-    <span>创建后继续配置条件和结果，保存后可按需测试，通过校验和审批后再发布。</span>
-  </div>
+    </div>
+    <p class="scenario-publish">创建后继续配置条件和结果，保存后可按需测试，通过校验和审批后再发布。</p>
+  </help-popover>
 </template>
 
 <script>
+import { Check } from '@element-plus/icons-vue'
+import HelpPopover from '@/components/common/HelpPopover.vue'
 import { RULE_MODEL_LABELS } from '@/utils/ruleCallConfig'
 
 const GUIDES = {
@@ -53,14 +56,15 @@ const CHECKS = {
 
 export default {
   name: 'RuleModelTypeHelp',
+  components: { Check, HelpPopover },
   props: { modelType: { type: String, default: '' }, disabled: Boolean },
   emits: ['update:modelType'],
   data() { return { guides: GUIDES, labels: RULE_MODEL_LABELS, checks: CHECKS } },
   methods: {
-    choose(type) {
+    choose(type, close) {
+      if (this.disabled) return
       this.$emit('update:modelType', type)
-      this.$refs.chooser.open = false
-      this.$refs.toggle.focus()
+      close()
     },
   },
   computed: {
@@ -70,42 +74,43 @@ export default {
 </script>
 
 <style scoped>
-.model-type-help {
-  width: 100%;
-  margin-top: 8px;
-  padding: 12px;
-  box-sizing: border-box;
-  border-radius: 4px;
-  background: var(--tianshu-bg-soft);
-  color: var(--tianshu-text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
+:global(.configuration-form .el-select:has(+ .model-type-help)) {
+  flex: 1 1 140px;
+  min-width: 0;
 }
-.model-type-help strong { color: var(--tianshu-text-primary); font-weight: 600; }
-.model-type-help p { margin: 4px 0 8px; }
-.model-type-help > span { color: var(--tianshu-text-tertiary); }
-.scenario-chooser { margin-bottom: 6px; }
-.scenario-chooser summary { cursor: pointer; color: var(--el-color-primary); font-weight: 600; }
+.model-type-help { margin-inline-start: 8px; }
+.current-model { font-size: 12px; line-height: 1.6; }
+.current-model strong { color: var(--tianshu-text-primary); font-size: 15px; }
+.current-model p { margin: 4px 0 0; }
+.scenario-chooser {
+  display: grid;
+  gap: 2px;
+  margin-block: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tianshu-border-subtle);
+}
 .scenario-chooser button {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  width: 100%;
-  padding: 6px;
-  border: 1px solid transparent;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 14px;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 0;
   border-radius: 4px;
+  color: var(--tianshu-text-secondary);
   background: transparent;
-  color: var(--tianshu-text-primary);
-  font: inherit;
+  line-height: 1.5;
+  font-family: inherit;
+  font-size: 13px;
+  text-align: start;
   cursor: pointer;
-  text-align: left;
 }
-.scenario-chooser button:hover,
-.scenario-chooser button[aria-pressed="true"] {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-}
+.scenario-chooser strong { color: var(--tianshu-text-primary); font-weight: 600; }
+.scenario-chooser svg { width: 14px; }
+.scenario-chooser button:enabled:hover { background: var(--tianshu-primary-soft-hover-bg); }
+.scenario-chooser button:focus-visible { outline: 2px solid var(--tianshu-primary-text); }
+.scenario-chooser button[aria-pressed="true"] { color: var(--tianshu-primary-text); background: var(--tianshu-bg-active); }
+.scenario-chooser button[aria-pressed="true"] strong { color: inherit; }
+.scenario-chooser button:disabled { cursor: not-allowed; opacity: .65; }
+.scenario-publish { margin: 0; font-size: 12px; color: var(--tianshu-text-secondary); }
 </style>

@@ -1,8 +1,8 @@
 <template>
   <div class="uiue-list-page management-list-page">
     <!-- 提示信息 -->
-    <dismissible-guidance guide-id="model.intro" label="模型管理提示">
-      <el-icon><el-icon-info /></el-icon> 支持导入 PMML、ONNX 和 Python 模型包。上传后可在详情页配置输入输出并执行测试。
+    <dismissible-guidance guide-id="model.intro" label="模型管理提示" popup>
+      支持导入 PMML、ONNX 和 Python 模型包。上传后可在详情页配置输入输出并执行测试。
     </dismissible-guidance>
 
     <el-tabs class="management-table-region" v-model="activeTab">
@@ -868,7 +868,6 @@ import { markRaw } from 'vue'
 import {
   DocumentAdd,
   FolderOpened,
-  InfoFilled as ElIconInfo,
   Upload as ElIconUpload2,
 } from '@element-plus/icons-vue'
 import * as api from '@/api/model'
@@ -1116,7 +1115,6 @@ export default {
     ProjectFilterSelect,
     ModelImpactDialog,
     DocumentAdd,
-    ElIconInfo,
   },
   name: 'ModelList',
   watch: {

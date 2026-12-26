@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page management-list-page sftp-page">
-    <dismissible-guidance v-if="!showFiles" guide-id="sftp.intro" label="SFTP 数据源提示" heading="SFTP 数据源配置">
+    <dismissible-guidance v-if="!showFiles" guide-id="sftp.intro" label="SFTP 数据源提示" heading="SFTP 数据源配置" popup>
       内置 SFTP 用于项目进件文件、素材和模型上传。外部数据源使用可复用的连接池。规则执行时的 SFTP 文件读取会沿用当前规则 trace_id，并在查询日志中保留远端文件地址。
     </dismissible-guidance>
 

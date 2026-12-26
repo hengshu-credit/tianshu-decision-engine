@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page account-profile-page">
-    <dismissible-guidance tag="p" guide-id="profile.intro" label="个人设置说明">管理个人资料和控制台登录密码。</dismissible-guidance>
+    <dismissible-guidance tag="p" guide-id="profile.intro" label="个人设置说明" popup>管理个人资料和控制台登录密码。</dismissible-guidance>
 
     <section class="profile-grid">
       <div class="content-card">

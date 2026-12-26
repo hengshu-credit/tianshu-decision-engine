@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page account-page management-list-page">
-    <dismissible-guidance tag="p" guide-id="accounts.intro" label="账户管理说明">通过角色批量授权，并可对单个账户设置额外允许或明确拒绝。</dismissible-guidance>
+    <dismissible-guidance tag="p" guide-id="accounts.intro" label="账户管理说明" popup>通过角色批量授权，并可对单个账户设置额外允许或明确拒绝。</dismissible-guidance>
 
     <section class="content-card management-table-region">
       <el-tabs class="management-table-region" v-model="activeTab">

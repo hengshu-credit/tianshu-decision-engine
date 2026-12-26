@@ -192,6 +192,48 @@ test('变量管理四类业务页签的数据、复制、按钮和弹框均可�
   assertClean()
 })
 
+test('变量批量导入悬停预览格式，填入示例后保护手工编辑的 JSON', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const { assertClean } = await installDistRoutes(page, {
+    origin, liveStatic: !!process.env.E2E_DEV_BASE_URL, apiData: createManagementApiData()
+  })
+  await page.goto(origin + '/#/variable')
+  await page.getByRole('button', { name: '批量导入' }).click()
+  await page.getByRole('menuitem', { name: '导入 JSON 输入变量' }).click()
+  const dialog = page.getByRole('dialog', { name: '导入 JSON 输入变量', exact: true })
+  const trigger = dialog.getByRole('button', { name: '格式说明与示例', exact: true })
+  const panel = dialog.locator('.help-popover__panel[role="dialog"]')
+  const useExample = panel.getByRole('button', { name: '填入示例', exact: true })
+  const editor = dialog.locator('.monaco-editor .view-lines')
+  await editor.click()
+  await expect(panel).toBeHidden()
+  const top = (await editor.boundingBox()).y
+  await trigger.hover()
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('pre')).toContainText('"Applicant_ID": "A001"')
+  expect(Math.abs((await editor.boundingBox()).y - top)).toBeLessThanOrEqual(1)
+  await useExample.click()
+  await expect(panel).toBeHidden()
+  await expect(editor).toContainText('Applicant_ID')
+
+  const custom = '{"CustomerID":"C002"}'
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ControlOrMeta+Shift+End')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.insertText(custom)
+  await expect(editor).toHaveText(custom)
+  await trigger.hover()
+  await expect(useExample).toBeVisible()
+  await expect(useExample).toBeDisabled()
+  await expect(panel).toContainText('不覆盖当前输入')
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(dialog).toBeVisible()
+  await expect(editor).toHaveText(custom)
+  assertClean()
+})
+
 test('变量新建和编辑弹窗的高级设置居中且数字输入框无加减控件', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   const apiData = createManagementApiData()

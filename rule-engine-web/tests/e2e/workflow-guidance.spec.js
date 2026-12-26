@@ -36,6 +36,55 @@ test('分别关闭页面提示和引导，刷新后保留并可在个人设置�
   harness.assertClean()
 })
 
+for (const [route, label, excerpt] of [
+  ['database', '数据库管理提示', '可复用的数据库连接'],
+  ['datasource', '外数管理提示', '入参与响应映射'],
+  ['list', '名单管理提示', '名单类型仅用于标识和筛选'],
+  ['sftp', 'SFTP 数据源提示', '外部数据源使用可复用的连接池'],
+  ['billing', '账单管理提示', '客户账单与历史计费'],
+]) {
+  test(`${label}悬停与键盘均可查看，浮层不挤动筛选栏`, async ({ page }) => {
+    const data = createOperationsApiData()
+    data.set('/api/rule/sftp/list', { records: [], total: 0 })
+    const harness = await prepare(page, data)
+    await page.goto(`${origin}/#/${route}`)
+    const note = page.getByRole('note', { name: label, exact: true })
+    const trigger = note.locator('.help-popover__trigger')
+    const panel = note.locator('.help-popover__panel[role="dialog"]')
+    const close = note.getByRole('button', { name: '关闭' + label, exact: true })
+    const toolbar = page.locator('.uiue-filter-toolbar:visible').first()
+    await expect(trigger).toHaveAccessibleName('展开' + label)
+    await expect(note.locator('.guidance-body')).toBeHidden()
+    await expect(toolbar).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const before = await toolbar.boundingBox()
+    await page.clock.install()
+    await trigger.locator('.guidance-heading').hover()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    await expect(panel).toBeInViewport({ ratio: 1 })
+    await expect(panel.locator('.guidance-body')).toContainText(excerpt)
+    await panel.hover()
+    // 越过鼠标离开触发器的关闭延迟，确认正文仍能阅读和选择。
+    await page.clock.runFor(500)
+    await expect(panel).toBeVisible()
+    expect(await toolbar.boundingBox()).toEqual(before)
+    await page.mouse.move(1, 1)
+    await expect(panel).toBeHidden()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    await close.focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(trigger).toBeFocused()
+    await expect(panel).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+    await expect(trigger).toBeFocused()
+    await expect(close).toBeVisible()
+    expect(await toolbar.boundingBox()).toEqual(before)
+    harness.assertClean()
+  })
+}
+
 test('数据库每条提示独立关闭、随主题变色，窄屏自动换行', async ({ page }, testInfo) => {
   const harness = await prepare(page, createManagementApiData())
   await page.setViewportSize({ width: 1600, height: 980 })
@@ -44,6 +93,25 @@ test('数据库每条提示独立关闭、随主题变色，窄屏自动换行',
   const group = page.getByRole('region', { name: '数据库引导' })
   const cards = group.getByRole('listitem')
   await expect(cards).toHaveCount(3)
+  async function inspectHelpPanels() {
+    const first = cards.first().locator('.help-popover__trigger')
+    const second = cards.nth(1).locator('.help-popover__trigger')
+    await first.hover()
+    await expect(cards.first().getByRole('dialog')).toContainText('使用只读账号')
+    await second.hover()
+    const panel = cards.nth(1).getByRole('dialog')
+    await expect(panel).toContainText('验证 SELECT SQL 和参数')
+    await expect(first).toHaveAttribute('aria-expanded', 'false')
+    await expect(group.getByRole('dialog')).toHaveCount(1)
+    const colors = await panel.evaluate(el => ({
+      fill: getComputedStyle(el).backgroundColor,
+      text: getComputedStyle(el.querySelector('.guidance-body')).color,
+    }))
+    await page.mouse.move(1, 1)
+    await expect(panel).toBeHidden()
+    return colors
+  }
+  const light = await inspectHelpPanels()
   const border = () => cards.first().evaluate(el => getComputedStyle(el).borderTopColor)
   const originalBorder = await border()
   await page.getByRole('button', { name: '本地用户的账户菜单' }).click()
@@ -56,6 +124,9 @@ test('数据库每条提示独立关闭、随主题变色，窄屏自动换行',
   await expect(drawer).toBeHidden()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(intro).toHaveCSS('border-top-color', await border())
+  const dark = await inspectHelpPanels()
+  expect(dark.fill).not.toBe(light.fill)
+  expect(dark.text).not.toBe(light.text)
   await group.screenshot({ path: testInfo.outputPath('database-guidance-dark.png') })
 
   async function checkCardLayout() {

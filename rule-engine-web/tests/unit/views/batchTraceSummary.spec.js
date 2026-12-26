@@ -107,6 +107,19 @@ test('有执行但无可分析路径时保留概览和缺口', () => {
   } finally { panel.unmount() }
 })
 
+test('追踪缺口和解析不完整警告独立于统计口径帮助展示', async () => {
+  const panel = render([])
+  try {
+    expect(panel.get('.trace-guidance').text()).toContain('无追踪 1 · 截断 1')
+    expect(panel.get('.trace-guidance').text()).not.toContain('根执行按笔去重')
+    const summary = { ...makeSummary([]), coverage: { ready: 10, noTrace: 0, truncated: 0, invalid: 0, pending: 0 } }
+    await panel.setProps({ summary: { ...summary, incomplete: true } })
+    expect(panel.get('.trace-guidance .failed').text()).toContain('部分路径未能完整解析')
+    await panel.setProps({ summary })
+    expect(panel.find('.trace-guidance').exists()).toBe(false)
+  } finally { panel.unmount() }
+})
+
 test('复杂评分卡按组与维度合并档位，平均贡献只计一次，样本不一致时不拼公式', async () => {
   const field = { kind: 'REFERENCE', refType: 'VARIABLE', refId: 14, label: '收入', code: 'income', valueType: 'INTEGER' }
   const bands = [5000, 3000].map((threshold, i) => node('band' + i, 'band', '档位 ' + i, {

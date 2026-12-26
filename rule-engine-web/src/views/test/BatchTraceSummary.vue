@@ -3,7 +3,12 @@
     <div class="trace-toolbar">
       <div class="trace-scope"><slot name="scope"><b>批量执行追踪树</b></slot></div>
       <div class="trace-actions">
-        <button type="button" :aria-expanded="showHelp" @click="showHelp = !showHelp"><QuestionFilled />统计口径</button>
+        <help-popover label="统计口径" :width="380">
+          根执行按笔去重，子规则的重复调用逐次计数。不同路径涉及的笔数可能重叠。<br />
+          命中率只计算已明确判定的记录，跳过和未记录均不计入分母。横线表示数据缺失或没有可用分母。<br />
+          导出包含所有路径，不受树中搜索和折叠影响。
+          <template v-if="!gaps && !summary.incomplete"><br />{{ coverageText }}</template>
+        </help-popover>
         <button v-if="roots.length" type="button" @click="downloadSummary(index)"><Download />导出统计</button>
       </div>
     </div>
@@ -14,10 +19,9 @@
         <small :class="{ failed: card.alert }">{{ card.note }}</small>
       </div>
     </div>
-    <div v-if="showHelp || gaps || summary.incomplete" class="trace-guidance">
-      <span>无追踪 {{ fmt(coverage.noTrace) }} · 截断 {{ fmt(coverage.truncated) }} · 解析失败 {{ fmt(coverage.invalid) }} · 待提取 {{ fmt(coverage.pending) }}</span>
+    <div v-if="gaps || summary.incomplete" class="trace-guidance">
+      <span>{{ coverageText }}</span>
       <span v-if="summary.incomplete" class="failed">部分路径未能完整解析，请以已记录的节点为准。</span>
-      <p v-if="showHelp">根执行按笔去重，子规则的重复调用逐次计数。不同路径涉及的笔数可能重叠。命中率只计算已明确判定的记录，跳过和未记录均不计入分母。横线表示数据缺失或没有可用分母。导出包含所有路径，不受树中搜索和折叠影响。</p>
     </div>
     <div v-if="current" class="trace-split">
       <aside class="trace-nav">
@@ -102,7 +106,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { Aim, ArrowRight, CircleCheck, Cpu, DataAnalysis, Document, Download, FolderOpened, Grid, Guide, Histogram,
-  Operation, QuestionFilled, Search, SetUp, Share, Tickets, Timer, View, Warning } from '@element-plus/icons-vue'
+  Operation, Search, SetUp, Share, Tickets, Timer, View, Warning } from '@element-plus/icons-vue'
+import HelpPopover from '@/components/common/HelpPopover.vue'
 import { description, downloadSummary, fmt, isCall, label, ms, rate, revision, treeCount, typeName } from './trace/format'
 import TraceReport from './trace/TraceReport.vue'
 import TraceActivity from './trace/TraceActivity.vue'
@@ -112,6 +117,10 @@ const props = defineProps({ summary: { type: Object, required: true }, logView: 
 const emit = defineEmits(['detail'])
 const root = computed(() => props.summary.root || {})
 const coverage = computed(() => props.summary.coverage || {})
+const coverageText = computed(() => {
+  const c = coverage.value
+  return `无追踪 ${fmt(c.noTrace)} · 截断 ${fmt(c.truncated)} · 解析失败 ${fmt(c.invalid)} · 待提取 ${fmt(c.pending)}`
+})
 const gaps = computed(() => ['noTrace','truncated','invalid','pending'].some(key => coverage.value[key] > 0))
 const roots = computed(() => props.summary.rootPaths || [])
 const icons = { FLOW: Share, TREE: Share, RULE_SET: Tickets, TABLE: Grid, CROSS: Grid, CROSS_ADV: Grid,
@@ -121,7 +130,6 @@ const icons = { FLOW: Share, TREE: Share, RULE_SET: Tickets, TABLE: Grid, CROSS:
 const tone = n => n.kind === 'rule' || n.kind === 'module' ? 'purple'
   : ['gate', 'unknown'].includes(n.kind) ? 'orange' : n.evaluated != null || n.kind === 'group' ? 'green' : 'blue'
 const section = ref('节点汇总')
-const showHelp = ref(false)
 const cards = computed(() => {
   const r = root.value, c = coverage.value
   const known = r.success == null || r.failed == null ? null : r.success + r.failed

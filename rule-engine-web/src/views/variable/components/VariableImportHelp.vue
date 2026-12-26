@@ -1,17 +1,22 @@
 <template>
   <div class="variable-import-help">
-    <p>导入会生成审批草稿，完成审批后才会在列表中生效。同范围、同编码的资源按更新处理，数据对象中未出现在本次输入的旧字段会保留。</p>
-    <details>
-      <summary>格式说明与示例</summary>
-      <p>{{ help.description }}</p>
-      <pre>{{ help.sample }}</pre>
-      <el-button size="small" :disabled="disabled" @click="$emit('use-example', help.sample)">填入示例</el-button>
-      <span v-if="disabled">已填写内容时仅展示示例，不覆盖当前输入。</span>
-    </details>
+    <p>导入生成审批草稿，审批通过后生效。同范围、同编码的资源按更新处理，数据对象保留本次未提供的旧字段。</p>
+    <help-popover label="格式说明与示例" :width="460" v-slot="{ close }">
+      <div class="import-example">
+        <p>{{ help.description }}</p>
+        <pre>{{ help.sample }}</pre>
+        <div class="import-example-actions">
+          <el-button size="small" :disabled="disabled" @click="useExample(close)">填入示例</el-button>
+          <span v-if="disabled">已填写内容时仅展示示例，不覆盖当前输入。</span>
+        </div>
+      </div>
+    </help-popover>
   </div>
 </template>
 
 <script>
+import HelpPopover from '@/components/common/HelpPopover.vue'
+
 const IMPORT_HELP = {
   'json-variable': {
     description: '每个顶层键生成一个输入变量，值用于推断类型并保存为固定示例。同编码的已有输入变量可更新，其他来源的变量会报告冲突。',
@@ -41,6 +46,7 @@ const IMPORT_HELP = {
 
 export default {
   name: 'VariableImportHelp',
+  components: { HelpPopover },
   props: {
     mode: { type: String, required: true },
     disabled: { type: Boolean, default: false },
@@ -49,13 +55,45 @@ export default {
   computed: {
     help() { return IMPORT_HELP[this.mode] },
   },
+  methods: {
+    useExample(close) {
+      if (this.disabled) return
+      this.$emit('use-example', this.help.sample)
+      close()
+    },
+  },
 }
 </script>
 
 <style scoped>
-.variable-import-help { margin-bottom: 16px; padding: 12px; border-radius: 4px; background: var(--tianshu-bg-soft); font-size: 12px; line-height: 1.6; }
-.variable-import-help p { margin: 0 0 8px; color: var(--tianshu-text-secondary); }
-.variable-import-help summary { cursor: pointer; color: var(--el-color-primary); }
-.variable-import-help pre { max-height: 180px; overflow: auto; padding: 12px; border: 1px solid var(--tianshu-border-subtle); border-radius: 4px; background: var(--tianshu-bg-surface); }
-.variable-import-help span { margin-left: 8px; color: var(--tianshu-text-tertiary); }
+.variable-import-help,
+.import-example-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--tianshu-text-secondary);
+}
+.variable-import-help {
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: var(--tianshu-bg-soft);
+  border-radius: 4px;
+}
+.variable-import-help > p { flex: 1 1 320px; margin: 0; }
+.import-example p { margin: 0; }
+.import-example pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 4px;
+  background: var(--tianshu-bg-soft);
+  color: var(--tianshu-text-primary);
+  font-size: 12px;
+  line-height: 1.6;
+}
 </style>

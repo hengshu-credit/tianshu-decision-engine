@@ -28,7 +28,7 @@
       </el-tab-pane>
       <el-tab-pane label="项目规则" name="rules" class="management-table-region">
 
-    <dismissible-guidance guide-id="project.rules" label="项目规则说明">管理项目自有规则以及当前项目引用的全局规则。</dismissible-guidance>
+    <dismissible-guidance guide-id="project.rules" label="项目规则说明" popup>管理项目自有规则以及当前项目引用的全局规则。</dismissible-guidance>
 
     <!-- 筛选条件 -->
     <div class="uiue-search-container uiue-filter-toolbar">

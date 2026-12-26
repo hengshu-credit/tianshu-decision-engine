@@ -742,7 +742,7 @@
         />
 
         <template v-if="genericOnnxInputs.length">
-          <dismissible-guidance guide-id="model.onnx-inputs" label="ONNX 入参说明">
+          <dismissible-guidance guide-id="model.onnx-inputs" label="ONNX 入参说明" popup>
             通用 ONNX：按以下节点类型和维度填写参数，动态维度可使用实际批次数；数组各行长度必须一致。
           </dismissible-guidance>
           <el-table :data="genericOnnxInputs" size="small" border style="margin: 12px 0">

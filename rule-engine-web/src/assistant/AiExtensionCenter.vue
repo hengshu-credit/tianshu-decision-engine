@@ -45,10 +45,7 @@
             <strong>{{ item.name }}</strong
             ><small>内置 · v1.0</small>
             <p>{{ item.description }}</p>
-            <details v-if="item.guide">
-              <summary>执行边界与用法</summary>
-              <p>{{ item.guide }}</p>
-            </details>
+            <help-popover v-if="item.guide" label="执行边界与用法" :width="380">{{ item.guide }}</help-popover>
           </div>
           <input
             type="checkbox"
@@ -336,6 +333,7 @@
 </template>
 <script setup>
 import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+import HelpPopover from '@/components/common/HelpPopover.vue'
 import { saveExtension, toggleExtension, removeExtension } from '@/api/assistant'
 import { assistant, refreshLibrary } from './session'
 import { groupModels, effortLabel, effortLevels, matchingModels } from './modelOptions.mjs'

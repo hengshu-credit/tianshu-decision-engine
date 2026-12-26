@@ -1,7 +1,6 @@
 <template>
   <div class="uiue-list-page management-list-page">
-    <dismissible-guidance guide-id="function.intro" label="函数管理提示">
-      <el-icon><el-icon-info /></el-icon>
+    <dismissible-guidance guide-id="function.intro" label="函数管理提示" popup>
       自定义函数可在规则设计器的函数选择器中使用，无需手写调用表达式。支持脚本、Java 类或 Spring Bean 实现。
     </dismissible-guidance>
 
@@ -493,7 +492,6 @@ import configurationDialogsMixin from '@/mixins/configurationDialogsMixin'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { markRaw } from 'vue'
 import {
-  InfoFilled as ElIconInfo,
   Plus as ElIconPlus,
   Delete as ElIconDelete,
 } from '@element-plus/icons-vue'
@@ -618,7 +616,6 @@ export default {
     MonacoEditor,
     RemoteFilterSelect,
     ProjectFilterSelect,
-    ElIconInfo,
   },
   name: 'FunctionList',
   computed: {

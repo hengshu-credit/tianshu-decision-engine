@@ -732,7 +732,7 @@
               >
             </div>
           </div>
-          <dismissible-guidance guide-id="rule.contract" label="契约发布说明">
+          <dismissible-guidance guide-id="rule.contract" label="契约发布说明" popup>
             契约随规则版本发布；保存只更新草稿，发布后下游才会使用新配置。正常和异常共用同一个平台外层结构，只有 data 节点内容不同。
           </dismissible-guidance>
 

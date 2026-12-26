@@ -1,7 +1,7 @@
 <template>
   <div class="uiue-list-page management-list-page">
-    <dismissible-guidance v-if="activeTab !== 'objects' && activeTab !== 'mock'" class="variable-intro" guide-id="variable.intro" label="变量管理提示">
-      <el-icon><el-icon-info /></el-icon> 变量在规则设计时使用，<router-link
+    <dismissible-guidance v-if="activeTab !== 'objects' && activeTab !== 'mock'" class="variable-intro" guide-id="variable.intro" label="变量管理提示" popup>
+      变量在规则设计时使用，<router-link
         to="/test"
         >规则测试</router-link
       >中可加载项目变量作为入参。支持从 Java 实体类、JSON、建表 DDL 批量导入。

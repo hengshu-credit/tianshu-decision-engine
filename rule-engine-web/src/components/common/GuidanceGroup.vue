@@ -8,6 +8,7 @@
         tag="li"
         :guide-id="itemId(item)"
         :label="item.label"
+        :popup="!$slots.default"
         :heading="$slots.default ? '' : item.label"
       >
         <slot :item="item" :index="index">{{ item.detail }}</slot>
@@ -48,10 +49,6 @@ const visible = computed(() => !isGuidanceHidden(props.guideId) &&
 .guidance-group__items > li {
   margin: 0;
   align-items: start;
-}
-.guidance-group__items :deep(.with-heading) {
-  display: grid;
-  gap: 4px;
 }
 @media (max-width: 768px) {
   .management-list-page > .guidance-group { margin-bottom: 8px; }

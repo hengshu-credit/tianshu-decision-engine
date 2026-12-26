@@ -353,7 +353,7 @@
         </div>
       </div>
 
-      <dismissible-guidance guide-id="log.rule-set" label="规则集统计说明">
+      <dismissible-guidance guide-id="log.rule-set" label="规则集统计说明" popup>
         统计范围仅包含规则集；串行规则集中未执行、禁用及首条命中后跳过的规则不计入执行次数。
       </dismissible-guidance>
       <el-alert v-if="ruleSetCoverageHint(ruleSetStats.coverage)"

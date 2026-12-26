@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page database-page management-list-page">
-    <dismissible-guidance guide-id="database.intro" label="数据库管理提示" heading="数据库管理">
+    <dismissible-guidance guide-id="database.intro" label="数据库管理提示" heading="数据库管理" popup>
       统一维护可复用的数据库连接，在变量管理中选择“数据库查询”来获取业务数据。
     </dismissible-guidance>
     <guidance-group guide-id="database.steps" label="数据库引导" :items="databaseGuideCards" />

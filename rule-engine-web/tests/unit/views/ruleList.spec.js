@@ -591,7 +591,8 @@ test('规则加载失败和无匹配结果可区分，重试保留筛选条件',
 
 test('按业务场景选择九类模型时使用设计器对应类型，并同步展示测试建议', async () => {
   const wrapper = mount(RuleModelTypeHelp, { props: { modelType: 'TABLE' } })
-  const choices = wrapper.findAll('button')
+  expect(wrapper.get('button[aria-haspopup=dialog]').text()).toBe('按业务场景选型')
+  const choices = wrapper.findAll('.scenario-chooser button')
   expect(choices).toHaveLength(9)
   const selected = []
   for (const choice of choices) {

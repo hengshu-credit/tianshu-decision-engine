@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page datasource-page management-list-page">
-    <dismissible-guidance guide-id="datasource.intro" label="外数管理提示" heading="外数管理">
+    <dismissible-guidance guide-id="datasource.intro" label="外数管理提示" heading="外数管理" popup>
       集中配置第三方 API、鉴权流程、入参与响应映射、同步/异步调用、超时和重试策略，供接口变量使用。
     </dismissible-guidance>
     <guidance-group guide-id="datasource.steps" label="外数引导" :items="apiGuideTemplates" />

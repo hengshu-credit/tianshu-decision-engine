@@ -1,13 +1,11 @@
 <template>
-  <component :is="tag" v-if="visible" class="dismissible-guidance" :role="tag === 'li' ? undefined : 'note'" :aria-label="label">
-    <component :is="tag === 'p' ? 'span' : 'div'" class="guidance-content" :class="{ 'with-heading': heading }">
-      <strong v-if="heading" class="guidance-heading">
-        {{ heading }}
-        <button type="button" class="guidance-toggle" :aria-label="(expanded ? '收起' : '展开') + label"
-          :aria-expanded="expanded" @click="expanded = !expanded">
-          <ArrowDown aria-hidden="true" />
-        </button>
-      </strong>
+  <component :is="tag" v-if="visible" class="dismissible-guidance" :class="{ 'is-help': popup }" :role="tag === 'li' ? undefined : 'note'" :aria-label="label">
+    <help-popover v-if="popup" class="guidance-content" :label="heading || label" :action-label="label">
+      <template #trigger><strong class="guidance-heading">{{ heading || label }}</strong></template>
+      <span class="guidance-body"><slot /></span>
+    </help-popover>
+    <component v-else :is="tag === 'p' ? 'span' : 'div'" class="guidance-content" :class="{ 'with-heading': heading }">
+      <strong v-if="heading" class="guidance-heading">{{ heading }}</strong>
       <component :is="tag === 'p' ? 'span' : 'div'" class="guidance-body"><slot /></component>
     </component>
     <button type="button" class="guidance-close" :aria-label="closeLabel" :title="closeLabel" @click="close">
@@ -18,10 +16,12 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { ArrowDown, Close } from '@element-plus/icons-vue'
+import { Close } from '@element-plus/icons-vue'
+import HelpPopover from './HelpPopover.vue'
 import { hideGuidance, isGuidanceHidden } from '@/utils/pageGuidance'
 
 const props = defineProps({
+  popup: Boolean,
   tag: { type: String, default: 'div' },
   guideId: { type: String, default: '' },
   label: { type: String, required: true },
@@ -29,7 +29,6 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 const closed = ref(false)
-const expanded = ref(false)
 const visible = computed(() => props.guideId ? !isGuidanceHidden(props.guideId) : !closed.value)
 function close() {
   if (props.guideId) hideGuidance(props.guideId)
@@ -75,39 +74,22 @@ const closeLabel = computed(() => '关闭' + props.label)
   color: var(--tianshu-info-text);
   font-weight: 600;
 }
-.guidance-toggle { display: none; }
-
-/* 手机列表中可临时展开说明，只有右侧关闭按钮才会保存偏好。 */
+.dismissible-guidance.is-help {
+  padding: 4px 6px 4px 8px;
+  gap: 6px;
+  align-items: center;
+}
+.dismissible-guidance.is-help:not(li) {
+  width: fit-content;
+  max-width: 100%;
+}
+.is-help .guidance-content :deep(.help-popover__trigger) {
+  width: 100%;
+  color: var(--tianshu-info-text);
+}
 @media (max-width: 768px) {
   .management-list-page > .dismissible-guidance { margin-bottom: 8px; }
-  .management-list-page > .dismissible-guidance:has(.guidance-heading),
-  .management-list-page > .guidance-group .dismissible-guidance {
-    padding-block: 2px;
-    padding-inline: 10px 4px;
-  }
-  .management-list-page .guidance-heading {
-    position: relative;
-    display: flex;
-    align-items: center;
-    min-height: 36px;
-    padding-right: 28px;
-    flex-basis: 100%;
-  }
-  .management-list-page .guidance-toggle {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    padding: 0 4px;
-    border: 0;
-    color: inherit;
-    background: transparent;
-    cursor: pointer;
-  }
-  .guidance-toggle svg { width: 16px; height: 16px; }
-  .guidance-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-  .management-list-page .guidance-heading:has([aria-expanded="false"]) + .guidance-body { display: none; }
+  .management-list-page .dismissible-guidance.is-help { padding-block: 2px; }
 }
 .guidance-close {
   align-self: start;

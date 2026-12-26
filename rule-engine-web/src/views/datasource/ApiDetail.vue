@@ -393,7 +393,7 @@
           name="scripts"
         >
           <div class="tab-section">
-            <dismissible-guidance guide-id="api.mapping" label="脚本与映射说明">
+            <dismissible-guidance guide-id="api.mapping" label="脚本与映射说明" popup>
               简单字段继续使用映射；仅把动态时间、签名、加解密和响应解包写入脚本。请求预览不会访问任何外部地址。
             </dismissible-guidance>
             <div class="section-toolbar script-variable-toolbar">
@@ -894,7 +894,7 @@
           name="payloadCapture"
         >
           <div class="tab-section payload-capture-section" data-testid="payload-capture-tab">
-            <dismissible-guidance guide-id="api.payload-capture" label="报文留存说明">
+            <dismissible-guidance guide-id="api.payload-capture" label="报文留存说明" popup>
               只影响调用日志留存和提供给外部分析系统的副本，不改变实时规则结果。
               复杂脚本如需留存中间明文，请在脚本中显式设置
               <code>state.logRequestBody</code> 或

@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page management-list-page sftp-log-page">
-    <dismissible-guidance guide-id="sftp-log.intro" label="SFTP 查询日志提示" heading="SFTP 查询日志">
+    <dismissible-guidance guide-id="sftp-log.intro" label="SFTP 查询日志提示" heading="SFTP 查询日志" popup>
       记录变量或规则触发的 SFTP 文件读取、远端地址和 trace_id。预览会重新从对应数据源读取文件，页面不会保存文件副本。
     </dismissible-guidance>
     <sftp-tabs active="logs" />

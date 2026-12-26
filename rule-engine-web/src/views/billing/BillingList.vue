@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page billing-page management-list-page">
-    <dismissible-guidance guide-id="billing.intro" label="账单管理提示" heading="账单管理">
+    <dismissible-guidance guide-id="billing.intro" label="账单管理提示" heading="账单管理" popup>
       维护客户定价、调用权限与预充值。计费明细和汇总可切换客户账单与历史计费、供应商成本。
     </dismissible-guidance>
 

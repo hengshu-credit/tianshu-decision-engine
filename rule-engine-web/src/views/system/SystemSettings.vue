@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page system-settings-page" :aria-busy="loading || tabLoading">
-    <dismissible-guidance guide-id="system.intro" label="系统设置说明">
+    <dismissible-guidance guide-id="system.intro" label="系统设置说明" popup>
       此处为全局配置，统一管理系统品牌、通知邮箱、账户访问与对外结果码。
     </dismissible-guidance>
     <el-alert v-if="tabError" :title="tabError" type="error" :closable="false" show-icon><el-button @click="refreshTab()">重新加载</el-button></el-alert>
@@ -74,7 +74,7 @@
       </el-tab-pane>
       <el-tab-pane lazy label="对外结果码" name="codes">
         <template v-if="form.codes">
-          <dismissible-guidance guide-id="system.result-codes" label="对外结果码说明">
+          <dismissible-guidance guide-id="system.result-codes" label="对外结果码说明" popup>
             一个对外 code 可对应多个系统码。只转换对外 code 和描述，内部成功/失败、HTTP 状态与重试语义保持不变。
           </dismissible-guidance>
           <div class="uiue-search-container uiue-filter-toolbar code-toolbar"><div class="code-filters"><el-input v-model="codeSearch" clearable placeholder="搜索系统码、对外 code 或描述" @input="codePage = 1" /><el-select popper-class="filter-select-options" v-model="codeGroup" clearable placeholder="全部分类" @change="codePage = 1"><el-option v-for="item in codeGroups" :key="item.value" :label="item.label" :title="item.label" :value="item.value" /></el-select></div><div class="code-actions"><span>启用对外映射</span><el-switch v-model="form.codes.enabled" :disabled="!writable" /></div></div>
