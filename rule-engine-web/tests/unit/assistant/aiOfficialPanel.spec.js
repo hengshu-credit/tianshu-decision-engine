@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AiOfficialPanel from '@/assistant/AiOfficialPanel.vue'
 
 const api = vi.hoisted(() => ({
@@ -57,7 +57,7 @@ describe('AiOfficialPanel', () => {
       ElMessageBox.confirm.mockRejectedValueOnce('cancel')
       request()
       await flushPromises()
-      expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringContaining('当前账户'), expect.stringContaining('DeepSeek Harness'),
+      expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringMatching(/当前账户.*运行中.*自动继续.*已暂停的任务保持暂停/), expect.stringContaining('DeepSeek Harness'),
         expect.objectContaining({ confirmButtonText: '确认重启', cancelButtonText: '取消' }))
       expect(api.restartAiNativePluginMarket).not.toHaveBeenCalled()
       expect(api.stopAiNativePluginMarket).not.toHaveBeenCalled()
@@ -86,11 +86,28 @@ describe('AiOfficialPanel', () => {
       expect(api.receiveNativeActions.mock.calls[0][1].aborted).toBe(true)
       expect(wrapper.find('iframe').exists()).toBe(false)
       expect(wrapper.get('[role=status]').text()).toContain('正在重启')
-      restarted.resolve({ data: { url: 'https://harness.example.test/?token=new', channel: 'new' } })
+      restarted.resolve({ data: { url: 'https://harness.example.test/?token=new', channel: 'new', resumed: 2, failed: 0 } })
       await vi.waitFor(() => expect(api.receiveNativeActions).toHaveBeenLastCalledWith('new', expect.any(AbortSignal)))
       expect(wrapper.get('iframe').element).not.toBe(frame)
       expect(wrapper.get('iframe').attributes('src')).toBe('https://harness.example.test/?token=new')
+      expect(ElMessage.success).toHaveBeenCalledWith('已重启，2 个任务已自动继续。')
       expect(api.aiNativePluginMarket).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('部分任务未确认恢复时仍连接新实例并提示核对，不自动重试', async () => {
+    const { wrapper, request } = await openRestartMenu()
+    api.restartAiNativePluginMarket.mockResolvedValueOnce({
+      data: { url: 'https://harness.example.test/restarted', channel: 'new', resumed: 1, failed: 1 },
+    })
+    try {
+      request()
+      await vi.waitFor(() => expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('1 个任务未能确认恢复状态')))
+      expect(ElMessage.success).not.toHaveBeenCalled()
+      expect(wrapper.get('iframe').attributes('src')).toBe('https://harness.example.test/restarted')
+      expect(api.restartAiNativePluginMarket).toHaveBeenCalledTimes(1)
     } finally {
       wrapper.unmount()
     }

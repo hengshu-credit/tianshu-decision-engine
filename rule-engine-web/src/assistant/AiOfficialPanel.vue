@@ -40,7 +40,7 @@
 
 <script setup>
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { assistant } from './session'
 import { clearQuote, pendingQuotes } from './nativeContext'
 import { engineFontFace } from '@/system/engineFont'
@@ -187,7 +187,7 @@ async function confirmRestart() {
   confirmingRestart = true
   try {
     await ElMessageBox.confirm(
-      '仅影响当前账户。正在进行的对话、终端和任务会中断，已保存的会话和插件配置会保留。',
+      '仅影响当前账户。运行中的会话任务将在重启后自动继续，已暂停的任务保持暂停。终端连接会断开，已保存的会话和插件配置会保留。',
       '重启 DeepSeek Harness？',
       { confirmButtonText: '确认重启', cancelButtonText: '取消', type: 'warning' },
     )
@@ -322,6 +322,10 @@ async function loadNative(restartChannel = '') {
     }
     nativeChannel = data.channel
     nativeUrl.value = data.url
+    if (restartChannel) {
+      if (data.failed > 0) ElMessage.warning(`已重启，有 ${data.failed} 个任务未能确认恢复状态，请在原会话中核对。`)
+      else if (data.resumed > 0) ElMessage.success(`已重启，${data.resumed} 个任务已自动继续。`)
+    }
   } catch (failure) {
     if (signal.aborted || owner !== assistant().key) return
     error.value = failure?.message || (restartChannel ? 'DeepSeek Harness 重启失败，请重试连接' : '官方 Harness Web 启动失败')

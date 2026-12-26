@@ -2,6 +2,7 @@ package com.hengshucredit.rule.server.ai;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -30,13 +31,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiFunction;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -56,22 +60,111 @@ public final class AiNativeMarket {
     private static final Pattern MODULES_STORE_DIR = Pattern.compile(
             "(?m)^(?:\"storeDir\"|storeDir)[ \\t]*:[ \\t]*(?:\"((?:\\\\.|[^\"\\\\])*)\"|'((?:''|[^'])*)'|([^\\r\\n#,]*?))[ \\t]*,?$");
 
-    public record Page(String url, String channel) {}
+    public record Page(String url, String channel, int resumed, int failed) {
+        public Page(String url, String channel) {
+            this(url, channel, 0, 0);
+        }
+    }
     private record ProcessResult(int exitCode, String output) {}
 
+    @FunctionalInterface
+    interface Launcher {
+        NativeProcess launch(long user, String origin, boolean restarting);
+    }
+
     static final class NativeProcess {
+        private static final String REPLY_PREFIX = "TIANSHU_RESTART ";
         final Process process;
         final String url;
         final String origin;
         final String bridgeToken;
-        final String channel = java.util.UUID.randomUUID().toString();
+        final String channel = UUID.randomUUID().toString();
         volatile long lastUsed = System.nanoTime();
+        private final Map<String, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
+        private final AtomicBoolean writing = new AtomicBoolean();
 
-        NativeProcess(Process process, String url, String origin, String bridgeToken) {
+        NativeProcess(Process process, String origin, String bridgeToken, UnaryOperator<String> publicUrl)
+                throws IOException, InterruptedException {
             this.process = process;
-            this.url = url;
             this.origin = origin;
             this.bridgeToken = bridgeToken;
+            var ready = new CompletableFuture<String>();
+            Thread outputReader = new Thread(() -> readOutput(ready), "ai-native-market-output");
+            outputReader.setDaemon(true);
+            outputReader.start();
+            try {
+                this.url = publicUrl.apply(ready.get(START_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS));
+            } catch (TimeoutException failure) {
+                destroy(process);
+                throw new IllegalStateException("dsh web 启动超时");
+            } catch (ExecutionException failure) {
+                destroy(process);
+                if (failure.getCause() instanceof IOException io) throw io;
+                throw new IllegalStateException("dsh web 启动失败");
+            } catch (InterruptedException interrupted) {
+                destroy(process);
+                throw interrupted;
+            }
+        }
+
+        private void readOutput(CompletableFuture<String> ready) {
+            try (var reader = process.inputReader(StandardCharsets.UTF_8)) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!ready.isDone()) {
+                        Matcher matcher = READY.matcher(line);
+                        if (matcher.find()) ready.complete(matcher.group(1));
+                    } else if (!pending.isEmpty() && line.startsWith(REPLY_PREFIX)) {
+                        try {
+                            JsonNode reply = JSON.readTree(line.substring(REPLY_PREFIX.length()));
+                            var response = pending.get(reply.path("id").asText());
+                            if (response != null) response.complete(reply);
+                        } catch (JsonProcessingException ignored) {
+                            // stdout 同时承载原生日志。只接受本次请求的完整回执，不能将内容写入异常或日志。
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+                // 进程退出或管道关闭统一在 finally 结束等待。
+            } finally {
+                ready.completeExceptionally(new IOException("dsh web 进程提前退出"));
+                pending.values().forEach(response -> response.complete(null));
+            }
+        }
+
+        /** 仅通过进程私有管道传递正在执行的任务。写管道也可能阻塞，等待上限须同时覆盖写入和应答。 */
+        JsonNode request(String action, JsonNode tasks) {
+            String id = UUID.randomUUID().toString();
+            var message = JSON.createObjectNode().put("id", id).put("action", action);
+            if (tasks != null) message.set("tasks", tasks);
+            var response = new CompletableFuture<JsonNode>();
+            if (!writing.compareAndSet(false, true)) return null;
+            pending.put(id, response);
+            Thread writer = new Thread(() -> {
+                try {
+                    var input = process.getOutputStream();
+                    input.write(JSON.writeValueAsBytes(message));
+                    input.write('\n');
+                    input.flush();
+                } catch (IOException failure) {
+                    response.complete(null);
+                } finally {
+                    writing.set(false);
+                }
+            }, "ai-native-restart-input");
+            writer.setDaemon(true);
+            writer.start();
+            try {
+                JsonNode reply = response.get(12, TimeUnit.SECONDS);
+                return reply != null && BooleanNode.TRUE.equals(reply.get("ok")) ? reply : null;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return null;
+            } catch (ExecutionException | TimeoutException failure) {
+                return null;
+            } finally {
+                pending.remove(id);
+            }
         }
     }
 
@@ -79,7 +172,7 @@ public final class AiNativeMarket {
     private final String publicOrigin;
     private final int serverPort;
     private final int nativePortBase;
-    private final BiFunction<Long, String, NativeProcess> launcher;
+    private final Launcher launcher;
     private final Map<Long, NativeProcess> processes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "ai-native-market-cleanup");
@@ -96,7 +189,7 @@ public final class AiNativeMarket {
     }
 
     AiNativeMarket(AiRuntime runtime, String publicOrigin, int serverPort, int nativePortBase,
-                   BiFunction<Long, String, NativeProcess> launcher) {
+                   Launcher launcher) {
         this.runtime = runtime;
         this.launcher = launcher == null ? this::launch : launcher;
         this.publicOrigin = publicOrigin == null ? "" : publicOrigin.strip();
@@ -120,12 +213,12 @@ public final class AiNativeMarket {
             return new Page(current.url, current.channel);
         }
         stop(user);
-        NativeProcess started = launcher.apply(user, effectiveOrigin);
+        NativeProcess started = launcher.launch(user, effectiveOrigin, false);
         processes.put(user, started);
         return new Page(started.url, started.channel);
     }
 
-    private NativeProcess launch(long user, String effectiveOrigin) {
+    private NativeProcess launch(long user, String effectiveOrigin, boolean restarting) {
         try {
             Path home = runtime.profileHome(user);
             secureDirectory(home);
@@ -136,7 +229,7 @@ public final class AiNativeMarket {
             ensureTianshuContextInstalled(home);
             // 新账户安装完插件才有 .modules.yaml。进入工作区后 HOME 会变化，须提前固定同一 store。
             repairPnpmStore(profile);
-            return start(home, user, effectiveOrigin);
+            return start(home, user, effectiveOrigin, restarting);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             throw new IllegalArgumentException("DSH Web 启动失败，请检查 Node、pnpm 和 Harness 运行时", failure);
@@ -149,6 +242,16 @@ public final class AiNativeMarket {
         NativeProcess current = processes.get(user);
         if (current == null || !current.channel.equals(expectedChannel))
             throw new IllegalArgumentException("DeepSeek Harness 实例已变化，请重新连接");
+        JsonNode tasks = null;
+        if (current.process.isAlive()) {
+            JsonNode snapshot = current.request("snapshot", null);
+            if (snapshot == null || !snapshot.path("tasks").isArray()) {
+                if (current.process.isAlive())
+                    throw new IllegalArgumentException("无法确认正在运行的任务，已保留当前 DeepSeek Harness，请稍后重试");
+            } else {
+                tasks = snapshot.get("tasks");
+            }
+        }
         // 先让 Harness 释放会话与监听端口，再清理未退出的子进程。进程退出前不能重新绑定同一端口。
         var children = current.process.descendants().toList();
         try {
@@ -165,7 +268,20 @@ public final class AiNativeMarket {
             Thread.currentThread().interrupt();
             throw new IllegalArgumentException("DeepSeek Harness 重启被中断，请重新连接", interrupted);
         }
-        return open(user, session, requestedOrigin);
+        String origin = publicOrigin.isBlank() ? normalizeOrigin(requestedOrigin) : publicOrigin;
+        NativeProcess started = launcher.launch(user, origin, true);
+        // 恢复后工具可能立即调用账户桥接，必须先发布新进程和它的令牌。
+        processes.put(user, started);
+        if (tasks == null || tasks.isEmpty()) return new Page(started.url, started.channel);
+        JsonNode result = started.request("restore", tasks);
+        if (result != null && result.path("resumed").isInt() && result.path("failed").isInt()) {
+            int resumed = result.path("resumed").intValue();
+            int failed = result.path("failed").intValue();
+            if (resumed >= 0 && failed >= 0 && resumed <= tasks.size() - failed)
+                return new Page(started.url, started.channel, resumed, failed);
+        }
+        // 即使回执丢失也可能已经启动任务。保留实例，不重放恢复请求。
+        return new Page(started.url, started.channel, 0, tasks.size());
     }
 
     public synchronized void stop(long user, String session) {
@@ -337,9 +453,9 @@ public final class AiNativeMarket {
         return true;
     }
 
-    private NativeProcess start(Path home, long user, String origin) throws IOException, InterruptedException {
+    private NativeProcess start(Path home, long user, String origin, boolean restarting) throws IOException, InterruptedException {
         int port = nativePort(user);
-        Path settingsPatch = ensureNativeSettingsPatch(home);
+        Path settingsPatch = ensureNativeSettingsPatch(home, restarting);
         var args = new ArrayList<String>(List.of(NATIVE_PROFILE, "--patch", settingsPatch.toString(), "--no-open", "--host",
                 nativeBindHost(), "--port", String.valueOf(port)));
         String advertised = publicOriginFor(port, origin);
@@ -367,36 +483,7 @@ public final class AiNativeMarket {
                 "http://127.0.0.1:" + serverPort + "/api/ai/native-sftp");
         builder.environment().put("TIANSHU_AI_NATIVE_ENGINE_URL",
                 "http://127.0.0.1:" + serverPort + "/api/ai/native-engine");
-        Process process = builder.start();
-        CompletableFuture<String> ready = new CompletableFuture<>();
-        Thread outputReader = new Thread(() -> readOutput(process, ready), "ai-native-market-output");
-        outputReader.setDaemon(true);
-        outputReader.start();
-        try {
-            String url = ready.get(START_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-            return new NativeProcess(process, publicUrl(url, port, advertised), origin, bridgeToken);
-        } catch (java.util.concurrent.TimeoutException failure) {
-            destroy(process);
-            throw new IllegalStateException("dsh web 启动超时");
-        } catch (ExecutionException failure) {
-            destroy(process);
-            Throwable cause = failure.getCause() == null ? failure : failure.getCause();
-            if (cause instanceof IOException io) throw io;
-            throw new IllegalStateException("dsh web 启动失败", cause);
-        }
-    }
-
-    private void readOutput(Process process, CompletableFuture<String> ready) {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                Matcher matcher = READY.matcher(line);
-                if (matcher.find()) ready.complete(matcher.group(1));
-            }
-            if (!ready.isDone()) ready.completeExceptionally(new IOException("dsh web 进程提前退出"));
-        } catch (IOException failure) {
-            if (!ready.isDone()) ready.completeExceptionally(failure);
-        }
+        return new NativeProcess(builder.start(), origin, bridgeToken, url -> publicUrl(url, port, advertised));
     }
 
     private ProcessResult runCommand(Path home, List<String> args, Duration timeout) throws IOException, InterruptedException {
@@ -501,8 +588,11 @@ public final class AiNativeMarket {
      * The overlay is launcher-scoped, so the user's editable profile remains
      * untouched and the official settings page keeps all other sections.
      */
-    private Path ensureNativeSettingsPatch(Path home) throws IOException {
+    private Path ensureNativeSettingsPatch(Path home, boolean restarting) throws IOException {
         Path module = runtime.nativeSettingsModule();
+        Path restartModule = module == null ? null : module.resolveSibling("nativeSessionRestart.mjs");
+        if (restartModule == null || !Files.isRegularFile(restartModule))
+            throw new IOException("未部署 Harness 任务恢复模块");
         if (module == null || !Files.isRegularFile(module)) {
             Path dependency = runtime.nativeSettingsControllerDependency();
             if (dependency == null || !Files.isRegularFile(dependency))
@@ -525,6 +615,8 @@ public final class AiNativeMarket {
                 + "- insert:\n"
                 + "    - id: tianshu-settings-controller\n"
                 + "      name: '" + name + "'\n"
+                + "    - id: tianshu-session-restart\n"
+                + "      name: '" + restartModule.toUri().toString().replace("'", "''") + "'\n"
                 + "    - id: tianshu-sftp-directory-picker\n"
                 + "      name: '" + pickerName + "'\n"
                 + "- id: ui-sidebar-browser\n  disabled: false\n"
@@ -534,6 +626,8 @@ public final class AiNativeMarket {
                 + "- id: ui-open-in-app\n  disabled: true\n"
                 + "- id: bash-sandbox\n  disabled: false\n"
                 + "- id: pwsh-sandbox\n  disabled: true\n";
+        // 仅手动重启使用本次快照，避免可选的原生续跑插件另行恢复历史中断任务。
+        if (restarting) content += "- id: session-auto-resume\n  disabled: true\n";
         // Cordis 对同 ID 的补丁只接受配置和开关，改 name 并不会替换原 provider。
         for (var row : Map.of("fs-sandbox", "index.mjs", "workspace", "workspace.mjs", "attachment-local", "attachments.mjs",
                 "file-reference-local", "references.mjs", "session-reference", "sessionReferences.mjs",
