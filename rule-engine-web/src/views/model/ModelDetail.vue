@@ -2903,11 +2903,12 @@ export default {
 }
 .test-form-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0;
   padding: 8px;
 }
 .test-field-cell {
+  min-width: 0;
   padding: 8px 12px;
   border-radius: 4px;
   transition: background-color 0.15s;
@@ -2939,9 +2940,13 @@ export default {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-@media (max-width: 960px) {
+@container workspace-dialog (max-width: 760px) {
   .test-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+@container workspace-dialog (max-width: 520px) {
+  .test-form-grid { grid-template-columns: minmax(0, 1fr); padding: 0; }
+  .test-field-cell { padding-inline: 0; }
 }
 </style>

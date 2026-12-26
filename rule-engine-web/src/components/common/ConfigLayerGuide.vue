@@ -2,7 +2,7 @@
   <guidance-group :items="items" :guide-id="guideId" :label="title" class="config-layer-guide" :data-testid="testId" :aria-label="title">
     <template #header>
       <div class="config-layer-guide__heading">
-        <div>
+        <div class="config-layer-guide__intro">
           <div class="config-layer-guide__title">{{ title }}</div>
           <p v-if="description" class="config-layer-guide__description">{{ description }}</p>
         </div>
@@ -67,17 +67,36 @@ export default {
 
 <style scoped>
 .config-layer-guide { container-type: inline-size; }
-.config-layer-guide__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.config-layer-guide__heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.config-layer-guide__intro { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
 .config-layer-guide__title { color: var(--tianshu-text-primary); font-size: 14px; font-weight: 600; line-height: 1.5; }
-.config-layer-guide__description { margin: 4px 0 0; color: var(--tianshu-text-secondary); font-size: 12px; line-height: 1.6; }
+.config-layer-guide__description { margin: 0; color: var(--tianshu-text-secondary); font-size: 12px; line-height: 1.6; }
 .config-layer-guide__progress { flex: none; padding: 4px 10px; border-radius: 16px; background: var(--tianshu-info-bg); color: var(--tianshu-info-text); font-size: 12px; font-weight: 600; line-height: 1.5; }
+.config-layer-guide :deep(.guidance-group__items) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 192px), 1fr));
+  gap: 8px;
+}
+/* 四项在标准字段弹窗中同排，六项在一般笔记本上排成两行。 */
+@container (min-width: 592px) and (max-width: 791px) {
+  .config-layer-guide :deep(.guidance-group__items:has(> li:nth-child(4):last-child)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 600px) and (max-width: 1191px) {
+  .config-layer-guide :deep(.guidance-group__items:has(> li:nth-child(5))) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .config-layer-guide :deep(.dismissible-guidance) {
   position: relative;
-  padding: 10px 12px;
-  background: color-mix(in srgb, var(--tianshu-info-bg) 30%, var(--tianshu-bg-surface));
+  gap: 4px;
+  padding: 8px 4px 8px 10px;
+  border-color: var(--tianshu-border-subtle);
+  background: var(--tianshu-bg-surface);
 }
 .config-layer-guide :deep(.dismissible-guidance:has(.is-interactive:hover)) {
   border-color: var(--tianshu-primary-text);
+  background: var(--tianshu-bg-hover);
 }
 .config-layer-guide :deep(.dismissible-guidance:has([aria-current="step"])) {
   border-color: var(--el-color-primary);
@@ -90,7 +109,7 @@ export default {
 .config-layer-guide__item {
   display: flex;
   width: 100%;
-  gap: 10px;
+  gap: 8px;
   align-items: flex-start;
   padding: 0;
   border: 0;
@@ -108,14 +127,21 @@ export default {
 }
 .config-layer-guide__item:focus-visible { outline: none; }
 .config-layer-guide :deep(.guidance-close) { position: relative; }
-.config-layer-guide__number { display: inline-flex; flex: 0 0 26px; height: 26px; align-items: center; justify-content: center; color: var(--tianshu-text-secondary); background: var(--tianshu-bg-muted); border: 1px solid var(--tianshu-border); border-radius: 50%; font-size: 12px; }
+.config-layer-guide__number { display: inline-flex; flex: 0 0 20px; height: 20px; align-items: center; justify-content: center; color: var(--tianshu-text-secondary); background: var(--tianshu-bg-muted); border: 1px solid var(--tianshu-border); border-radius: 50%; font-size: 12px; }
 .is-active .config-layer-guide__number { color: var(--tianshu-primary-text); background: var(--tianshu-bg-surface); border-color: var(--el-color-primary); }
 .is-ready .config-layer-guide__number { color: var(--tianshu-brand-foreground); background: var(--el-color-primary); border-color: var(--el-color-primary); }
-.config-layer-guide__copy { display: grid; min-width: 0; gap: 5px; }
+.config-layer-guide__copy { display: grid; min-width: 0; gap: 2px; }
 .config-layer-guide__copy strong { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; font-weight: 600; line-height: 1.5; }
-.config-layer-guide__state { color: var(--tianshu-text-tertiary); font-size: 11px; font-weight: 400; }
+.config-layer-guide__state { color: var(--tianshu-text-secondary); font-size: 12px; font-weight: 400; }
 .is-ready .config-layer-guide__state { color: var(--tianshu-primary-text); }
 .is-active .config-layer-guide__state { color: var(--tianshu-primary-text); font-weight: 600; }
 .config-layer-guide__copy small { color: var(--tianshu-text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-@container (max-width: 480px) { .config-layer-guide__heading { flex-wrap: wrap; gap: 8px; } }
+@container (max-width: 480px) {
+  .config-layer-guide__heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .config-layer-guide__intro { display: contents; }
+  .config-layer-guide__description { grid-column: 1 / -1; grid-row: 2; }
+  .config-layer-guide__progress { grid-area: 1 / 2; }
+  .config-layer-guide :deep(.guidance-group__items) { gap: 4px; }
+  .config-layer-guide :deep(.dismissible-guidance) { padding-block: 4px; }
+}
 </style>

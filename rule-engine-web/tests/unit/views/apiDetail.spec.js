@@ -278,6 +278,47 @@ describe('ApiDetail helpers', () => {
     expect(ctx.activeConfigTab).toBe('retry')
   })
 
+  test('从其他分组按配置检查跳到响应、请求和预览，并在切到高级能力时显示脚本', async () => {
+    const wrapper = mount(ApiDetail, { mocks: { $route: { params: {}, query: {} } } })
+    try {
+      await flushPromises()
+      const vm = wrapper.vm
+      vm.switchConfigGroup('reliability')
+      for (const [key, target] of [['response', 'execution.response'], ['request', 'execution.request'], ['preview', 'test'], ['trial', 'test']]) {
+        await vm.goToChecklistItem(vm.configurationChecklist.find(item => item.key === key))
+        expect(vm.activeConfigGroup).toBe('business')
+        expect(vm.activeConfigTab).toBe(target)
+        vm.switchConfigGroup('advanced')
+        expect(vm.activeConfigTab).toBe('scripts')
+      }
+      expect(datasourceApi.createApiConfigTrial).not.toHaveBeenCalled()
+      expect(datasourceApi.previewApiConfigRequest).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+  })
+
+  test('校验未通过时检查项不切换或滚动，修正后先同步编辑内容再定位', async () => {
+    const editor = { validate: vi.fn().mockReturnValueOnce(false).mockReturnValue(true), flushConfig: vi.fn() }
+    const scrollIntoView = vi.fn()
+    const ctx = createContext({
+      activeConfigGroup: 'reliability',
+      activeConfigTab: 'execution.retry-policy',
+      executionPolicyTabs: ApiDetail.computed.executionPolicyTabs(),
+      $refs: { executionEditors: [editor] },
+      $el: { querySelector: vi.fn(() => ({ scrollIntoView })) },
+      $nextTick: () => Promise.resolve(),
+    })
+    const response = ApiDetail.computed.configurationChecklist.call(ctx).find(item => item.key === 'response')
+    await ctx.goToChecklistItem(response)
+    expect(ctx.activeConfigGroup).toBe('reliability')
+    expect(ctx.activeConfigTab).toBe('execution.retry-policy')
+    expect(editor.flushConfig).not.toHaveBeenCalled()
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    await ctx.goToChecklistItem(response)
+    expect(editor.flushConfig).toHaveBeenCalledTimes(1)
+    expect(ctx.activeConfigTab).toBe('execution.response')
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
   test('返回外数列表时保留项目上下文', () => {
     const push = vi.fn()
     const ctx = createContext({

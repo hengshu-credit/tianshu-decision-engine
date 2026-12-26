@@ -1259,6 +1259,95 @@ describe('VariableList — 变量操作', () => {
     expect(wrapper.vm.variableConfigurationChecklist[2].ready).toBe(false)
   })
 
+  test('对象来源按当前选择的类型检查接口、只读 SQL 和参数，未配置完整时不报就绪', () => {
+    wrapper.vm.objectSourceCatalog = { apiOptions: [{ id: '22' }], databaseOptions: [{ id: '31' }] }
+    const form = wrapper.vm.objectForm
+    Object.assign(form, { scope: 'GLOBAL', objectCode: 'CustomerInfo', objectLabel: '客户信息' })
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(3)
+    form.sourceType = 'API'
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(2)
+    form.apiConfigId = 22
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(3)
+    form.sourceType = 'DB'
+    form.sql = 'SELECT 1'
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(2)
+    form.dbDatasourceId = 31
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(3)
+    form.sql = 'DELETE FROM customer'
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(2)
+    form.sql = 'SELECT ?'
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(2)
+    form.params = '{invalid'
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(2)
+    form.params = '[{"kind":"LITERAL","valueType":"NUMBER","value":0}]'
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(3)
+    expect(wrapper.vm.$message.warning).not.toHaveBeenCalled()
+  })
+
+  test('对象范围切换只采用最新可选目录，不覆盖原选择或将过期来源标为就绪', async () => {
+    const id = '9007199254740993'
+    const form = wrapper.vm.objectForm
+    Object.assign(form, { scope: 'PROJECT', projectId: 1, objectCode: 'Client', objectLabel: '客户', sourceType: 'API', apiConfigId: id })
+    let finishFirst
+    variableApi.getVariableSourceOptions
+      .mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve }))
+      .mockResolvedValueOnce({ data: { apiOptions: [{ id: '9007199254740992' }] } })
+    const first = wrapper.vm.loadObjectSourceOptions()
+    form.projectId = 2
+    await wrapper.vm.loadObjectSourceOptions()
+    finishFirst({ data: { apiOptions: [{ id }] } })
+    await first
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(2)
+    expect(wrapper.vm.objectConfigurationChecklist[2].help).toContain('原来源不可用')
+    expect(form.apiConfigId).toBe(id)
+    await wrapper.vm.handleObjectSubmit()
+    expect(dataObjectApi.createOrUpdateDataObject).not.toHaveBeenCalled()
+    expect(wrapper.vm.$message.warning).toHaveBeenCalledWith(expect.stringContaining('原来源不可用'))
+    form.projectId = 1
+    variableApi.getVariableSourceOptions.mockResolvedValueOnce({ data: { apiOptions: [{ id }] } })
+    await wrapper.vm.loadObjectSourceOptions()
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(3)
+  })
+
+  test('对象保存与进度共用只读查询检查，保留现场供修正', async () => {
+    const form = wrapper.vm.objectForm
+    Object.assign(form, { scope: 'GLOBAL', objectCode: 'Client', objectLabel: '客户', sourceType: 'DB', dbDatasourceId: 31, sql: 'DELETE FROM customer', params: '[]' })
+    wrapper.vm.objectSourceCatalog = { databaseOptions: [{ id: 31 }] }
+    await wrapper.vm.handleObjectSubmit()
+    expect(dataObjectApi.createOrUpdateDataObject).not.toHaveBeenCalled()
+    expect(wrapper.vm.$message.warning).toHaveBeenCalledWith(expect.stringContaining('只允许执行 SELECT'))
+    expect(form.sql).toBe('DELETE FROM customer')
+  })
+
+  test('字段与对象的定义进度排除空白名称和保留编码，脚本名可留空', () => {
+    Object.assign(wrapper.vm.form, { scope: 'GLOBAL', varCode: 'select', varLabel: '客户年龄' })
+    Object.assign(wrapper.vm.objectForm, { scope: 'GLOBAL', objectCode: 'CustomerInfo', objectLabel: '  ' })
+    expect(wrapper.vm.variableConfigurationReadyCount).toBe(1)
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(1)
+    Object.assign(wrapper.vm.form, { varCode: 'customerAge', scriptName: 'select' })
+    Object.assign(wrapper.vm.objectForm, { objectLabel: '客户信息', scriptName: 'select' })
+    expect(wrapper.vm.variableConfigurationReadyCount).toBe(1)
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(1)
+    wrapper.vm.form.scriptName = ''
+    wrapper.vm.objectForm.scriptName = ''
+    expect(wrapper.vm.variableConfigurationReadyCount).toBe(3)
+    expect(wrapper.vm.objectConfigurationReadyCount).toBe(3)
+  })
+
+  test('第三方 SFTP 填写业务文件地址后，配置进度还需检查上传目标路径', () => {
+    const form = wrapper.vm.form
+    Object.assign(form, {
+      scope: 'GLOBAL', varCode: 'contractFile', varLabel: '合同文件', varSource: 'SFTP',
+      sftpDatasourceId: 12, sftpRemotePath: '/contracts/file.pdf', sftpFileAddress: '$.fileUrl',
+    })
+    expect(wrapper.vm.variableConfigurationReadyCount).toBe(2)
+    form.sftpUploadRemotePath = '/uploads/file.pdf'
+    expect(wrapper.vm.variableConfigurationReadyCount).toBe(3)
+    form.sftpUploadRemotePath = ''
+    form.sftpDatasourceId = 'ENGINE'
+    expect(wrapper.vm.variableConfigurationReadyCount).toBe(3)
+  })
+
   test('保存前预览使用高对比度实心主按钮', async () => {
     wrapper.vm.dialogVisible = true
     wrapper.vm.form = {

@@ -921,7 +921,7 @@
       width="600px"
       :close-on-click-modal="false"
     >
-      <el-form :model="validationForm" label-width="110px" size="small" :disabled="validationSaving">
+      <el-form class="configuration-form" :model="validationForm" label-width="110px" size="small" :disabled="validationSaving">
         <scope-project-fields
           v-model:scope="validationForm.scope"
           v-model:project-id="validationForm.projectId"
@@ -1044,6 +1044,9 @@
       />
       <el-form
         ref="form"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="form"
         :disabled="variableSubmitting || objectFieldSubmitting"
         :rules="rules"
@@ -1060,6 +1063,9 @@
         </el-form-item>
         <scope-project-fields
           v-if="!isObjectField"
+          class="configuration-pair"
+          scope-prop="scope"
+          project-prop="projectId"
           v-model:scope="form.scope"
           v-model:project-id="form.projectId"
           :projects="projects"
@@ -1067,40 +1073,42 @@
           @scope-change="onVarScopeChange"
           @project-change="onVariableProjectChange"
         />
-        <el-form-item label="字段编码" prop="varCode">
-          <el-input
-            v-model="form.varCode"
-            placeholder="英文标识，如 taxAmount"
-            :disabled="!!form.id && !repairVarCode"
-          />
-        </el-form-item>
-        <el-form-item label="字段名称" prop="varLabel">
-          <el-input
-            v-model="form.varLabel"
-            placeholder="中文名称，如 应纳税额"
-          />
-        </el-form-item>
-        <el-form-item label="脚本名称" prop="scriptName">
-          <el-input
-            v-model="form.scriptName"
-            data-testid="variable-script-name-input"
-            placeholder="QLExpress 脚本中的引用名，如 taxAmount"
-          />
-        </el-form-item>
-        <el-form-item label="数据类型" prop="varType">
-          <el-select
-            v-model="form.varType"
-            style="width: 100%"
-            @change="onObjectFieldTypeChange"
-          >
-            <el-option
-              v-for="opt in varTypeFormOptions"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
+        <div class="configuration-pair">
+          <el-form-item label="字段编码" prop="varCode">
+            <el-input
+              v-model="form.varCode"
+              placeholder="英文标识，如 taxAmount"
+              :disabled="!!form.id && !repairVarCode"
             />
-          </el-select>
-        </el-form-item>
+          </el-form-item>
+          <el-form-item label="字段名称" prop="varLabel">
+            <el-input
+              v-model="form.varLabel"
+              placeholder="中文名称，如 应纳税额"
+            />
+          </el-form-item>
+          <el-form-item label="脚本名称" prop="scriptName">
+            <el-input
+              v-model="form.scriptName"
+              data-testid="variable-script-name-input"
+              placeholder="QLExpress 引用名，如 taxAmount"
+            />
+          </el-form-item>
+          <el-form-item label="数据类型" prop="varType">
+            <el-select
+              v-model="form.varType"
+              style="width: 100%"
+              @change="onObjectFieldTypeChange"
+            >
+              <el-option
+                v-for="opt in varTypeFormOptions"
+                :key="opt.value"
+                :label="opt.label"
+                :value="opt.value"
+              />
+            </el-select>
+          </el-form-item>
+        </div>
         <el-form-item label="示例值">
           <example-value-editor
             v-model:mode="form.exampleMode"
@@ -1548,6 +1556,9 @@
       />
       <el-form
         ref="objForm"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="objectForm"
         :disabled="objectSubmitting"
         :rules="objectRules"
@@ -1555,25 +1566,30 @@
         size="small"
       >
         <scope-project-fields
+          class="configuration-pair"
+          scope-prop="scope"
+          project-prop="projectId"
           v-model:scope="objectForm.scope"
           v-model:project-id="objectForm.projectId"
           :projects="projects"
           project-label="项目名称"
           @scope-change="onObjScopeChange"
         />
-        <el-form-item label="对象编码" prop="objectCode">
-          <el-input
-            v-model="objectForm.objectCode"
-            placeholder="英文标识，如 TaxRequest"
-            :disabled="!!objectForm.id && !repairObjectCode"
-          />
-        </el-form-item>
-        <el-form-item label="对象名称" prop="objectLabel">
-          <el-input
-            v-model="objectForm.objectLabel"
-            placeholder="中文名称，如 税务请求"
-          />
-        </el-form-item>
+        <div class="configuration-pair">
+          <el-form-item label="对象编码" prop="objectCode">
+            <el-input
+              v-model="objectForm.objectCode"
+              placeholder="英文标识，如 TaxRequest"
+              :disabled="!!objectForm.id && !repairObjectCode"
+            />
+          </el-form-item>
+          <el-form-item label="对象名称" prop="objectLabel">
+            <el-input
+              v-model="objectForm.objectLabel"
+              placeholder="中文名称，如 税务请求"
+            />
+          </el-form-item>
+        </div>
         <el-form-item label="脚本名称" prop="scriptName">
           <el-input
             v-model="objectForm.scriptName"
@@ -1607,7 +1623,7 @@
           </el-form-item>
           <template v-if="objectForm.sourceType === 'API'">
             <el-form-item label="API 配置">
-              <resource-picker :value="objectForm.apiConfigId" :resources="apiConfigOptions" placeholder="选择 API 配置" @update:value="changeObjectApi" />
+              <resource-picker :value="objectForm.apiConfigId" :resources="objectSourceCatalog?.apiOptions || []" placeholder="选择 API 配置" @update:value="changeObjectApi" />
               <source-version-fields v-model="objectForm.sourceVersions" type="EXTERNAL_API" :ids="[objectForm.apiConfigId]" />
             </el-form-item>
             <el-form-item label="绑定方式">
@@ -1623,7 +1639,7 @@
           </template>
           <template v-if="objectForm.sourceType === 'DB'">
             <el-form-item label="数据库源">
-              <resource-picker v-model:value="objectForm.dbDatasourceId" :resources="dbDatasourceOptions" category="database" placeholder="选择数据库源" />
+              <resource-picker v-model:value="objectForm.dbDatasourceId" :resources="objectSourceCatalog?.databaseOptions || []" category="database" placeholder="选择数据库源" />
               <source-version-fields v-model="objectForm.sourceVersions" type="DATABASE" :ids="[objectForm.dbDatasourceId]" />
             </el-form-item>
             <el-form-item label="查询 SQL">
@@ -2386,6 +2402,24 @@ function isVariableListTimeout(error) {
   return error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT'
 }
 
+function definitionReady(code, label, type, scriptName) {
+  return !!(code?.trim() && label?.trim() && type && !reservedCodeError(code) && !reservedCodeError(scriptName))
+}
+
+function databaseSourceReady(datasourceId, sql, params) {
+  if (!datasourceId || validateReadOnlyQuery(sql)) return false
+  try {
+    return !validateSqlParameters(sql, parseSqlParameters(params))
+  } catch {
+    return false
+  }
+}
+
+function missingSftpUploadPath(form) {
+  return form.sftpDatasourceId !== 'ENGINE' &&
+    !!String(form.sftpFileAddress || '').trim() && !String(form.sftpUploadRemotePath || '').trim()
+}
+
 export default {
   mixins: [pageTabState('activeTab', ['list', 'objects', 'constants', 'validations', 'mock']), governanceWorkspaceMixin, configurationDialogsMixin([
     { visible: 'dialogVisible', draft: vm => vm.form, busy: vm => vm.variableSubmitting || vm.objectFieldSubmitting || vm.objectFieldReferenceValidating },
@@ -2508,6 +2542,8 @@ export default {
       listFunctionOptions: [],
       listReferenceProjectId: null,
       sourceOptionsRequestId: 0,
+      objectSourceRequestId: 0,
+      objectSourceCatalog: null,
       sourceCatalogLoading: false,
       sourceCatalogKey: '',
       sourceCatalogRequestId: 0,
@@ -2532,6 +2568,7 @@ export default {
         scope: [
           { required: true, message: '请选择作用范围', trigger: 'change' },
         ],
+        projectId: [{ required: true, message: '请选择所属项目', trigger: 'change' }],
         scriptName: [reservedCodeRule],
         varCode: [
           reservedCodeRule,
@@ -2739,7 +2776,7 @@ export default {
     ElIconSuccess,
   },
   name: 'VariableList',
-  beforeUnmount() { this.variableListController?.abort(); this.objectTreeRequestId++; this.sourceOptionsRequestId++; this.optionRequestId++ },
+  beforeUnmount() { this.variableListController?.abort(); this.objectTreeRequestId++; this.sourceOptionsRequestId++; this.objectSourceRequestId++; this.optionRequestId++ },
   deactivated() { this.optionRequestId++; this.refreshOnReturn = true },
   activated() {
     if (!this.refreshOnReturn) return
@@ -2912,18 +2949,33 @@ export default {
       if (this.isConstantCreate) return '新建常量'
       return '新建字段'
     },
+    objectSourceIssue() {
+      const { sourceType, apiConfigId, dbDatasourceId } = this.objectForm
+      const api = sourceType === 'API'
+      if (!api && sourceType !== 'DB') return ''
+      const id = api ? apiConfigId : dbDatasourceId
+      if (!id || !this.objectSourceCatalog) return ''
+      const options = api ? this.objectSourceCatalog.apiOptions : this.objectSourceCatalog.databaseOptions
+      return options.some(item => String(item.id) === String(id))
+        ? '' : '当前范围内原来源不可用，请重新选择或切回原范围'
+    },
     objectConfigurationChecklist() {
-      const scoped = this.objectForm.scope === 'GLOBAL' ||
-        (this.objectForm.scope === 'PROJECT' && !!this.objectForm.projectId)
-      const defined = scoped && !!(
-        this.objectForm.objectCode &&
-        this.objectForm.objectLabel &&
-        this.objectForm.objectType
-      )
+      const form = this.objectForm
+      const scoped = form.scope === 'GLOBAL' || (form.scope === 'PROJECT' && !!form.projectId)
+      const defined = scoped && definitionReady(form.objectCode, form.objectLabel, form.objectType, form.scriptName)
+      let sourced = !!form.sourceType
+      let help = '配置来源类型和懒加载策略'
+      if (form.sourceType === 'API') {
+        sourced = !!form.apiConfigId && !!this.objectSourceCatalog
+        help = '选择接口并确认绑定方式'
+      } else if (form.sourceType === 'DB') {
+        sourced = !!this.objectSourceCatalog && databaseSourceReady(form.dbDatasourceId, form.sql, form.params)
+        help = '选择数据库并配置查询 SQL 和参数'
+      }
       return [
         { key: 'scope', label: '确定归属', help: '选择全局或具体项目', ready: scoped },
-        { key: 'definition', label: '填写定义', help: '补充编码、名称、脚本名和类型', ready: defined },
-        { key: 'capability', label: '设置能力', help: '配置来源类型和懒加载策略', ready: defined && !!this.objectForm.sourceType },
+        { key: 'definition', label: '填写定义', help: '补充编码、名称和类型，脚本名可选', ready: defined },
+        { key: 'capability', label: '设置能力', help: this.objectSourceIssue || help, ready: defined && sourced && !this.objectSourceIssue },
       ]
     },
     objectConfigurationReadyCount() {
@@ -3023,23 +3075,16 @@ export default {
       const scoped =
         this.form.scope === 'GLOBAL' ||
         (this.form.scope === 'PROJECT' && !!this.form.projectId)
-      const defined = scoped && !!(
-        this.form.varCode &&
-        this.form.varLabel &&
-        this.form.varType
-      )
+      const defined = scoped && definitionReady(this.form.varCode, this.form.varLabel, this.form.varType, this.form.scriptName)
       let sourced = ['INPUT', 'COMPUTED'].includes(this.form.varSource)
       if (this.form.varSource === 'CONSTANT') {
         sourced = hasConstantValue(this.form.defaultValue, this.form.varType)
       } else if (this.form.varSource === 'API') {
         sourced = !!this.form.apiConfigId
       } else if (this.form.varSource === 'DB') {
-        try {
-          sourced = !!this.form.dbDatasourceId && !validateReadOnlyQuery(this.form.dbSql) &&
-            !validateSqlParameters(this.form.dbSql, parseSqlParameters(this.form.dbParams))
-        } catch (e) { sourced = false }
+        sourced = databaseSourceReady(this.form.dbDatasourceId, this.form.dbSql, this.form.dbParams)
       } else if (this.form.varSource === 'SFTP') {
-        sourced = !!this.form.sftpDatasourceId && (this.form.sftpPathMode === 'FIELD'
+        sourced = !!this.form.sftpDatasourceId && !missingSftpUploadPath(this.form) && (this.form.sftpPathMode === 'FIELD'
           ? !!this.form.sftpPathOperand?.refId : !!String(this.form.sftpRemotePath || '').trim())
       } else if (this.form.varSource === 'LIST') {
         sourced =
@@ -3639,7 +3684,7 @@ export default {
           this.$message.warning('请配置远端文件路径')
           return null
         }
-        if (payload.sftpDatasourceId !== 'ENGINE' && String(payload.sftpFileAddress || '').trim() && !String(payload.sftpUploadRemotePath || '').trim()) {
+        if (missingSftpUploadPath(payload)) {
           this.$message.warning('填写业务文件地址后，请配置上传目标路径')
           return null
         }
@@ -4446,15 +4491,23 @@ export default {
       })
     },
     async loadObjectSourceOptions() {
+      // 对象可选目录不能混入字段测试缓存的来源详情，跨项目切换时只采用最后一次响应。
+      const requestId = ++this.objectSourceRequestId
+      this.objectSourceCatalog = null
       const scope = this.objectForm.scope
       const projectId = scope === 'GLOBAL' ? 0 : this.objectForm.projectId
-      if (!scope || (scope === 'PROJECT' && !projectId)) { this.apiConfigOptions = []; this.dbDatasourceOptions = []; return }
+      if (!scope || (scope === 'PROJECT' && !projectId)) return
       try {
-        const response = await getVariableSourceOptions({ scope, projectId })
-        if (scope !== this.objectForm.scope || String(projectId) !== String(scope === 'GLOBAL' ? 0 : this.objectForm.projectId)) return
-        this.apiConfigOptions = (response.data?.apiOptions || []).map(item => ({ ...item, apiName: item.name, apiCode: item.code }))
-        this.dbDatasourceOptions = (response.data?.databaseOptions || []).map(item => ({ ...item, datasourceName: item.name, datasourceCode: item.code }))
-      } catch (error) { this.$message.error(error.message || '对象来源加载失败') }
+        const { data } = await getVariableSourceOptions({ scope, projectId })
+        if (requestId !== this.objectSourceRequestId || scope !== this.objectForm.scope ||
+          (scope === 'PROJECT' && String(projectId) !== String(this.objectForm.projectId))) return
+        this.objectSourceCatalog = {
+          apiOptions: (data?.apiOptions || []).map(item => ({ ...item, apiName: item.name, apiCode: item.code })),
+          databaseOptions: (data?.databaseOptions || []).map(item => ({ ...item, datasourceName: item.name, datasourceCode: item.code })),
+        }
+      } catch (error) {
+        if (requestId === this.objectSourceRequestId) this.$message.error(error.message || '对象来源加载失败')
+      }
     },
     onObjectSourceTypeChange(source) {
       this.loadListExpressionOptions(true, this.objectForm)
@@ -4474,6 +4527,10 @@ export default {
         }
         if (this.objectForm.scope === 'PROJECT' && !this.objectForm.projectId) {
           this.$message.warning('请选择所属项目')
+          return
+        }
+        if (this.objectSourceIssue) {
+          this.$message.warning(this.objectSourceIssue)
           return
         }
         const sourceType = String(this.objectForm.sourceType || 'MANUAL').toUpperCase()
@@ -4504,7 +4561,7 @@ export default {
             if (params != null) this.$message.warning('SQL 参数必须是 JSON 数组')
             return
           }
-          const parameterError = validateSqlParameters(this.objectForm.sql, params)
+          const parameterError = validateReadOnlyQuery(this.objectForm.sql) || validateSqlParameters(this.objectForm.sql, params)
           if (parameterError) { this.$message.warning(parameterError); return }
           sourceContent = JSON.stringify({
             dbDatasourceId: this.objectForm.dbDatasourceId,

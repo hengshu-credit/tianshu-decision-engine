@@ -420,6 +420,9 @@
     >
       <el-form
         ref="authForm"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="authForm"
         :rules="authRules"
         :disabled="savingAuth"

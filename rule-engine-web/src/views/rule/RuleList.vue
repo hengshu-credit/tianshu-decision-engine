@@ -233,6 +233,9 @@
     >
       <el-form
         ref="formRef"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="form"
         :disabled="creating"
         :rules="rules"

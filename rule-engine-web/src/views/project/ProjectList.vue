@@ -165,6 +165,9 @@
     >
       <el-form
         ref="form"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="form"
         :rules="rules"
         :disabled="submitting"
@@ -172,13 +175,13 @@
         size="small"
       >
         <el-form-item label="项目编码" prop="projectCode"
-          ><el-input v-model="form.projectCode" :disabled="!!form.id && !repairProjectCode"
+          ><el-input v-model="form.projectCode" placeholder="如 retail_credit" :disabled="!!form.id && !repairProjectCode"
         /></el-form-item>
         <el-form-item label="项目名称" prop="projectName"
-          ><el-input v-model="form.projectName"
+          ><el-input v-model="form.projectName" placeholder="如 零售信贷"
         /></el-form-item>
         <el-form-item label="描述"
-          ><el-input v-model="form.description" type="textarea" :rows="3"
+          ><el-input v-model="form.description" type="textarea" :rows="3" placeholder="选填，说明项目用途和适用场景"
         /></el-form-item>
         <el-form-item label="状态"
           ><el-switch

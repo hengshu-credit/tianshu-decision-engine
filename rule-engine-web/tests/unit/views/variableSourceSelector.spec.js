@@ -32,6 +32,15 @@ describe('VariableSourceSelector', () => {
     expect(wrapper.emitted('change')[0]).toEqual(['API'])
   })
 
+  test('当前来源的选中样式和按下状态随表单同步，其他七项均未选中', async () => {
+    const wrapper = mount(VariableSourceSelector, { props: { modelValue: 'INPUT' } })
+    const selected = () => wrapper.findAll('button.is-active[aria-pressed="true"]').map(item => item.text())
+    expect(selected()).toEqual([expect.stringContaining('请求输入')])
+    await wrapper.setProps({ modelValue: 'API' })
+    expect(selected()).toEqual([expect.stringContaining('外数接口')])
+    expect(wrapper.findAll('button:not(.is-active)[aria-pressed="false"]')).toHaveLength(7)
+  })
+
   test('常量创建锁定后不能切换到其他取值方式', async () => {
     const wrapper = mount(VariableSourceSelector, {
       props: { modelValue: 'CONSTANT', disabled: true },

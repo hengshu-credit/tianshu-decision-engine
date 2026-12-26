@@ -340,6 +340,9 @@
       </div>
       <el-form
         ref="form"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="form"
         :rules="rules"
         label-width="100px"

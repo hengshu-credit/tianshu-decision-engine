@@ -103,6 +103,42 @@ test('环境详情只迁移选定的现行执行版本，并展示成功与冲�
   harness.assertClean()
 })
 
+test('新建分流实验的基本信息随可用宽度换行，状态开关和校验提示完整可见', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const apiData = new Map([['/api/rule/experiment/list', { records: [], total: 0 }]])
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.goto(origin + '/#/experiment')
+  await page.getByRole('button', { name: '新建实验', exact: true }).click()
+  const form = page.locator('.experiment-detail-page .base-form')
+  const status = form.getByRole('switch')
+  await expect(status).toBeChecked()
+  for (const width of [1600, 1601, 1920, 2560, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(async () => {
+      const layout = await form.evaluate(element => {
+        const fields = [...element.querySelectorAll('.el-row > .el-col > .el-form-item > .el-form-item__content')]
+        return {
+          fieldCount: fields.length,
+          formOverflow: element.scrollWidth - element.clientWidth,
+          fieldOverflow: Math.max(...fields.map(field => field.scrollWidth - field.clientWidth)),
+          minWidth: Math.min(...fields.map(field => field.clientWidth)),
+        }
+      })
+      expect(layout.fieldCount).toBe(6)
+      expect(layout.formOverflow, `视口 ${width}px`).toBeLessThanOrEqual(1)
+      expect(layout.fieldOverflow, `视口 ${width}px`).toBeLessThanOrEqual(1)
+      expect(layout.minWidth, `视口 ${width}px`).toBeGreaterThanOrEqual(180)
+    }).toPass({ timeout: 3000 })
+  }
+  await form.locator('.el-switch__core').click()
+  await expect(status).not.toBeChecked()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(form.getByText('请选择项目', { exact: true })).toBeInViewport()
+  await expect(form.getByText('请输入实验编码', { exact: true })).toBeVisible()
+  await expect(form.getByText('请输入实验名称', { exact: true })).toBeVisible()
+  harness.assertClean()
+})
+
 test('从实验管理创建全局实验、选择已发布全局规则并重新编辑同一草稿', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const permissions = ['experiment:view', 'experiment:create', 'experiment:edit', 'rule:view']

@@ -1,5 +1,8 @@
 <template>
-  <section class="resource-preflight-panel" data-testid="resource-preflight-panel" aria-label="配置预检">
+  <dismissible-guidance v-if="!hasResourceId" guide-id="preflight.new-resource" label="新建资源检查说明" class="new-resource-note">
+    <strong>配置预检</strong>草稿获批后可检查生效配置。
+  </dismissible-guidance>
+  <section v-else class="resource-preflight-panel" data-testid="resource-preflight-panel" aria-label="配置预检">
     <div class="resource-preflight-heading">
       <div>
         <div class="resource-preflight-title">配置预检</div>
@@ -9,7 +12,7 @@
         </div>
       </div>
       <el-button
-        v-if="hasResourceId && showAction"
+        v-if="showAction"
         data-action="run-resource-preflight"
         class="resource-preflight-button"
         size="small"
@@ -19,11 +22,8 @@
       >检查已保存配置</el-button>
     </div>
 
-    <dismissible-guidance v-if="!hasResourceId" guide-id="preflight.new-resource" label="新建资源检查说明">
-      新建资源需要先保存并完成审批，之后才能检查已保存配置。
-    </dismissible-guidance>
     <el-alert
-      v-else-if="requestError"
+      v-if="requestError"
       type="error"
       :closable="false"
       show-icon
@@ -191,25 +191,37 @@ export default {
 </script>
 
 <style scoped>
+.new-resource-note {
+  padding: 4px 8px 4px 12px;
+  border-color: var(--tianshu-border-subtle);
+  background: var(--tianshu-bg-soft);
+  font-size: 12px;
+}
+.new-resource-note strong { margin-right: 8px; color: var(--tianshu-text-primary); }
 .resource-preflight-panel {
   display: grid;
   gap: 12px;
-  margin: 14px 0;
-  padding: 14px 16px;
+  margin: 12px 0;
+  padding: 10px 12px;
   border: 1px solid var(--tianshu-border-subtle);
   border-radius: 6px;
   background: var(--tianshu-bg-soft);
 }
 .resource-preflight-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px 16px;
 }
-.resource-preflight-title { color: var(--tianshu-text-primary); font-weight: 700; }
-.resource-preflight-subtitle { margin-top: 4px; color: var(--tianshu-text-tertiary); font-size: 12px; line-height: 1.6; }
-@media (max-width: 720px) {
-  .resource-preflight-heading { align-items: stretch; flex-direction: column; }
+.resource-preflight-heading > div {
+  flex: 1 1 360px;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
+.resource-preflight-title { flex: none; color: var(--tianshu-text-primary); font-weight: 600; }
+.resource-preflight-subtitle { color: var(--tianshu-text-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 </style>
 

@@ -1,6 +1,6 @@
 <template>
   <div class="scope-project-fields">
-    <el-form-item :label="scopeLabel" :required="required">
+    <el-form-item :label="scopeLabel" :required="required" :prop="scopeProp">
       <el-select
         :model-value="scope"
         :disabled="disabled || scopeDisabled"
@@ -46,6 +46,7 @@ export default {
     editPermission: { type: String, default: '' },
     scopeLabel: { type: String, default: '作用范围' },
     projectLabel: { type: String, default: '所属项目' },
+    scopeProp: { type: String, default: '' },
     projectProp: { type: String, default: '' },
     scopePlaceholder: { type: String, default: '选择作用范围' },
     projectPlaceholder: { type: String, default: '请选择项目' },

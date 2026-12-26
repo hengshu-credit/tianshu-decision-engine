@@ -53,7 +53,9 @@
       :rules="rules"
       label-width="96px"
       size="small"
-      class="base-form"
+      class="base-form configuration-form"
+      scroll-to-error
+      :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
     >
       <el-row :gutter="12">
         <el-col :span="4">
@@ -2090,18 +2092,28 @@ export default {
     background: var(--tianshu-bg-surface);
   }
 
-  @media (max-width: 1600px) {
-    .base-form :deep(.el-row) {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      row-gap: 4px;
-    }
+  .base-form :deep(.el-row) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    row-gap: 8px;
+  }
 
-    .base-form :deep(.el-row > [class*='el-col-']) {
-      float: none;
-      width: 100%;
-      max-width: none;
-    }
+  .base-form :deep(.el-row > [class*='el-col-']) {
+    min-width: 0;
+    width: 100%;
+    max-width: none;
+  }
+
+  @media (max-width: 1600px) {
+    .base-form :deep(.el-row) { row-gap: 4px; }
+  }
+
+  // 六项无法同排时保持两行对齐，避免把状态开关单独挤到下一行。
+  @container configuration-form (900px <= width < 1800px) {
+    .base-form :deep(.el-row) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @container configuration-form (width < 300px) {
+    .base-form :deep(.el-row) { grid-template-columns: minmax(0, 1fr); }
   }
 
   @container ratio-panel (max-width: 260px) {

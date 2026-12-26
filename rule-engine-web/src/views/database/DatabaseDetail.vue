@@ -109,8 +109,11 @@
       :rules="rules"
       label-width="120px"
       size="small"
-      class="detail-form"
+      class="detail-form configuration-form"
+      scroll-to-error
+      :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
     >
+      <h3 class="configuration-heading">基本信息</h3>
       <el-row :gutter="12">
         <el-col :span="12">
           <el-form-item label="作用范围" data-config-anchor="scope">
@@ -157,6 +160,7 @@
           </el-form-item>
         </el-col>
       </el-row>
+      <h3 class="configuration-heading">数据库连接</h3>
       <el-row :gutter="12">
         <el-col :span="8">
           <el-form-item label="数据库类型" data-config-anchor="connection">
@@ -187,7 +191,7 @@
         </el-radio-group>
       </el-form-item>
       <el-row :gutter="12">
-        <el-col :span="14">
+        <el-col :span="8">
           <el-form-item label="数据库主机">
             <el-input
               v-model="form.host"
@@ -209,7 +213,7 @@
             />
           </el-form-item>
         </el-col>
-        <el-col :span="14">
+        <el-col :span="8">
           <el-form-item label="库名/服务名">
             <el-input
               v-model="form.databaseName"
@@ -267,7 +271,7 @@
       <div v-if="form.connectionMode === 'SSH_TUNNEL'" class="form-section">
         <div class="section-title">SSH 隧道</div>
         <el-row :gutter="12">
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="SSH主机">
               <el-input v-model="form.sshHost" placeholder="堡垒机地址" />
             </el-form-item>
@@ -284,7 +288,7 @@
               />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="SSH用户">
               <el-input v-model="form.sshUsername" autocomplete="off" />
             </el-form-item>
@@ -333,7 +337,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="SSH超时">
+            <el-form-item label="SSH超时（毫秒）">
               <el-input-number
                 v-model="form.sshTimeoutMs"
                 :min="1000"
@@ -350,7 +354,7 @@
       <el-collapse v-model="advancedPanels" class="advanced-settings">
         <el-collapse-item title="高级连接设置（可选）" name="advanced">
           <el-row :gutter="12">
-            <el-col :span="8">
+            <el-col :span="12">
               <el-form-item label="最大连接数">
                 <el-input-number
                   v-model="form.maxPoolSize"
@@ -360,7 +364,7 @@
                 />
               </el-form-item>
             </el-col>
-            <el-col :span="8">
+            <el-col :span="12">
               <el-form-item label="最小空闲">
                 <el-input-number
                   v-model="form.minIdle"
@@ -370,8 +374,8 @@
                 />
               </el-form-item>
             </el-col>
-            <el-col :span="8">
-              <el-form-item label="连接超时">
+            <el-col :span="12">
+              <el-form-item label="连接超时（毫秒）">
                 <el-input-number
                   v-model="form.connectionTimeoutMs"
                   :min="250"
@@ -380,8 +384,8 @@
                 />
               </el-form-item>
             </el-col>
-            <el-col :span="8">
-              <el-form-item label="空闲超时">
+            <el-col :span="12">
+              <el-form-item label="空闲超时（毫秒）">
                 <el-input-number
                   v-model="form.idleTimeoutMs"
                   :min="10000"
@@ -955,6 +959,7 @@ export default {
     border-bottom: 1px solid var(--tianshu-border-subtle);
   }
   .field-help {
+    flex-basis: 100%;
     margin-top: 4px;
     color: var(--tianshu-text-tertiary);
     font-size: 12px;
@@ -968,6 +973,9 @@ export default {
   }
   .jdbc-checkbox {
     margin-top: 6px;
+    white-space: normal;
+    height: auto;
+    line-height: 1.5;
   }
   .form-section {
     border: 1px solid var(--tianshu-border-subtle);

@@ -154,6 +154,95 @@ body {
   .lifecycle-panel .governance-revision-selector .el-select { max-width: 100%; }
 }
 
+// 焦点移到滚动区边缘时，给相同行的辅助操作和校验信息留出空间。
+.el-dialog__body:has(> .configuration-form) { scroll-padding-block: 24px; }
+
+// 配置页和配置弹窗显式启用，筛选栏和设计器保留各自的布局。
+.configuration-form {
+  container: configuration-form / inline-size;
+  min-width: 0;
+
+  .el-form-item {
+    min-width: 0;
+    scroll-margin-block: 12px;
+  }
+
+  .el-form-item__content { min-width: 0; }
+  .el-form-item > .el-form-item__label {
+    height: auto;
+    line-height: 20px;
+    padding-block: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .el-form-item:focus-within > .el-form-item__label { color: var(--tianshu-primary-text); }
+  .el-form-item.is-error > .el-form-item__label { color: var(--tianshu-danger-text); }
+
+  // 多行校验占用真实高度，短提示复用部分行间距。
+  .el-form-item__content > .el-form-item__error {
+    position: static;
+    flex: 0 0 100%;
+    min-width: 0;
+    padding-top: 4px;
+    margin-bottom: -8px;
+    line-height: 1.5;
+    color: var(--tianshu-danger-text);
+    overflow-wrap: anywhere;
+  }
+
+  .configuration-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 14px;
+    color: var(--tianshu-text-primary);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.5;
+
+    &::after { content: ''; flex: 1; border-top: 1px solid var(--tianshu-border-subtle); }
+  }
+}
+
+@container configuration-form (min-width: 640px) {
+  .configuration-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+    align-items: start;
+    > :only-child { grid-column: 1 / -1; }
+  }
+}
+
+@container configuration-form (max-width: 720px) {
+  .configuration-form > .el-row > :is(.el-col-8, .el-col-16),
+  .configuration-form > .form-section .el-row > :is(.el-col-8, .el-col-16, .el-col-sm-8, .el-col-sm-16) {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
+}
+
+// 窗口和弹窗可独立缩放，标签不能把输入框挤到只剩几个字。
+@container configuration-form (max-width: 400px) {
+  .configuration-form .el-form-item {
+    display: block;
+    margin-bottom: 14px;
+
+    > .el-form-item__label {
+      width: auto !important;
+      min-height: 0;
+      justify-content: flex-start;
+      padding: 0 0 4px;
+    }
+    > .el-form-item__content {
+      margin-left: 0 !important;
+      overflow-wrap: anywhere;
+      > * { max-width: 100%; }
+    }
+  }
+}
+
 .uiue-search-container {
   overflow: hidden;
   padding-bottom: 8px;

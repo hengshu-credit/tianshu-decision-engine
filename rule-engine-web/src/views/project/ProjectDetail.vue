@@ -276,6 +276,9 @@
     <el-dialog title="新建规则" v-model="dlgVis" width="500px" :close-on-click-modal="false" :show-close="!creating" :close-on-press-escape="!creating" :before-close="done => closeConfigurationDialog('dlgVis', done)">
       <el-form
         ref="f"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="fm"
         :disabled="creating"
         :rules="{

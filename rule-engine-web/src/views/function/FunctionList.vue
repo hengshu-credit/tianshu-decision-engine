@@ -257,7 +257,7 @@
       :before-close="done => closeConfigurationDialog('dialogVisible', done)"
     >
       <function-impact-panel v-if="dialogVisible" :form="editForm" :params="editParams" />
-      <el-form :model="editForm" label-width="90px" size="small" :disabled="functionSaving">
+      <el-form class="configuration-form" :model="editForm" label-width="90px" size="small" :disabled="functionSaving">
         <el-form-item label="作用范围">
           <el-select
             v-model="editForm.scope"
@@ -1220,7 +1220,7 @@ export default {
 .function-parameter-java-type { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--tianshu-text-secondary); font-size: 12px; }
 .function-parameter-java-type code { overflow-wrap: anywhere; }
 .function-parameter-java-type .el-select { flex: 1; min-width: 180px; }
-@media (max-width: 640px) {
+@container workspace-dialog (max-width: 590px) {
   .function-parameter-row { grid-template-columns: minmax(0, 1fr) 28px; }
   .function-parameter-row > .el-input, .function-parameter-row > .el-select { grid-column: 1; }
   .function-parameter-row > .el-button { grid-column: 2; grid-row: 1; }

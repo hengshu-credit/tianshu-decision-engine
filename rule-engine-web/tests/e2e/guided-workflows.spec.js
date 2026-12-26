@@ -600,6 +600,38 @@ test('外数 API 配置入口收敛为单层主页签且保留完整配置入口
   assertClean()
 })
 
+test('外数 API 配置检查直接定位对应页签，切换分组保留响应配置', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const { assertClean } = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: workflowFixtures() })
+  await page.setViewportSize({ width: 1280, height: 620 })
+  await page.goto(origin + '/#/datasource/api/22?projectId=1')
+  const guide = page.getByRole('region', { name: '外数 API 配置进度' })
+  const selectedTab = page.locator('.config-tabs > .el-tabs__header [aria-selected="true"]')
+  const openStep = async (key, label) => {
+    await guide.locator('[data-step="' + key + '"]').click()
+    await expect(selectedTab).toHaveText(label)
+    await expect(selectedTab).toBeInViewport()
+    await expect(selectedTab).toBeFocused()
+  }
+  await page.getByRole('button', { name: /稳定性策略/ }).click()
+  await openStep('response', '响应结构')
+  await page.getByRole('button', { name: '添加响应条件分支' }).click()
+  await page.getByPlaceholder('分支名称').fill('核验成功')
+  await page.getByRole('button', { name: /高级能力/ }).click()
+  await expect(selectedTab).toHaveText('脚本处理')
+  await openStep('request', '请求字段')
+  await expect(page.getByRole('button', { name: '添加请求条件分支' })).toBeVisible()
+  await openStep('response', '响应结构')
+  await expect(page.getByPlaceholder('分支名称')).toHaveValue('核验成功')
+  await openStep('preview', '接口测试')
+  await expect(page.getByRole('button', { name: '生成请求预览' })).toBeVisible()
+  await guide.locator('[data-step="basic"]').click()
+  await expect(page.locator('.api-detail-page .basic-panel .panel-title')).toBeInViewport()
+  await guide.locator('[data-step="effective"]').click()
+  await expect(page.getByRole('button', { name: '保存草稿', exact: true })).toBeInViewport()
+  assertClean()
+})
+
 test('外数异常重试提示随条件分支次数变化，不阻碍不重试配置', async ({ page }) => {
   const apiData = workflowFixtures()
   const detail = apiData.get('/api/rule/datasource/api-config/22')

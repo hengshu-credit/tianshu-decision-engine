@@ -41,10 +41,13 @@
       ref="form"
       :model="form"
       :rules="rules"
-      label-width="110px"
+      label-width="120px"
       size="small"
-      class="detail-form"
+      class="detail-form configuration-form"
+      scroll-to-error
+      :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
     >
+      <h3 class="configuration-heading">基本信息</h3>
       <el-row :gutter="12">
         <el-col :span="12">
           <el-form-item label="作用范围">
@@ -92,6 +95,7 @@
           </el-form-item>
         </el-col>
       </el-row>
+      <h3 class="configuration-heading">服务与鉴权</h3>
       <el-row :gutter="12">
         <el-col :span="12">
           <el-form-item label="服务提供方">
@@ -118,7 +122,7 @@
           </el-form-item>
         </el-col>
       </el-row>
-      <el-form-item label="基础地址" prop="baseUrl">
+      <el-form-item label="基础地址" prop="baseUrl" :required="form.protocol !== 'RULE_ENGINE'">
         <el-input v-model="form.baseUrl" :placeholder="baseUrlPlaceholder()" />
         <div class="field-help">{{ baseUrlHelp() }}</div>
       </el-form-item>
@@ -140,7 +144,7 @@
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="Token缓存秒">
+          <el-form-item label="Token 缓存（秒）">
             <el-input-number
               v-model="form.tokenCacheSeconds"
               :min="0"
@@ -218,6 +222,7 @@ export default {
         ],
         baseUrl: [
           {
+            required: true,
             validator: (rule, value, callback) => {
               if (
                 this.form.protocol === 'RULE_ENGINE' ||
@@ -228,7 +233,7 @@ export default {
               }
               callback(new Error('请输入基础地址'))
             },
-            trigger: 'blur',
+            trigger: ['blur', 'change'],
           },
         ],
         projectId: [
@@ -350,7 +355,7 @@ export default {
       }
     },
     onScopeChange(scope) {
-      if (scope === 'GLOBAL') this.form.projectId = 0
+      this.form.projectId = scope === 'GLOBAL' ? 0 : null
       this.loadApiPickerOptions()
     },
     onProtocolChange(protocol) {

@@ -345,6 +345,9 @@
     >
       <el-form
         ref="uploadForm"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="uploadForm"
         :disabled="uploading"
         :rules="uploadRules"
@@ -412,7 +415,7 @@
                 <template #append><el-button @click="$refs.sftpDialog.open()">浏览文件</el-button></template>
               </el-input>
               <sftp-dialog ref="sftpDialog" :accept="supportedModelAccept" @select="sftpPath = $event" />
-              <p class="model-file-hint">填写个人上传目录中的相对路径。支持 {{ supportedModelAccept }}。</p>
+              <p class="model-file-hint">填写个人上传目录中的相对路径。支持 {{ supportedModelFormats }}。</p>
             </template>
             <template v-else>
               <el-upload
@@ -430,7 +433,7 @@
                 <el-icon class="model-file-icon" aria-hidden="true"><DocumentAdd /></el-icon>
                 <span class="model-file-prompt">
                   <strong>{{ selectedFile ? '更换文件' : '选择文件' }}</strong> 或拖入模型
-                  <small>支持 {{ supportedModelAccept }}</small>
+                  <small>支持 {{ supportedModelFormats }}</small>
                 </span>
               </el-upload>
               <p class="model-file-hint">上传后自动解析输入输出字段，可在模型详情页填写测试参数。</p>
@@ -652,6 +655,9 @@
     >
       <el-form
         ref="toGlobalForm"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="toGlobalForm"
         :disabled="toGlobalLoading"
         :rules="toGlobalRules"
@@ -699,6 +705,9 @@
     >
       <el-form
         ref="editForm"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="editForm"
         :disabled="editLoading"
         :rules="editRules"
@@ -995,6 +1004,7 @@ export default {
       runtimeCapabilitiesRequestId: 0,
       uploadForm: createUploadForm(),
       uploadRules: {
+        projectId: [{ required: true, message: '请选择所属项目', trigger: 'change' }],
         modelCode: [
           reservedCodeRule,
           {
@@ -1117,6 +1127,7 @@ export default {
   computed: {
     canManagePython() { return hasPermission('model:python-code') },
     supportedModelAccept() { return this.canManagePython ? '.onnx,.pmml,' + pythonFileAccept : '.onnx,.pmml' },
+    supportedModelFormats() { return this.supportedModelAccept.split(',').join(', ') },
     isPythonFile() { return isPythonPackageFile(this.fileSource === 'SFTP' ? this.sftpPath : this.selectedFileName) },
     isOnnxFile() {
       const name =
@@ -1691,6 +1702,8 @@ export default {
   }
 }
 .model-file-prompt {
+  min-width: 0;
+  overflow-wrap: anywhere;
   line-height: 1.5;
   color: var(--tianshu-text-secondary);
 }
@@ -1720,8 +1733,8 @@ export default {
 }
 .runtime-hint {
   margin-top: 4px;
-  color: var(--tianshu-text-tertiary);
-  font-size: 11px;
+  color: var(--tianshu-text-secondary);
+  font-size: 12px;
   line-height: 1.5;
 }
 .runtime-hint-error {

@@ -3661,6 +3661,8 @@ export default {
 .open-api-actions,
 .open-api-switches {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -3668,6 +3670,8 @@ export default {
 .open-api-toolbar {
   margin-bottom: 12px;
 }
+.open-api-toolbar > :first-child { flex: 1 1 300px; min-width: 0; }
+.open-api-actions > .el-button { margin-left: 0; }
 .open-api-actions,
 .open-api-switches {
   justify-content: flex-start;
@@ -3713,6 +3717,7 @@ export default {
 }
 .open-api-help {
   margin-top: 4px;
+  overflow-wrap: anywhere;
   color: var(--tianshu-text-tertiary);
   font-size: 12px;
   line-height: 1.6;

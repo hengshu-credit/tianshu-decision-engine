@@ -43,7 +43,7 @@ function setFixedValue(value) {
 </script>
 <style scoped>
 .example-editor { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
-.example-editor > :first-child { flex: 0 1 145px; }
+.example-editor > :first-child { flex: 0 1 168px; }
 .example-editor > .el-input, .example-editor > .el-textarea, .example-editor > .case-example-picker { flex: 1 1 180px; min-width: 0; }
-.example-help { flex-basis: 100%; color: var(--tianshu-text-secondary); font-size: 12px; }
+.example-help { flex-basis: 100%; color: var(--tianshu-text-secondary); font-size: 12px; line-height: 1.5; }
 </style>

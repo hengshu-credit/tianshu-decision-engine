@@ -239,6 +239,9 @@
     >
       <el-form
         ref="form"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="form"
         :disabled="saving"
         :rules="rules"
@@ -259,7 +262,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item v-if="form.scope === 'PROJECT'" label="所属项目">
+            <el-form-item v-if="form.scope === 'PROJECT'" label="所属项目" prop="projectId">
               <project-resource-select
                 v-model="form.projectId"
                 style="width: 100%"
@@ -283,7 +286,7 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <el-form-item label="名单类型">
+        <el-form-item label="名单类型" class="list-type-status">
           <el-select v-model="form.listType" style="width: 180px">
             <el-option
               v-for="item in listTypeOptions"
@@ -298,7 +301,6 @@
             :inactive-value="0"
             active-text="启用"
             inactive-text="停用"
-            style="margin-left: 16px"
           />
         </el-form-item>
         <el-form-item label="说明">
@@ -384,6 +386,7 @@ export default {
         { label: '其他', value: 'OTHER' },
       ],
       rules: {
+        projectId: [{ required: true, message: '请选择所属项目', trigger: 'change' }],
         listCode: [
           reservedCodeRule,
           { required: true, message: '请输入名单编码', trigger: 'blur' },
@@ -461,7 +464,7 @@ export default {
       this.dialogVisible = true
     },
     onScopeChange(scope) {
-      if (scope === 'GLOBAL') this.form.projectId = 0
+      this.form.projectId = scope === 'GLOBAL' ? 0 : null
     },
     async submit() {
       if (this.saving) return
@@ -530,3 +533,7 @@ export default {
   },
 }
 </script>
+
+<style scoped>
+.list-type-status :deep(.el-form-item__content) { gap: 8px 16px; }
+</style>

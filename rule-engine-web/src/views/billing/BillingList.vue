@@ -783,6 +783,9 @@
     >
       <el-form
         ref="configForm"
+        class="configuration-form"
+        scroll-to-error
+        :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
         :model="configForm"
         :disabled="configSaving"
         :rules="configRules"

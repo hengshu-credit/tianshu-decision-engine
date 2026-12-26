@@ -43,7 +43,9 @@
       :rules="rules"
       label-width="118px"
       size="small"
-      class="detail-form"
+      class="detail-form configuration-form"
+      scroll-to-error
+      :scroll-into-view-options="{ block: 'center', inline: 'nearest' }"
     >
       <config-layer-guide
         guide-id="api.steps"
@@ -180,7 +182,7 @@
         </button>
       </section>
 
-      <el-tabs v-model="activeConfigTab" class="config-tabs" :before-leave="validateActiveEditors" @tab-change="syncConfigGroupForTab">
+      <el-tabs ref="configTabBar" v-model="activeConfigTab" class="config-tabs" :before-leave="validateActiveEditors" @tab-change="syncConfigGroupForTab">
         <el-tab-pane
           v-if="isConfigTabVisible('auth')"
           label="接口鉴权"
@@ -1535,7 +1537,7 @@ export default {
       ]
     },
     visibleExecutionTabNames() {
-      if (!this.form.executionConfig) return []
+      if (!this.form.executionConfig || !['business', 'reliability'].includes(this.activeConfigGroup)) return []
       const tabs = this.activeConfigGroup === 'reliability' ? this.executionPolicyTabs : this.executionTabs
       return tabs.map(item => `execution.${item.name}`)
     },
@@ -1564,7 +1566,7 @@ export default {
           key: 'request',
           order: 2,
           label: '请求数据',
-          tab: 'execution',
+          tab: 'execution.request',
           status: requestReady ? 'READY' : 'ATTENTION',
           help: requestReady ? '已有请求结构' : '按接口文档配置参数或请求体',
         },
@@ -1572,7 +1574,7 @@ export default {
           key: 'response',
           order: 3,
           label: '响应数据',
-          tab: 'execution',
+          tab: 'execution.response',
           status: responseReady ? 'READY' : 'ATTENTION',
           help: responseReady ? '已有输出映射' : '建议配置业务需要的输出字段',
         },
@@ -1648,14 +1650,12 @@ export default {
       return this.visibleConfigTabs.some((item) => item.name === name)
     },
     syncConfigGroupForTab(name) {
-      if (String(name).startsWith('execution.')) {
-        this.activeConfigGroup = this.executionPolicyTabs.some(item => `execution.${item.name}` === name)
-          ? 'reliability'
-          : 'business'
-        return
-      }
       const item = this.configTabs.find((tab) => tab.name === name || name.startsWith(`${tab.name}.`))
-      if (item) this.activeConfigGroup = item.group
+      if (!item) return false
+      this.activeConfigGroup = item.name === 'execution' && this.executionPolicyTabs.some(tab => `execution.${tab.name}` === name)
+        ? 'reliability'
+        : item.group
+      return true
     },
     switchConfigGroup(group) {
       if (!this.validateActiveEditors()) return
@@ -1668,21 +1668,16 @@ export default {
       }
     },
     goToConfigTab(name) {
-      if (!this.validateActiveEditors()) return
-      const tab = this.configTabs.find((item) => item.name === name)
-      if (!tab) return
-      this.activeConfigGroup = tab.group
-      this.activeConfigTab = name === 'execution' ? 'execution.request' : tab.name
+      if (!this.validateActiveEditors() || !this.syncConfigGroupForTab(name)) return false
+      this.activeConfigTab = name === 'execution' ? 'execution.request' : name
+      return true
     },
-    goToChecklistItem(item) {
-      if (item && item.tab) {
-        this.goToConfigTab(item.tab)
-        return
-      }
-      const panel = this.$el && this.$el.querySelector('.basic-panel')
-      if (panel && panel.scrollIntoView) {
-        panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }
+    async goToChecklistItem(item) {
+      if (!item || (item.tab && !this.goToConfigTab(item.tab))) return
+      await this.$nextTick()
+      const selector = item.tab ? '.config-tabs' : item.key === 'effective' ? '.detail-actions' : '.basic-panel'
+      this.$el?.querySelector(selector)?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+      if (item.tab) this.$refs.configTabBar?.tabNavRef?.focusActiveTab?.()
     },
     ownsDetailRoute() {
       return this.routeActive !== false && (!this.detailRoutePath || this.detailRoutePath === this.$route.path)

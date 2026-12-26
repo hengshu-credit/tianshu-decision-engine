@@ -65,32 +65,42 @@ export default {
 
 <style scoped lang="scss">
 .source-selector {
+  container: source-selector / inline-size;
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
 .source-option {
   display: flex;
   min-width: 0;
-  min-height: 76px;
   flex-direction: column;
   align-items: flex-start;
-  padding: 11px 12px;
+  padding: 10px;
   border: 1px solid var(--tianshu-border-subtle);
   border-radius: 8px;
   background: var(--tianshu-bg-surface);
-  color: var(--tianshu-text-tertiary);
+  color: var(--tianshu-text-primary);
+  font: inherit;
   cursor: pointer;
   text-align: left;
 }
 
-.source-option:hover,
-.source-option.is-active {
+.source-option:enabled:not(.is-active):hover {
   border-color: var(--tianshu-info-border);
+  background: var(--tianshu-bg-hover);
+}
+
+.source-option.is-active {
+  border-color: var(--el-color-primary);
   background: var(--tianshu-info-bg);
-  box-shadow: 0 5px 14px var(--tianshu-primary-shadow);
+  color: var(--tianshu-primary-text);
+}
+
+.source-option:focus-visible {
+  outline: 2px solid var(--tianshu-primary-text);
+  outline-offset: 2px;
 }
 
 .source-option:disabled {
@@ -102,29 +112,46 @@ export default {
   display: flex;
   width: 100%;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  color: var(--tianshu-text-primary);
+  flex-wrap: wrap;
+  gap: 4px 6px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.source-option__title::before {
+  content: '';
+  box-sizing: border-box;
+  flex: 0 0 12px;
+  height: 12px;
+  border: 1px solid var(--tianshu-border);
+  border-radius: 50%;
+  background: var(--tianshu-bg-surface);
+}
+
+.is-active > .source-option__title::before {
+  border: 4px solid var(--el-color-primary);
 }
 
 .source-option__title small {
+  margin-inline-start: auto;
   color: var(--tianshu-info-text);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .source-option__help {
-  margin-top: 6px;
-  color: var(--tianshu-text-tertiary);
-  font-size: 11px;
-  line-height: 1.45;
+  margin-top: 4px;
+  color: var(--tianshu-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-@media (max-width: 760px) {
-  .source-selector {
-    grid-template-columns: 1fr 1fr;
-  }
+@container source-selector (width < 680px) {
+  .source-option { grid-column: span 2; }
+}
+
+@container source-selector (width < 336px) {
+  .source-option { grid-column: 1 / -1; }
 }
 </style>
