@@ -16,7 +16,9 @@ test('内置 MCP 通过官方管理器独占注册，按账户鉴权，停用撤
   let mode = 'read-only'
   let decision = 'rejected'
   let executions = 0
+  let queries = 0
   let calls = 0
+  let catalogAvailable = true
   const endpoint = 'http://localhost/native-engine'
   const connect = async (entry: Registration) => {
     const client = new Client({ name: 'connector-test', version: '1.0.0' })
@@ -36,9 +38,18 @@ test('内置 MCP 通过官方管理器独占注册，按账户鉴权，停用撤
       const { tool } = JSON.parse(String(init?.body))
       if (operation === 'catalog') {
         calls++
-        return Response.json({ success: true, data: [{ name: 'prepare_design', description: '设计', _meta: { 'tianshu/mode': 'draft' },
-          inputSchema: { required: ['ruleId'], examples: [{ ruleId: '' }] } }] })
+        if (!catalogAvailable) return Response.json({ success: false, message: '目录已失效' }, { status: 403 })
+        return Response.json({ success: true, data: [
+          { name: 'prepare_design', description: '设计', _meta: { 'tianshu/mode': 'draft' },
+            inputSchema: { required: ['ruleId'], examples: [{ ruleId: '' }] } },
+          { name: 'inspect_test', description: '查询测试单 ' + calls, _meta: { 'tianshu/mode': 'inspect' },
+            inputSchema: { required: ['id'], examples: [{ id: '', rowNo: 1 }], properties: {
+              id: { type: 'string', description: '测试单 UUID', format: 'uuid' },
+              rowNo: { type: 'integer', description: '批次行号，从 1 开始', minimum: 1 },
+            } } },
+        ] })
       }
+      if (operation === 'query') queries++
       if (operation === 'execute') executions++
       return Response.json({ success: true, data: { operation: tool, mode: 'draft', executed: operation === 'execute' } })
     }
@@ -68,6 +79,28 @@ test('内置 MCP 通过官方管理器独占注册，按账户鉴权，停用撤
     assert.ok(calls > 0)
     const catalog = await client.callTool({ name: 'engine_catalog', arguments: { keyword: 'prepare_design' } })
     assert.match(JSON.stringify(catalog.content), /prepare_design/)
+    const inspect = async (target: Client, refresh = false) => {
+      const result = await target.callTool({ name: 'engine_catalog', arguments: { keyword: 'inspect_test', refresh } })
+      assert.ok(Array.isArray(result.content) && result.content[0].type === 'text')
+      return JSON.parse(result.content[0].text)[0]
+    }
+    const first = await inspect(client)
+    assert.equal(calls, 1, '首次同步的声明可直接复用')
+    assert.deepEqual(first.properties, {
+      id: { type: 'string', description: '测试单 UUID', format: 'uuid' },
+      rowNo: { type: 'integer', description: '批次行号，从 1 开始', minimum: 1 },
+    })
+    assert.equal((await inspect(client, true)).description, '查询测试单 2')
+    await client.listTools()
+    assert.equal((await inspect(client)).description, '查询测试单 3')
+    assert.equal(calls, 3)
+    catalogAvailable = false
+    await assert.rejects(client.listTools(), /目录已失效/)
+    catalogAvailable = true
+    const retry = await Promise.all([inspect(client), inspect(client)])
+    assert.equal(calls, 5, '鉴权失败后撤销旧声明，并发请求只重新获取一次')
+    assert.equal(retry[0].description, '查询测试单 5')
+    assert.deepEqual(retry[1], retry[0])
     const exec = { name: 'mcp__tianshu__engine', callId: 'call1', signal: new AbortController().signal,
       agent: { session: {} }, arguments: { tool: 'prepare_design', arguments: { ruleId: '9' }, execute: true } }
     const request = async () => {
@@ -83,6 +116,7 @@ test('内置 MCP 通过官方管理器独占注册，按账户鉴权，停用撤
     decision = 'allowed-once'
     assert.equal((await run()).value.structuredContent.executed, true)
     assert.equal(executions, 1)
+    assert.equal(queries, 4, '每次业务操作都重新预检')
     const sync = events.get('loader/volatile-update')
     await sync()
     assert.equal(registered.get('tianshu'), entry)
@@ -95,7 +129,10 @@ test('内置 MCP 通过官方管理器独占注册，按账户鉴权，停用撤
     const next = registered.get('tianshu')!
     assert.notEqual(next.headers.Authorization, entry.headers.Authorization)
     assert.equal((await fetch(next.url, { headers: entry.headers })).status, 403)
-    assert.equal((await (await connect(next)).listTools()).tools.length, 2)
+    const reconnected = await connect(next)
+    assert.equal((await inspect(reconnected)).description, '查询测试单 6', '重新启用不得复用旧连接的声明')
+    assert.equal((await reconnected.listTools()).tools.length, 2)
+    assert.equal(calls, 7)
   } finally {
     for (const dispose of cleanup) dispose()
     await Promise.allSettled(clients.map(client => client.close()))

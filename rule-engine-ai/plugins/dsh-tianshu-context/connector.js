@@ -23,6 +23,8 @@ export async function openConnector({ catalog, engine, list, query }) {
     name: name.replace(/^tianshu_/, ''), description, inputSchema: parameters,
   }))
   const stop = new AbortController()
+  // 无状态 HTTP 请求共享本次启用的账户目录，停用后新连接会使用独立的缓存键。
+  const catalogScope = {}
   const http = createServer(async (req, res) => {
     if (req.headers.authorization !== secret || req.headers.origin || req.headers.host !== address) {
       res.writeHead(403).end()
@@ -42,13 +44,12 @@ export async function openConnector({ catalog, engine, list, query }) {
     })
     server.setRequestHandler(ListToolsRequestSchema, async () => {
       // 官方 probe 和首次同步均验证当前账户确实能读取业务目录。
-      const rows = await list(signal)
-      if (!Array.isArray(rows)) throw Error('天枢工具目录不可用')
+      await list({ signal, catalogScope }, true)
       return { tools }
     })
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const args = params.arguments ?? {}
-      if (params.name === 'engine_catalog') return response(await catalog.execute(args, { signal }))
+      if (params.name === 'engine_catalog') return response(await catalog.execute(args, { signal, catalogScope }))
       if (params.name !== 'engine') throw Error('未知的天枢工具')
       return response(await query(args, signal))
     })

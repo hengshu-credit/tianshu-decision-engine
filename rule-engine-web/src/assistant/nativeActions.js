@@ -3,7 +3,7 @@ import { h } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import request from '@/api/request'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
-import { commitAction, prepareAction, summaryOnly } from './engineActions'
+import { assertArguments, commitAction, inspectNative, prepareAction, summaryOnly } from './engineActions'
 
 const path = '/rule/ai/native-actions'
 const identity = () => {
@@ -44,6 +44,14 @@ async function selectPackage(previewOnly) {
 
 // 仅领取服务端按进程密钥和账户验证过的操作。iframe 消息不能发起业务写入。
 export async function runNativeAction(action, guard, signal) {
+  // 只有菜单指引完全来自本页。服务端已在派单前做过 MCP 预检，不再为菜单重复握手和调用。
+  if (action.tool === 'inspect_navigation' && action.mode === 'inspect') {
+    guard()
+    assertArguments(action.arguments)
+    const data = await inspectNative(action.tool, action.arguments)
+    guard()
+    return { operation: action.tool, mode: action.mode, executed: true, status: '查询完成', data }
+  }
   const tool = { tool: action.tool, mode: action.mode, engine: true }
   const receipt = {}
   const options = {

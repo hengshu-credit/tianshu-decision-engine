@@ -1981,6 +1981,27 @@ window.__ModuleLoader__.load({
         ctx.inject(['commandUi', 'sessions', 'conversation'], (scope) => {
           const command = scope.get('commandUi')
           if (!command || !scope.sessions || !scope.conversation) return
+          // 由当前控制台按项目和权限提供固定入口，直接在新标签页演示，不提交对话或更改草稿。
+          if (window.parent !== window) scope.effect(() => command.register({
+            name: 'tianshu-demo',
+            label: () => '操作演示',
+            description: () => '在天枢页面逐步查看操作，不提交业务数据',
+            available: session => Boolean(session?.sessionId),
+            ui: {
+              kind: 'popupSelect',
+              searchLabels: () => ({ placeholder: '搜索演示', empty: '当前范围暂无演示', noResults: '没有匹配的演示' }),
+              options: async session => {
+                const result = await requestHost('list-demos', session.sessionId)
+                if (!result.ok) throw Error(result.error || '无法读取操作演示')
+                return result.options
+              },
+              onSelect: async option => {
+                const target = new URL(option.id)
+                if (!['http:', 'https:'].includes(target.protocol)) throw Error('演示地址无效')
+                window.open(target.href, '_blank', 'noopener,noreferrer')
+              },
+            },
+          }), 'dsh-tianshu-context: /tianshu-demo')
           scope.effect(() => registerContextCommand(
             scope,
             command,

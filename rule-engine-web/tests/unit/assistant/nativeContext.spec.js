@@ -1,5 +1,41 @@
 import { pageFragment, visibleFragment } from '@/assistant/picker'
-import { retainQuote, pendingQuotes, clearQuote } from '@/assistant/nativeContext'
+import { retainQuote, pendingQuotes, clearQuote, referenceContext } from '@/assistant/nativeContext'
+
+function referenced(name, view, context = { type: 'RULE', id: '7', revisionId: '90' }) {
+  return referenceContext(context, {
+    name, path: name === 'DecisionTree' ? '/designer/tree/7' : '/detail/7',
+    matched: [{ instances: { default: view } }],
+  })
+}
+
+test('页面引用取当前规则和真实修订，切换历史版本不带入旧地址或表单内容', () => {
+  const page = { rule: { id: 7, projectId: '9223372036854775807', content: 'private' }, lifecycleRevisionId: 9 }
+  const expected = { type: 'RULE', id: '7', projectId: '9223372036854775807' }
+  expect(referenced('RuleDetail', page)).toEqual({ ...expected, revisionId: '9' })
+  page.detailVersion = { group: 'VERSION', row: { id: 81 } }
+  page.lifecycleRevisionId = 41
+  expect(referenced('RuleDetail', page)).toEqual({ ...expected, versionId: '81', revisionId: '41' })
+  page.lifecycleRevisionId = null
+  expect(referenced('RuleDetail', page)).toEqual({ ...expected, versionId: '81' })
+  page.loading = true
+  expect(referenced('RuleDetail', page)).toEqual({ type: 'RULE', id: '7' })
+  expect(referenced('RuleDetail', { ...page, loading: false, rule: { id: 2 } })).toEqual({ type: 'RULE', id: '7' })
+  expect(referenced('RuleDetail', page, null)).toBeNull()
+})
+
+test('模型的历史版本、草稿和设计器的发布快照使用各自的标识', () => {
+  const context = { type: 'MODEL', id: '7' }
+  const page = { workspaceModel: { id: '7' }, workspaceDraft: { id: '11' } }
+  expect(referenced('ModelDetail', page, context)).toEqual({ ...context, draftId: '11' })
+  page.detailVersion = { group: 'REVISION', row: { id: '12' } }
+  expect(referenced('ModelDetail', page, context)).toEqual({ ...context, draftId: '12' })
+  page.detailVersion = { group: 'VERSION', row: { id: '55' } }
+  expect(referenced('ModelDetail', page, context)).toEqual({ ...context, versionId: '55' })
+  const designer = { definitionId: '7', viewRevision: { state: 'VERSION', sourceId: '13', id: 19 } }
+  expect(referenced('DecisionTree', designer)).toEqual({ type: 'RULE', id: '7', versionId: '13' })
+  designer.viewRevision = { state: 'DRAFT', id: 19 }
+  expect(referenced('DecisionTree', designer)).toEqual({ type: 'RULE', id: '7', revisionId: '19' })
+})
 
 test('引用保留可见 HTML 标签和内容，忽略事件、链接、凭据、敏感列和隐藏子树', () => {
   const view = document.createElement('section')

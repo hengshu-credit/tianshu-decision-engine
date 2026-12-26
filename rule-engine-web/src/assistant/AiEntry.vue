@@ -45,9 +45,10 @@
       <button type="button" @click="picker.cancel()">取消点选 <kbd>Esc</kbd></button>
     </div>
   </Teleport>
+  <AiWalkthrough v-if="route.query.aiGuide && allowed()" :key="route.fullPath" />
 </template>
 <script setup>
-import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
@@ -56,11 +57,14 @@ import { assistant, allowed, contextFor, randomId } from './session'
 import { usePageLocation } from './pageLocation'
 import { savePreferences } from './sessions'
 import { installPicker, pageFragment } from './picker'
-import { retainQuote } from './nativeContext'
+import { referenceContext, retainQuote } from './nativeContext'
+import { demoOptions } from './engineDemos'
+import { routeProjectId } from '@/utils/projectContext'
 import { SIDEBAR_MENUS } from '@/layout/layoutState'
 import { filterMenus, hasPermission } from '@/security/permissionState'
 import './picker.css'
 import AiPanel from './AiPanel.vue'
+const AiWalkthrough = defineAsyncComponent(() => import('./AiWalkthrough.vue'))
 const route = useRoute(),
   router = useRouter(),
   store = useStore()
@@ -171,16 +175,16 @@ function resolveDshPage(fullPath) {
   }
 }
 
-function dshPageSnapshot(fullPath, capture = false) {
+function dshPageSnapshot(fullPath, selection) {
   const page = resolveDshPage(fullPath)
   if (!page) return null
   const current = route.fullPath === fullPath && route.name !== 'AiWorkbench'
-  const fragment = current && capture && pageFragment(document.querySelector('.layout-main'), route)
+  const fragment = current && selection === 'page' && pageFragment(document.querySelector('.layout-main'), route)
   return {
     fullPath: page.fullPath,
     title: page.title,
     name: page.route.name,
-    context: page.context,
+    context: current && selection ? referenceContext(page.context, router.currentRoute.value) : page.context,
     ...(fragment ? { actualData: { kind: 'VISIBLE_PAGE', ...fragment } } : {}),
     current,
   }
@@ -277,7 +281,7 @@ async function referencePage(detail) {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     }
     if (disposed || route.fullPath !== target || !allowed() || assistant().key !== detail.owner) return
-    const page = dshPageSnapshot(target, true)
+    const page = dshPageSnapshot(target, 'page')
     if (!page?.actualData) return detail.respond({ ok: false, error: '页面内容尚不可用。' })
     const response = { ok: true, quote: dshQuote(page) }
     retainQuote(detail, response)
@@ -295,6 +299,8 @@ function handleDshContextMessage(event) {
   if (!detail || typeof detail.respond !== 'function') return
   if (!allowed()) return detail.respond({ ok: false, error: '当前账户没有天枢 AI 使用权限。' })
   if (detail.type === 'begin-pick') return beginDshPick(detail)
+  if (detail.type === 'list-demos')
+    return detail.respond({ ok: true, options: demoOptions(routeProjectId(route, store.state.currentProject)) })
   if (detail.type === 'list-pages') return detail.respond({ ok: true, pages: dshPages() })
   if (detail.type === 'reference-page') return referencePage(detail)
 }
@@ -328,7 +334,7 @@ async function finishPick(type, { ref, refs, navigation, truncated }) {
   if (dsh) {
     if (disposed || !allowed() || dsh.owner !== assistant().key) return dsh.respond({ ok: false, error: '账户或权限已变化，点选结果已丢弃。' })
     if (navigation) return dsh.respond({ ok: false, error: '页面发生切换，点选已取消。' })
-    const page = dshPageSnapshot(route.fullPath)
+    const page = dshPageSnapshot(route.fullPath, 'elements')
     const quotes = type === 'picked' && page ? (refs || [ref]).map(item => dshQuote(page, [item], truncated)) : []
     const response = quotes.length
       ? { ok: true, quote: quotes[0], quotes }
