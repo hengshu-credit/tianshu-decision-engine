@@ -52,6 +52,7 @@ export function testDescription(withTests, skipJavaBuild) {
 }
 
 export const entryScripts = ['install-release.sh', 'compose-down.sh']
+const deploymentTools = ['deploy.py', 'deployment_report.py', 'cluster.py', 'cluster_probe.py', 'offline-images.py']
 
 export function writeDeploymentSelector(sourceRoot, stageRoot, archiveName, offline = false, platform = 'linux/amd64') {
   if (!/^tianshu-deployment-[a-z0-9_-]+\.zip$/i.test(archiveName)) throw new Error('发布包名称无效')
@@ -180,8 +181,7 @@ async function main() {
     }
     writeFileSync(`${pythonArchive}.sha256`, `${await sha256(pythonArchive)}  ${path.basename(pythonArchive)}\n`)
   }
-  cpSync(path.join(sourceRoot, 'scripts/deploy.py'), path.join(stageRoot, 'deploy.py'))
-  cpSync(path.join(sourceRoot, 'scripts/offline-images.py'), path.join(stageRoot, 'offline-images.py'))
+  for (const tool of deploymentTools) cpSync(path.join(sourceRoot, 'scripts', tool), path.join(stageRoot, tool))
   writeDeploymentSelector(sourceRoot, stageRoot, `${archiveName}.zip`, offline, buildPlatform)
   for (const script of entryScripts) cpSync(path.join(sourceRoot, 'scripts', script), path.join(stageRoot, script))
   writeDeploymentReadme(sourceRoot, stageRoot)
@@ -221,7 +221,7 @@ async function main() {
     `Python Runtime 离线镜像：${withPythonImage ? `${path.basename(pythonArchive)}（PYTHON_RUNTIME_IMAGE=${pythonImage}）` : offline ? 'PYTHON_RUNTIME_IMAGE=' + pythonImage : '未构建'}`,
     ...(offline ? [`离线交付：${archiveName}-images/ 和 offline-images.py，CLAMAV_IMAGE=tianshu-clamav:${stamp}，AI_SERVER_IMAGE=tianshu-ai-server:${stamp}，供应商 tianshu-credit-example:${stamp}`] : []),
     `配置：${configRoot ? '附带指定配置；升级保留服务器现有配置' : '仅含示例模板，不含本机凭据'}`,
-    '首次部署打开 DEPLOY.html，选择本机组件并下载统一项目 docker/compose.yaml 和对应的环境文件。默认依赖外接，原有安装保留原拓扑。',
+    `首次本机快速部署：bash install-release.sh ${archiveName}.zip --quickstart。自选组件打开 DEPLOY.html。多机配置见 docs/deployment-cluster.md。`,
     `已有安装日常更新在原目录执行 bash install-release.sh ${archiveName}.zip，详细说明见 README-DEPLOY.md。`,
     '逐项启动服务请使用部署清单中的 docker compose 命令。外部依赖仅填写连接参数。',
     '目录布局：外层 config/docker 管理生效配置和共享服务，deploy-prod/current 为当前应用，previous 保留上一版。',
@@ -236,7 +236,7 @@ async function main() {
   const digest = await sha256(archive)
   writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`)
   const entry = path.join(outputRoot, 'install-release.sh')
-  for (const script of [...entryScripts, 'deploy.py', 'offline-images.py', 'DEPLOY.html']) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
+  for (const script of [...entryScripts, ...deploymentTools, 'DEPLOY.html']) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
   if (offline) {
     const manifest = fullOfflinePlan(readFileSync(path.join(stageRoot,'DEPLOY.html'),'utf8'), path.basename(archive), buildPlatform)
     const planName = archiveName + '-all.json'

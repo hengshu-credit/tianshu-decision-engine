@@ -3,18 +3,26 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'bash install-release.sh 发布包.zip [--with mysql redis sftp es ...] [--sdk] [--python-offline] [--migration-script 迁移脚本]' \
+  printf '%s\n' 'bash install-release.sh 发布包.zip --quickstart [--web-port 9090] [--api-port 8080] [--replicas 2] [--subnet 私网CIDR]' \
+    'bash install-release.sh 发布包.zip [--with mysql redis sftp es ...] [--sdk] [--python-offline] [--migration-script 迁移脚本]' \
+    'bash install-release.sh cluster --help' \
     'bash install-release.sh services' \
-    'bash install-release.sh verify [服务 ...] [--public | --login]' \
+    'bash install-release.sh verify [服务 ...] [--public | --login] [--node http://节点:8080 ...] [--requests 20 --concurrency 4]' \
     'bash install-release.sh archive [--output /备份盘/历史版本.tar]' \
     'bash install-release.sh start 服务 [服务 ...] [--dry-run] [--python-offline] [-p 原项目名] [-f Compose文件 ...]' \
-    '首次安装按 README-DEPLOY.md 手动解压。只启动逐项列出的服务，外部连接无需启动本机服务。'
+    '快速安装仅用于新目录，启动 MySQL、Redis、SFTP、server 和 web。自选服务参考 README-DEPLOY.md。'
 }
 if (( $# < 1 )); then
   usage >&2
   exit 2
 fi
 if [[ $1 == --help || $1 == -h ]]; then usage; exit 0; fi
+if [[ $1 == cluster ]]; then
+  helper="$(dirname -- "${BASH_SOURCE[0]}")/cluster.py"
+  [[ -f "$helper" ]] || { echo '请将同版 cluster.py 放在 install-release.sh 旁。' >&2; exit 1; }
+  shift
+  exec python3 -B -X utf8 "$helper" "$@"
+fi
 if [[ $1 == start || $1 == services || $1 == verify || $1 == status || $1 == archive ]]; then
   helper="$(dirname -- "${BASH_SOURCE[0]}")/deploy.py"
   [[ -f "$helper" ]] || { echo '请将同版 deploy.py 放在 install-release.sh 旁，或先用新版 ZIP 执行日常更新。' >&2; exit 1; }

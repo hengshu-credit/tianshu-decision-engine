@@ -6,10 +6,12 @@ from datetime import datetime, timezone
 import getpass
 import hashlib
 import http.cookiejar
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -23,6 +25,13 @@ from urllib.parse import quote, urljoin, urlsplit
 
 
 APP_SERVICES = ('python-runtime', 'server', 'web', 'runtime-sdk', 'sdk')
+REPORT = None
+
+
+def phase(name):
+    if REPORT:
+        REPORT.phase(name)
+
 SERVICE_ORDER = ('mysql', 'redis', 'kafka', 'elasticsearch') + APP_SERVICES
 LAYOUT_FILE = '.deployment-layout.json'
 APP_RECORD = '.deployment-apps.json'
@@ -165,8 +174,17 @@ def verify_es(identifier, target, audit):
 
 def verify_started_service(plan, target, service, *, audit=False):
     """确认 Compose 成功返回后，容器真的按解析后的配置运行。"""
+    if not REPORT:
+        return inspect_started_service(plan, target, service, audit=audit)
+    with REPORT.service(service, _expected_replicas(plan, service)):
+        return inspect_started_service(plan, target, service, audit=audit)
+
+
+def inspect_started_service(plan, target, service, *, audit=False):
     service_config = plan['config']['services'][service]
     identifiers = _compose_service_ids(plan, target, service)
+    if REPORT:
+        REPORT.inventory(identifiers)
     expected = _expected_replicas(plan, service)
     if len(identifiers) != expected:
         raise DeployError(f'服务 {service} 实际运行 {len(identifiers)} 个副本，期望 {expected} 个。')
@@ -178,6 +196,8 @@ def verify_started_service(plan, target, service, *, audit=False):
     degraded = []
     check_errors = []
     for identifier in identifiers:
+        if REPORT:
+            REPORT.checking(identifier)
         state = _inspect_json(identifier, '{{json .State}}', target)
         if not state.get('Running'):
             raise DeployError(f'服务 {service} 的容器未运行：{identifier}')
@@ -222,10 +242,16 @@ def verify_started_service(plan, target, service, *, audit=False):
                 raise DeployError(f'{service} 副本 {identifier[:12]} 功能探测失败：{completed_probe}')
         if service == 'server':
             try:
-                degraded.extend(read_component_checks(identifier, state.get('StartedAt'), target, configured_environment,
-                                                      audit, plan.get('require_snapshot', False)))
+                issues = read_component_checks(identifier, state.get('StartedAt'), target, configured_environment,
+                                               audit, plan.get('require_snapshot', False))
+                degraded.extend(issues)
             except DeployError as error:
                 check_errors.append(str(error))
+                if REPORT:
+                    REPORT.replica('失败')
+                continue
+        if REPORT:
+            REPORT.replica('降级' if service == 'server' and issues else '通过')
     if check_errors:
         raise DeployError('；'.join(check_errors))
     if service == 'server':
@@ -274,6 +300,8 @@ def check_snapshot(identifier, report, env, started_ms, audit):
         else:
             result = '连接失败' if status == 'DOWN' else '状态与配置不符'
         summary.append(name + '=' + result)
+        if REPORT:
+            REPORT.component(name, result)
         if result not in ('连接成功', '未启用'):
             problems.append(name)
     print(f'server {identifier[:12]} 当前探测：' + '，'.join(summary), flush=True)
@@ -523,6 +551,98 @@ def verify_release(release):
                                       for p in python.rglob('*')):
             raise DeployError('Python Runtime 含清单外的文件或符号链接。')
     return verified
+
+
+def quickstart_digest(config, compose):
+    # 续装允许安装器补写本机主机密钥指纹，不能在重试时悄悄切换项目、依赖或挂载。
+    env = re.sub(rb'(?m)^ENGINE_SFTP_HOST_FINGERPRINT=.*$', b'ENGINE_SFTP_HOST_FINGERPRINT=', config.read_bytes())
+    return hashlib.sha256(env + b'\0' + compose.read_bytes()).hexdigest()
+
+
+def prepare_quickstart(release, target, verified, options):
+    """仅在新目录创建本机五服务项目。失败续装复用密钥，永不重置已安装的配置。"""
+    ports = (options.web_port, options.api_port)
+    if any(not 1 <= port <= 65535 for port in ports) or len(set(ports)) != 2:
+        raise DeployError('Web 和 API 端口须在 1 到 65535 之间，且不能相同。')
+    if not 1 <= options.replicas <= 32:
+        raise DeployError('server 副本数须在 1 到 32 之间。')
+    subnet = options.subnet
+    if subnet:
+        try:
+            network = ipaddress.IPv4Network(subnet)
+        except ValueError:
+            raise DeployError('请指定有效的 IPv4 子网 CIDR。') from None
+        if not any(network.subnet_of(ipaddress.ip_network(block)) for block in
+                   ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')) or network.num_addresses < options.replicas + 10:
+            raise DeployError('请指定有足够地址的私有 IPv4 子网，并避开现有网段。')
+        subnet = str(network)
+    config = target / '.env.server'
+    compose = target / 'docker' / UNIFIED_FILE
+    marker = target / '.quickstart.json'
+    settings = dict(web=ports[0], api=ports[1], replicas=options.replicas, subnet=subnet or '')
+    if any((target / name).exists() for name in (APP_RECORD, LAYOUT_FILE, 'config', 'deploy-prod', '.env.client', '.env')):
+        raise DeployError('快速安装仅适用于新目录。已有环境请去掉 --quickstart，按原配置更新。')
+    template = '.env.server.example'
+    if template not in verified or any((release / name).exists() for name in ('.env.server', '.env.client')):
+        raise DeployError('快速安装需要已校验的公开配置模板，不能带入私有配置。')
+    text = (release / template).read_text(encoding='utf-8')
+    keys = set(re.findall(r'(?m)^([A-Z0-9_]+)=', text))
+    conflicts = (keys | {'COMPOSE_PROJECT_NAME', 'SFTP_SERVER_JAR', 'COMPOSE_FILE', 'COMPOSE_ENV_FILES'}) & os.environ.keys()
+    conflicts.discard('SPRING_SQL_INIT_MODE')
+    if conflicts:
+        raise DeployError('快速安装请清除与配置同名的环境变量：' + '、'.join(sorted(conflicts)))
+    if marker.exists():
+        if any(item.resolve() != item or not item.is_file() for item in (marker, compose, config)):
+            raise DeployError('上次快速安装文件不完整，请先核对实际目录。')
+        settings['digest'] = quickstart_digest(config, compose)
+        if json.loads(marker.read_text(encoding='utf-8')) != settings:
+            raise DeployError('配置或参数已改变，请先核对原快速安装目录和命令。')
+        print('继续上次快速安装，沿用原有凭据和数据。', flush=True)
+        return
+    if any(path.exists() or path.is_symlink() for path in (config, compose.parent, marker)):
+        raise DeployError('快速安装不会覆盖已有配置或 docker 目录，请使用新安装目录。')
+    project = 'tianshu-' + secrets.token_hex(5)
+    values = dict(DEPLOY_PROJECT=project, ENGINE_NETWORK=project + '-engine', MYSQL_HOST='mysql',
+                  REDIS_HOST='redis', ENGINE_SFTP_HOST='sftp', ENGINE_SFTP_HOST_FINGERPRINT='',
+                  FRONTEND_PORT=str(ports[0]), SERVER_PUBLIC_PORT=str(ports[1]), SERVER_REPLICAS=str(options.replicas),
+                  RULE_GLOBAL_ACCESS_ENABLED='false', RULE_GLOBAL_ACCESS_PUBLIC_KEY='',
+                  RULE_ENGINE_INITIAL_DATA_ENABLED='false')
+    for prefix in ('APP', 'SERVER_PUBLIC', 'MYSQL', 'REDIS', 'ENGINE_SFTP'):
+        values[prefix + '_BIND_ADDRESS'] = '127.0.0.1'
+    for key in ('MYSQL_PASSWORD', 'MYSQL_ROOT_PASSWORD', 'REDIS_PASSWORD', 'RULE_AUTH_MASTER_KEY',
+                'ENGINE_SFTP_PASSWORD', 'KAFKA_PASSWORD'):
+        values[key] = secrets.token_hex(32)
+    for key, value in values.items():
+        text, count = re.subn(r'(?m)^' + key + '=.*$', key + '=' + value, text)
+        if count != 1:
+            raise DeployError('快速安装模板字段缺失或重复：' + key)
+    text += '\nSFTP_SERVER_JAR=./rule-engine-sftp/server.jar\n'
+    lines = ['name: ${DEPLOY_PROJECT}', 'services:']
+    for service in CORE:
+        stack = 'server' if service == 'web' else service
+        lines += ['  ' + service + ':', '    extends: {file: docker-compose.' + stack + '.yml, service: ' + service + '}']
+        if service in ('mysql', 'redis', 'sftp'):
+            lines.append('    ports: !reset []')
+        if service == 'sftp':
+            lines.append('    networks: [rule-engine]')
+    lines += ['volumes:', '  server-logs: {}', '  model-files: {}', '  sftp-data: {}',
+              'networks:', '  rule-engine:', '    name: ${ENGINE_NETWORK}']
+    if subnet:
+        lines += ['    ipam:', '      config:', '        - subnet: ' + subnet]
+    with tempfile.TemporaryDirectory(dir=target, prefix='.quickstart-') as temp:
+        stage = Path(temp)
+        staged = stage / config.name
+        with staged.open('x', encoding='utf-8') as stream:
+            staged.chmod(0o600)
+            stream.write(text)
+        install_app_definitions(release, stage, verified, infrastructure=('mysql', 'redis', 'sftp'))
+        (stage / 'docker' / UNIFIED_FILE).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        settings['digest'] = quickstart_digest(staged, stage / 'docker' / UNIFIED_FILE)
+        (stage / marker.name).write_text(json.dumps(settings), encoding='utf-8')
+        staged.rename(config)
+        (stage / 'docker').rename(compose.parent)
+        (stage / marker.name).rename(marker)
+    print('已创建本机独立项目。MySQL、Redis、SFTP 仅在项目网络内可用，请安全备份 .env.server。', flush=True)
 
 
 def install_app_definitions(release, target, verified, sdk=False, infrastructure=()):
@@ -1345,6 +1465,8 @@ def start_requested(command, target, names, project=None, files=(), dry_run=Fals
             since = datetime.now(timezone.utc).isoformat()
             result = subprocess.run(args, cwd=target, timeout=1800)
             if result.returncode:
+                if REPORT:
+                    REPORT.failed_service(args[-1])
                 report_start_failure(plan, target, args[-1], since)
                 if name == 'kibana':
                     raise DeployError(f'Compose 启动 kibana 失败，退出码 {result.returncode}。'
@@ -1459,7 +1581,14 @@ def verify_service(argv):
     parser.add_argument('-f', '--file', action='append', default=[])
     parser.add_argument('--public', action='store_true', help='验证 Kibana 对外入口和登录页')
     parser.add_argument('--login', action='store_true', help='交互登录 Kibana 并读取订单历史保存对象')
+    if REPORT or __name__ == '__main__':
+        import cluster_probe
+        cluster_probe.add_arguments(parser)
     options = parser.parse_args(argv)
+    if REPORT and not options.node and any(getattr(options, key) is not None for key in
+                                          ('concurrency', 'requests', 'max_p95_ms', 'probe_deadline')):
+        raise DeployError('并发验收参数须搭配 --node 指定节点入口。')
+    phase('定位已部署服务')
     target = Path.cwd().resolve()
     check_install_layout(target)
     command = detect_compose()
@@ -1474,6 +1603,8 @@ def verify_service(argv):
                 installed.update(row['services'])
         if (target / 'docker' / UNIFIED_FILE).is_file() and (installed or not options.project_name):
             installed.update(('server', 'web'))
+            if (target / '.quickstart.json').is_file():
+                installed.update(CORE)
         names = [s for s in installed if s in SERVICE_STACKS or s == 'sdk']
         if not names:
             raise DeployError('本安装尚未发现已部署服务。')
@@ -1484,6 +1615,7 @@ def verify_service(argv):
         raise DeployError('入口验收请指定已部署的 kibana 服务。')
     failures = []
     for name in ordered_services(names):
+        phase('运行态核验 ' + name)
         try:
             plan, args = single_service_plan(command, target, name, options.project_name, options.file)
             verify_started_service(plan, target, args[-1], audit=True)
@@ -1492,8 +1624,16 @@ def verify_service(argv):
                     verify_kibana_entry(_service_environment(plan['config']['services'][name]), options.login)
                 if not options.login:
                     print('本次未验证读者登录，交互验收可执行 bash install-release.sh verify kibana --login。')
-        except DeployError as error:
+        except (DeployError, OSError, subprocess.TimeoutExpired, ValueError) as error:
             failures.append(f'{name}: {error}')
+            if REPORT:
+                REPORT.failed_service(name)
+    if REPORT and options.node:
+        phase('跨节点 HTTP 验收')
+        REPORT.cluster = cluster_probe.run(options)
+        cluster_probe.print_summary(REPORT.cluster)
+        if not REPORT.cluster['passed']:
+            failures.append('集群节点探测未达到要求，请检查各入口与延迟阈值。')
     if failures:
         raise DeployError('运行态核验失败：\n' + '\n'.join(failures))
     print('服务运行态核验完成。', flush=True)
@@ -1732,6 +1872,8 @@ def start_apps(plans, target, backup=None, python_offline=False, *, recovering=F
                 run(plan['args'] + args + [service], cwd=target)
                 degraded.update(verify_started_service(plan, target, service) or [])
             except (DeployError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+                if REPORT:
+                    REPORT.failed_service(service)
                 report_start_failure(plan, target, service, since)
                 if not recovering:
                     raise
@@ -1831,7 +1973,7 @@ def install_release_tools(release, target, verified):
     # 独立服务使用已经完整校验的工具，应用制品仍走单独的更新与回退流程。
     if release == target or 'install-release.sh' not in verified:
         return
-    for entry in ('deploy.py', 'install-release.sh', 'compose-down.sh'):
+    for entry in ('deployment_report.py', 'cluster_probe.py', 'cluster.py', 'deploy.py', 'install-release.sh', 'compose-down.sh'):
         if entry not in verified:
             continue
         replace_file(release / entry, target / entry)
@@ -2101,6 +2243,7 @@ def verify_python_upgrade(release, target, plan, backup, python_offline=False):
 
 
 def deploy(release, target, command, sdk=False, client_only=False, migration=None, python_offline=False):
+    phase('应用连接与协议预检')
     validate_layout(release, target)
     plans = discover_plans(command, target, sdk, client_only)
     for plan in plans:
@@ -2113,6 +2256,7 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
                                   '并核对原文件卷与网关转发，再更新应用。')
         preflight_protocols(plan, target, release)
         plan['require_snapshot'] = True
+    phase('制品检查与备份')
     versioned = (target / LAYOUT_FILE).is_file()
     app_root = target / 'deploy-prod'
     backup_root = app_root / 'history' if versioned else target / 'backups'
@@ -2136,12 +2280,15 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
         # 从停服开始，备份和暂存的旧制品交由下方回退流程管理。
         cleanup.pop_all()
     try:
+        phase('停止旧应用')
         stop_apps(plans, target)
         print('[3/5] 旧应用已停止，共享 MySQL / Redis / Kafka 保持运行。', flush=True)
         if migration:
+            phase('运行指定迁移脚本')
             environment = dict(os.environ, TIANSHU_RELEASE_DIR=str(release),
                                TIANSHU_DEPLOY_DIR=str(target), TIANSHU_BACKUP_DIR=str(backup))
             run(['bash', str(migration)], cwd=target, env=environment)
+        phase('替换应用制品')
         for item in artifacts:
             dest, stage = item['destination'], item['stage']
             if dest.exists():
@@ -2154,7 +2301,10 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
                 raise
             item['installed'] = True
         print('[4/5] 应用制品已替换，正在重启并等待健康检查。', flush=True)
+        phase('启动与逐副本核验')
         degraded = start_apps(plans, target, backup, python_offline)
+        if REPORT:
+            REPORT.degraded.update(degraded)
         if versioned:
             previous = app_root / 'previous'
             if previous.exists():
@@ -2218,6 +2368,11 @@ def main():
     parser = argparse.ArgumentParser(description='校验、备份、更新 JAR/dist 并重启应用；保留共享基础设施。')
     parser.add_argument('--target', type=Path, default=Path.cwd(), help='固定安装目录，默认当前目录')
     parser.add_argument('--install-app', action='store_true', help='在已配置数据库和 Redis 的新安装目录准备应用部署文件')
+    parser.add_argument('--quickstart', action='store_true', help='首次同机安装 MySQL、Redis、SFTP、server 和 web')
+    parser.add_argument('--web-port', type=int, help='快速安装的本机 Web 端口，默认 9090')
+    parser.add_argument('--api-port', type=int, help='快速安装的本机 API 端口，默认 8080')
+    parser.add_argument('--replicas', type=int, help='快速安装的 server 副本数，默认 2')
+    parser.add_argument('--subnet', help='快速安装专用 Docker 私网 CIDR，默认自动分配')
     parser.add_argument('--with', dest='infrastructure', nargs='+', default=[],
                         choices=['mysql', 'redis', 'sftp', 'kafka', 'clamd', 'es', 'elasticsearch', 'kibana'],
                         help='应用更新前先启动选定的基础服务；示例：发布包.zip --with es')
@@ -2230,7 +2385,19 @@ def main():
     release = Path(__file__).resolve().parent
     target = options.target.resolve()
     validate_layout(release, target)
+    phase('校验发布清单与部署工具')
     verified = verify_release(release)
+    if REPORT:
+        REPORT.release = digest(release / 'SHA256SUMS.txt')
+    if options.quickstart:
+        if not options.install_app or any((options.sdk, options.infrastructure, options.client_only,
+                                           options.adopt_layout, options.migration_script, options.python_offline)):
+            raise DeployError('请单独使用 bash install-release.sh 发布包.zip --quickstart。')
+        for name, value in (('web_port', 9090), ('api_port', 8080), ('replicas', 2)):
+            if getattr(options, name) is None:
+                setattr(options, name, value)
+    elif any(opt is not None for opt in (options.web_port, options.api_port, options.replicas, options.subnet)):
+        raise DeployError('端口、子网和副本数选项仅适用于首次 --quickstart。')
     command = detect_compose()
     print('[1/5] 发布包校验通过；使用 ' + ' '.join(command), flush=True)
     if not target.is_dir():
@@ -2256,19 +2423,47 @@ def main():
             adopt_layout(target, command)
         else:
             if options.install_app:
-                install_app_definitions(release, target, verified, options.sdk, options.infrastructure)
+                phase('准备部署配置')
+                if options.quickstart:
+                    prepare_quickstart(release, target, verified, options)
+                    options.infrastructure = ['mysql', 'redis', 'sftp']
+                else:
+                    install_app_definitions(release, target, verified, options.sdk, options.infrastructure)
                 install_release_tools(release, target, verified)
                 if options.infrastructure:
+                    phase('启动指定的基础服务')
                     start_requested(command, target, options.infrastructure, release=release,
                                     python_offline=options.python_offline)
-            return deploy(release, target, command, options.sdk, options.client_only, migration, options.python_offline)
+            result = deploy(release, target, command, options.sdk, options.client_only, migration, options.python_offline)
+            if options.quickstart and result in (0, 2):
+                url = f'http://127.0.0.1:{options.web_port}/#/register'
+                print(f'首次注册入口 {url}，请创建首个超管后再配置外部访问。')
+                if REPORT:
+                    REPORT.entry = url
+            return result
     finally:
         lock.rmdir()
 
 
+def cli():
+    global REPORT
+    verify = sys.argv[1:2] in (['verify'], ['status'])
+    if not verify and '--install-app' not in sys.argv:
+        return main()
+    if '--help' in sys.argv or '-h' in sys.argv:
+        return main()
+    from deployment_report import DeploymentReport
+    action = '运行态复检' if verify else '首次快速安装' if '--quickstart' in sys.argv else '应用部署'
+    REPORT = DeploymentReport(action)
+    with REPORT:
+        result = main()
+        REPORT.code = result or 0
+        return result
+
+
 if __name__ == '__main__':
     try:
-        sys.exit(main())
+        sys.exit(cli())
     except (DeployError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         print('错误：' + str(error), file=sys.stderr)
         sys.exit(1)

@@ -2,7 +2,11 @@
 
 **当前实现为重启式更新，会中断应用。** 针对 16 GB / 4 核或更高配置，目标方案采用常驻网关和蓝绿双版本，设计及实施缺口见 [蓝绿部署设计](blue-green-deployment-design.md)。本页命令尚不具备在线切流能力。
 
-## 首次部署先选服务
+## 首次同机安装
+
+在新的 Linux 目录放入本次 ZIP、同名 `.zip.sha256` 和同版 `install-release.sh`。只需运行 `bash install-release.sh 本次发布包.zip --quickstart`，安装器会生成独立凭据、启动本机基础服务和两个 server 副本。打开 `reports/` 中的 HTML 报告查看结果。请先阅读[端口与首次注册](deployment-quickstart.md)，生产多机按[集群部署与滚动更新](deployment-cluster.md)操作。
+
+## 自选组件安装
 
 打开[手册中的离线部署清单](deployment.html#deployment-selector)，或在电脑上打开发布包旁的 **DEPLOY.html**。填写发布包文件名和新的安装目录，逐个选择服务。在「环境配置」中生成新凭据并下载文件，按「部署步骤」核对目录、挂载和命令。下载的环境文件含已填写的值，请妥善保管。先核对清单，确认后自行在服务器执行。无需初始化脚本。
 

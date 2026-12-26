@@ -51,6 +51,9 @@ fi
 mv -- "$release/docker" "$ready/docker"
 install -m 0755 -- "$release/install-release.sh" "$release/compose-down.sh" "$ready/"
 install -m 0644 -- "$release/deploy.py" "$ready/"
+for helper in deployment_report.py cluster_probe.py cluster.py; do
+  if [[ -f "$release/$helper" ]]; then install -m 0644 -- "$release/$helper" "$ready/"; fi
+done
 install -m 0644 -- "$release/SHA256SUMS.txt" "$ready/"
 for config in .env.server .env.client; do
   if $local_install && [[ "$config" == .env.client ]]; then

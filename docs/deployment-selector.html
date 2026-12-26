@@ -100,6 +100,10 @@ aside footer { border:0; margin-top:0 }
 .generator::after { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg, #90afff12 1px, transparent 1px),linear-gradient(#90afff12 1px,transparent 1px); background-size:24px 24px; mask-image:linear-gradient(to right,transparent,black) }
 .generator h2 { font-size:15px }
 .generator h2 svg { color:#64ded9 }
+.fast-install { margin:0 0 18px; padding:14px 18px; border:1px solid var(--line); background:var(--soft) }
+.fast-install summary { color:var(--blue); font-size:16px; font-weight:650 }
+.fast-install p { margin:10px 0; font-size:14px }
+.fast-install pre { white-space:pre-wrap; overflow-wrap:anywhere }
 .generator button { background:transparent; border-color:transparent; color:#d8e3ff; padding:4px 7px }
 .generator button:hover:not(:disabled) { color:white; background:#ffffff16; border-color:#ffffff50 }
 .random-value { justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:8px }
@@ -322,6 +326,13 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
   <div id="error" role="alert" hidden></div>
   <div id="result">
     <div class="panel" id="configuration">
+      <details class="fast-install" id="fast-install">
+        <summary>第一次试用？一条命令在本机安装并生成验收报告</summary>
+        <p>在新的 Linux 目录放好同版 install-release.sh、ZIP 和 .zip.sha256。此快捷方式使用独立的本机配置，不读取左侧选项。已有安装请用「版本更新」。</p>
+        <div class="heading"><strong>本机五项服务 · 双 server 副本</strong><button type="button" data-copy="fast-command">复制安装命令</button></div>
+        <pre id="fast-command"></pre>
+        <p>脚本为 MySQL、Redis 和 SFTP 生成独立凭据。安装后打开 reports 目录内的 HTML 报告，在 http://127.0.0.1:9090/#/register 注册首位管理员。需要外接依赖或多主机时请按下方配置和包内 docs/deployment-cluster.md 操作。</p>
+      </details>
       <div class="delivery-tip" id="delivery-summary" hidden><strong>完全断网</strong> · <span id="delivery-count"></span>。在「部署步骤」下载不含凭据的镜像清单。请分别保管环境文件和离线材料。</div>
       <section class="generator" aria-label="随机编码生成器">
         <div class="heading">
@@ -808,7 +819,7 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     declarations.push('  ' + service + ':', '    extends: {file: ' + file + ', service: ' + service + '}',
       ...(isolated ? ['    pull_policy: never'] : []), ...extra)
   }
-  const files = ['.env.server.example', 'install-release.sh', 'deploy.py', 'compose-down.sh', 'SHA256SUMS.txt', 'BUILD-INFO.txt', 'README-DEPLOY.md',
+  const files = ['.env.server.example', 'install-release.sh', 'deploy.py', 'deployment_report.py', 'cluster_probe.py', 'cluster.py', 'compose-down.sh', 'SHA256SUMS.txt', 'BUILD-INFO.txt', 'README-DEPLOY.md',
     'docker/docker-compose.server.yml', 'docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/runtime/server.jar', 'docker/runtime/dist/*']
   const paths = ['.env.server                  由你创建，填写本机配置', 'docker/runtime/server.jar   应用制品', 'docker/runtime/dist/        控制台',
     'docker/nginx/               Web 代理配置', 'docker/docker-compose.server.yml   仅 server 和 web', '命名卷 · server-logs、model-files']
@@ -2052,6 +2063,8 @@ function refresh(save = true) {
     const project = byId('project').value.trim()
     const archive = byId('archive').value.trim()
     const plan = planDeployment(choices, archive, byId('destination').value.trim(), byId('topology').value, project)
+    byId('fast-install').hidden = isolated
+    byId('fast-command').textContent = isolated ? '' : 'bash install-release.sh ' + archive + ' --quickstart'
     if (currentPlan && (currentPlan.archive !== archive || currentPlan.isolated !== isolated)) {
       delete values.env.AI_SERVER_IMAGE
       delete values.env.CLAMAV_IMAGE

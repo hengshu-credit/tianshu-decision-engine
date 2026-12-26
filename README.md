@@ -414,7 +414,7 @@ Java/Spring Bean 原生实现属于可信服务器代码能力，配置、导入
 
 **首次部署**打开[离线部署清单](docs/deployment-selector.html)或本次发布件中的 `DEPLOY.html`。默认项目名为 `tianshu`，按需选择本机服务并下载统一的 `docker/compose.yaml` 及所选服务的环境文件。保留原 docker 目录和挂载位置。外部 MySQL、Redis、SFTP 只配置连接，默认只列出 server 和 web。已有环境按原拓扑执行 `bash install-release.sh 本次发布包.zip`，不会自动合并项目。
 
-首次安装和已有环境更新请使用[天枢从零部署与版本更新教程](docs/deployment-quickstart.md)。教程提供统一项目、JAR、分项目和 full 的部署步骤，以及同域 Kibana Discover、机构 SFTP、三个演示项目、升级与日志对账命令。
+新目录可运行 `bash install-release.sh 本次发布包.zip --quickstart`，自动启动本机 MySQL、Redis、SFTP、两个 server 副本与 web，在 `reports/` 查看 HTML 和 JSON 验收报告。[首次安装与版本更新](docs/deployment-quickstart.md) · [多主机部署、并发验收与滚动更新](docs/deployment-cluster.md)
 
 在 Kibana Discover 用订单号查询同一笔授信的执行与调用记录，见 [CREDIT_ADMISSION 订单历史示例](docs/kibana-order-history.md)。
 

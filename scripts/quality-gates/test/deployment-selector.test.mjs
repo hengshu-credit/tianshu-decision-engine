@@ -103,7 +103,8 @@ test('所有可选本机服务均靠显式点选，命令和解压清单可以�
     }
     for (const path of selected.files) {
       if (!path.startsWith('docker/runtime/') && !['BUILD-INFO.txt', 'SHA256SUMS.txt', 'README-DEPLOY.md', 'DEPLOY.html'].includes(path)) {
-        assert.ok(existsSync(join(root, ['install-release.sh','deploy.py','compose-down.sh'].includes(path) ? 'scripts' : '', path)), path)
+        const tools = ['install-release.sh','deploy.py','deployment_report.py','cluster_probe.py','cluster.py','compose-down.sh']
+        assert.ok(existsSync(join(root, tools.includes(path) ? 'scripts' : '', path)), path)
       }
     }
   }
