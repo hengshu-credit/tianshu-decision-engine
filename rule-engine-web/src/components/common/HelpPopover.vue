@@ -7,11 +7,13 @@
       @pointerenter="enter" @pointerleave="leave"
       @focus="onFocus" @click="toggle"
     >
-      <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
-        <circle cx="10" cy="10" r="8" />
-        <path d="M7.8 7.5a2.25 2.25 0 1 1 3.5 1.9c-.9.6-1.3 1-1.3 2" stroke-linecap="round" />
-        <circle cx="10" cy="14" r=".95" fill="currentColor" stroke="none" />
-      </svg>
+      <slot name="icon">
+        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="10" cy="10" r="8" />
+          <path d="M7.8 7.5a2.25 2.25 0 1 1 3.5 1.9c-.9.6-1.3 1-1.3 2" stroke-linecap="round" />
+          <circle cx="10" cy="14" r=".95" fill="currentColor" stroke="none" />
+        </svg>
+      </slot>
       <slot name="trigger"><span>{{ label }}</span></slot>
     </button>
     <span
@@ -69,7 +71,7 @@ function onFocus() {
 }
 function onFocusOut(event) {
   if (!event.relatedTarget && panel.value?.matches(':hover')) return
-  if (!root.value.contains(event.relatedTarget)) close()
+  if (!event.currentTarget.contains(event.relatedTarget)) close()
 }
 function toggle() {
   if (pinned) return close()

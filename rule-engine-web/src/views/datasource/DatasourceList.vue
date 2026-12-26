@@ -1,11 +1,11 @@
 <template>
   <div class="uiue-list-page datasource-page management-list-page">
-    <div class="uiue-help-strip">
-      <dismissible-guidance guide-id="datasource.intro" label="外数管理提示" heading="外数管理" popup>
+    <page-help tabs>
+      <dismissible-guidance guide-id="datasource.intro" label="外数管理提示" heading="外数管理">
         集中配置第三方 API、鉴权流程、入参与响应映射、同步/异步调用、超时和重试策略，供接口变量使用。
       </dismissible-guidance>
       <guidance-group guide-id="datasource.steps" label="外数引导" :items="apiGuideTemplates" />
-    </div>
+    </page-help>
 
     <el-tabs class="management-table-region" v-model="activeTab" @tab-change="onTabChange">
       <el-tab-pane class="management-table-region" label="数据源" name="datasource">
@@ -579,6 +579,7 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import GovernanceWorkspaceToolbar from '@/components/GovernanceWorkspaceToolbar.vue'
@@ -723,7 +724,7 @@ export default {
     }
   },
   name: 'DatasourceList',
-  components: { GuidanceGroup, DismissibleGuidance, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { GuidanceGroup, PageHelp, DismissibleGuidance, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus,
     TableColumnSettings,
     ModuleCallLog,

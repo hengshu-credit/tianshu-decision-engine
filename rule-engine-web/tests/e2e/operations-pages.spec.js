@@ -798,6 +798,26 @@ test('分流实验列表、筛选与新建详情页可用', async ({ page }) => 
   await expect(main.getByText('新建分流实验', { exact: true }).first()).toBeVisible()
   await expect(main.getByRole('button', { name: '保存' })).toBeVisible()
   await expect(main.getByRole('button', { name: '返回' })).toBeVisible()
+  const title = main.locator('.detail-title')
+  const trigger = main.locator('.uiue-detail-header__title').getByRole('button', { name: '使用说明' })
+  const panel = main.locator('.page-help .help-popover__panel[role="dialog"]')
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    if (width === 390) await expect(page.locator('.mobile-menu-toggle')).toBeVisible()
+    await expect(trigger).toBeInViewport({ ratio: 1 })
+    const [heading, help, form] = await Promise.all([title, trigger, main.locator('.base-form')].map(el => el.boundingBox()))
+    expect(help.x).toBeGreaterThanOrEqual(heading.x + heading.width)
+    expect(Math.abs(heading.y + heading.height / 2 - help.y - help.height / 2)).toBeLessThan(2)
+    await trigger.hover()
+    await expect(panel).toBeInViewport({ ratio: 1 })
+    await expect(panel.getByRole('listitem')).toHaveCount(3)
+    await expect(panel).toContainText('随机分流时冠军组和挑战组比例合计必须为 100%')
+    expect(await main.locator('.base-form').boundingBox()).toEqual(form)
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+    await page.mouse.move(1, 1)
+  }
   await expectNoRootOverflow(page)
   await main.getByRole('button', { name: '返回' }).click()
   await expect(code).toBeVisible()
@@ -992,16 +1012,21 @@ test('夜间模式下运行页面的提示区、代码块和血缘画布使用�
   const { assertClean } = await installDistRoutes(page, { apiData: fixtures })
 
   await page.goto('http://tianshu.local/index.html#/list')
+  const listHelp = page.locator('.list-library-page .page-help')
+  await listHelp.getByRole('button', { name: '使用说明' }).hover()
+  await expectStyleUsesToken(listHelp.getByRole('dialog'), 'backgroundColor', '--tianshu-bg-elevated')
   await expectStyleUsesToken(
-    page.locator('.approval-guide'),
+    listHelp.locator('.approval-guide'),
     'backgroundColor',
     '--tianshu-info-bg'
   )
   await expectStyleUsesToken(
-    page.locator('.approval-guide .guidance-heading'),
+    listHelp.locator('.approval-guide .guidance-heading'),
     'color',
     '--tianshu-info-text'
   )
+  await page.keyboard.press('Escape')
+  await expect(listHelp.getByRole('dialog')).toBeHidden()
 
   await page.goto('http://tianshu.local/index.html#/test')
   const ruleSelect = page.locator('.test-left .el-form-item')
@@ -1059,11 +1084,16 @@ test('夜间模式下运行页面的提示区、代码块和血缘画布使用�
   await expectStyleUsesToken(page.locator('.graph-toolbar'), 'backgroundColor', '--tianshu-bg-surface')
 
   await page.goto('http://tianshu.local/index.html#/experiment')
+  const experimentHelp = page.locator('.experiment-page .page-help')
+  await experimentHelp.getByRole('button', { name: '使用说明' }).hover()
+  await expectStyleUsesToken(experimentHelp.getByRole('dialog'), 'backgroundColor', '--tianshu-bg-elevated')
   await expectStyleUsesToken(
-    page.locator('.experiment-page .guidance-heading').first(),
+    experimentHelp.locator('.guidance-heading').first(),
     'color',
     '--tianshu-info-text'
   )
+  await page.keyboard.press('Escape')
+  await expect(experimentHelp.getByRole('dialog')).toBeHidden()
   const experimentRow = page.getByRole('row').filter({ hasText: 'risk_ab' })
   await experimentRow.getByRole('button', { name: '验证执行', exact: true }).click()
   const executionDialog = page.locator('.rule-test-page')

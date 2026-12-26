@@ -1,23 +1,23 @@
 <template>
   <div class="uiue-list-page management-list-page">
-    <dismissible-guidance v-if="activeTab !== 'objects' && activeTab !== 'mock'" class="variable-intro" guide-id="variable.intro" label="变量管理提示" popup>
-      变量在规则设计时使用，<router-link
-        to="/test"
-        >规则测试</router-link
-      >中可加载项目变量作为入参。支持从 Java 实体类、JSON、建表 DDL 批量导入。
-    </dismissible-guidance>
-
-    <config-layer-guide
-      v-if="activeTab !== 'objects' && activeTab !== 'mock'"
-      guide-id="variable.steps"
-      title="变量配置步骤"
-      test-id="variable-config-layers"
-      :items="[
-        { key: 'fields', label: '基础字段', detail: '编码、名称、脚本名和类型' },
-        { key: 'source', label: '取值来源', detail: '输入、接口、数据库、名单或计算' },
-        { key: 'validation', label: '按需验证', detail: '可用样例核对结果，也可直接保存送审' },
-      ]"
-    />
+    <page-help v-if="activeTab !== 'objects' && activeTab !== 'mock'" tabs>
+      <dismissible-guidance class="variable-intro" guide-id="variable.intro" label="变量管理提示">
+        变量在规则设计时使用，<router-link to="/test">规则测试</router-link>中可加载项目变量作为入参。支持从 Java 实体类、JSON、建表 DDL 批量导入。
+      </dismissible-guidance>
+      <dismissible-guidance v-if="activeTab === 'validations'" guide-id="variable.validation-draft" label="字段校验审批说明">
+        字段校验保存为草稿，发布审批通过后才能引用。新增草稿无下游引用可直接删除，待审批时须先驳回。
+      </dismissible-guidance>
+      <guidance-group
+        guide-id="variable.steps"
+        label="变量配置步骤"
+        data-testid="variable-config-layers"
+        :items="[
+          { key: 'fields', label: '基础字段', detail: '编码、名称、脚本名和类型' },
+          { key: 'source', label: '取值来源', detail: '输入、接口、数据库、名单或计算' },
+          { key: 'validation', label: '按需验证', detail: '可用样例核对结果，也可直接保存送审' },
+        ]"
+      />
+    </page-help>
 
     <!-- Tabs -->
     <el-tabs
@@ -707,9 +707,6 @@
       </el-tab-pane>
 
       <el-tab-pane label="字段校验" v-if="canViewFieldTab('validations')" lazy name="validations" class="management-table-region">
-        <dismissible-guidance guide-id="variable.validation-draft" label="字段校验审批说明">
-          字段校验保存为草稿，发布审批通过后才能引用。新增草稿无下游引用可直接删除；待审批时须先驳回。
-        </dismissible-guidance>
         <div class="tab-filter-row" @keyup.enter="handleFieldValidationQuery">
           <div class="tab-filter-fields">
           <el-select
@@ -2269,6 +2266,8 @@ import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import MockRulesPanel from '@/components/test/MockRulesPanel.vue'
 import ResourceTestCases from '@/components/common/ResourceTestCases.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
+import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
+import PageHelp from '@/components/common/PageHelp.vue'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import GovernanceResourceStatus from '@/components/GovernanceResourceStatus.vue'
@@ -2769,6 +2768,8 @@ export default {
     VariableImportHelp,
     DialogResizeHandle,
     ConfigLayerGuide,
+    GuidanceGroup,
+    PageHelp,
     ResourcePreflightPanel,
     ScopeProjectFields,
     ManagedDialogFooter,

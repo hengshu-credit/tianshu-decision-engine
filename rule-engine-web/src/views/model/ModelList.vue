@@ -1,9 +1,11 @@
 <template>
   <div class="uiue-list-page management-list-page">
     <!-- 提示信息 -->
-    <dismissible-guidance guide-id="model.intro" label="模型管理提示" popup>
-      支持导入 PMML、ONNX 和 Python 模型包。上传后可在详情页配置输入输出并执行测试。
-    </dismissible-guidance>
+    <page-help tabs>
+      <dismissible-guidance guide-id="model.intro" label="模型管理提示">
+        支持导入 PMML、ONNX 和 Python 模型包。上传后可在详情页配置输入输出并执行测试。
+      </dismissible-guidance>
+    </page-help>
 
     <el-tabs class="management-table-region" v-model="activeTab">
       <el-tab-pane class="management-table-region" label="模型管理" name="list">
@@ -851,6 +853,7 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule } from '@/utils/reservedContentCode'
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import ModelFieldCount from './ModelFieldCount.vue'
@@ -1106,7 +1109,7 @@ export default {
       FolderOpened: markRaw(FolderOpened),
     }
   },
-  components: { SftpDialog, ModelFieldCount, DismissibleGuidance, ProjectResourceSelect, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { SftpDialog, ModelFieldCount, PageHelp, DismissibleGuidance, ProjectResourceSelect, GovernancePublishAction, GovernanceWorkspaceToolbar,
     PythonUploadFields, PythonEnvironmentList,
     GovernanceResourceStatus,
     TableColumnSettings,

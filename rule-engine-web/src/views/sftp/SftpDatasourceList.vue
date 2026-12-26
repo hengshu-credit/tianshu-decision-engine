@@ -1,8 +1,10 @@
 <template>
   <div class="uiue-list-page management-list-page sftp-page">
-    <dismissible-guidance v-if="!showFiles" guide-id="sftp.intro" label="SFTP 数据源提示" heading="SFTP 数据源配置" popup>
-      内置 SFTP 用于项目进件文件、素材和模型上传。外部数据源使用可复用的连接池。规则执行时的 SFTP 文件读取会沿用当前规则 trace_id，并在查询日志中保留远端文件地址。
-    </dismissible-guidance>
+    <page-help v-if="!showFiles" tabs>
+      <dismissible-guidance guide-id="sftp.intro" label="SFTP 数据源提示" heading="SFTP 数据源配置">
+        内置 SFTP 用于项目进件文件、素材和模型上传。外部数据源使用可复用的连接池。规则执行时的 SFTP 文件读取会沿用当前规则 trace_id，并在查询日志中保留远端文件地址。
+      </dismissible-guidance>
+    </page-help>
 
     <sftp-tabs :active="showFiles ? 'files' : 'datasource'" />
     <keep-alive>
@@ -86,6 +88,7 @@ import SftpWorkspace from './SftpWorkspace.vue'
 import SftpTabs from './SftpTabs.vue'
 import { canBrowseFiles, sftpLocation } from './sftpNavigation'
 import { canOpenSource } from './fileLocations'
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { createSftpDatasource, deleteSftpDatasource, getSftpDatasource, listSftpDatasources, testEngineSftp, testSftpDatasource, testSftpDatasourceDraft, updateSftpDatasource } from '@/api/sftp'
 import { editableResource } from '@/api/governance'
@@ -111,7 +114,7 @@ function emptyForm() {
 export default {
   name: 'SftpDatasourceList',
   mixins: [credentialEditMixin, draftProtection],
-  components: { SftpWorkspace, SftpTabs, EngineSftpSettings, DismissibleGuidance, ProjectFilterSelect, GovernanceWorkspaceToolbar, GovernanceResourceStatus, GovernancePublishAction, ScopeProjectFields, TableColumnSettings },
+  components: { SftpWorkspace, SftpTabs, EngineSftpSettings, PageHelp, DismissibleGuidance, ProjectFilterSelect, GovernanceWorkspaceToolbar, GovernanceResourceStatus, GovernancePublishAction, ScopeProjectFields, TableColumnSettings },
   data() {
     return {
       repairDatasourceCode: false,

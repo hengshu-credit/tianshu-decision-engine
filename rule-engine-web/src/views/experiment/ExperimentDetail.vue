@@ -4,13 +4,16 @@
       <div class="uiue-detail-header__title">
         <route-button size="small" class="uiue-detail-back" aria-label="返回" title="返回实验列表" to="/experiment"><app-icon name="Back" /></route-button>
         <div>
-        <div class="detail-title">
-          {{ form.id ? '分流实验详情' : '新建分流实验' }}
-        </div>
-        <div class="detail-meta">
-          {{ form.experimentName || '未命名实验' }} /
-          {{ form.experimentCode || '待填写编码' }}
-        </div>
+          <div class="detail-heading">
+            <div class="detail-title">{{ form.id ? '分流实验详情' : '新建分流实验' }}</div>
+            <page-help>
+              <guidance-group guide-id="experiment-detail.steps" label="实验配置引导" :items="experimentGuideCards" />
+            </page-help>
+          </div>
+          <div class="detail-meta">
+            {{ form.experimentName || '未命名实验' }} /
+            {{ form.experimentCode || '待填写编码' }}
+          </div>
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
@@ -29,7 +32,6 @@
     <designer-test-dialog v-model:visible="previewVisible" target-type="EXPERIMENT"
       :definition-id="form.id" :project-id="form.projectId" :model-json="previewConfig" />
     <div :inert="refreshing">
-    <guidance-group guide-id="experiment-detail.steps" label="实验配置引导" :items="experimentGuideCards" />
     <el-dialog v-model="compileVisible" title="分流编译结果" width="min(800px, 96vw)" destroy-on-close>
       <p>当前配置已通过编译。下表显示各组的分流条件和规则版本，未执行规则或调用外数。</p>
       <el-table :data="compiledGroups" size="small" border>
@@ -806,6 +808,7 @@ import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import SourceVersionFields from '@/components/common/SourceVersionFields.vue'
 import { validationIds, validationSelections, packValidations } from '@/utils/sourceVersions'
+import PageHelp from '@/components/common/PageHelp.vue'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
 import OperandValueDisplay from '@/components/common/OperandValueDisplay.vue'
@@ -931,7 +934,7 @@ export default {
     }
   },
   name: 'ExperimentDetail',
-  components: { GuidanceGroup, SourceVersionFields,
+  components: { PageHelp, GuidanceGroup, SourceVersionFields,
     DetailVersionSelect, OperandValueDisplay, RuleDesignerActionBar, DesignerTestDialog,
     ConditionGroupEditor,
     OperandPicker,
@@ -1977,6 +1980,9 @@ export default {
     margin-bottom: 14px;
   }
 
+  .uiue-detail-header__title { min-width: min(100%, 260px); }
+  .detail-heading { display: flex; align-items: center; gap: 8px; }
+
   .detail-title {
     font-size: 20px;
     font-weight: 700;
@@ -1984,6 +1990,7 @@ export default {
   }
 
   .detail-meta {
+    overflow-wrap: anywhere;
     color: var(--tianshu-text-tertiary);
     font-size: 13px;
     margin-top: 4px;

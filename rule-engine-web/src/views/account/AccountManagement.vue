@@ -1,8 +1,10 @@
 <template>
   <div class="uiue-list-page account-page management-list-page">
-    <dismissible-guidance tag="p" guide-id="accounts.intro" label="账户管理说明" popup>通过角色批量授权，并可对单个账户设置额外允许或明确拒绝。</dismissible-guidance>
 
     <section class="content-card management-table-region">
+      <page-help tabs>
+        <dismissible-guidance tag="p" guide-id="accounts.intro" label="账户管理说明">通过角色批量授权，并可对单个账户设置额外允许或明确拒绝。</dismissible-guidance>
+      </page-help>
       <el-tabs class="management-table-region" v-model="activeTab">
         <el-tab-pane v-if="canViewAccounts" class="management-table-region" label="账户" name="accounts">
           <account-list-toolbar keyword-placeholder="用户名、显示名称或邮箱" :roles="canLoadRoleOptions ? roles : null" @query="accountQuery = $event">
@@ -413,6 +415,7 @@
 <script>
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeError } from '@/utils/reservedContentCode'
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import SftpCredentialFields from '@/components/auth/SftpCredentialFields.vue'
 import SftpPasswordChangeFields from '@/components/auth/SftpPasswordChangeFields.vue'
@@ -483,7 +486,7 @@ export default {
     { visible: 'passwordDialogVisible', draft: vm => ({ password: vm.newPassword, change: vm.showResetPasswordChoice ? vm.resetPasswordChoice : null }), busy: vm => vm.accountSaving },
     { visible: 'permissionDialogVisible', draft: vm => ({ roles: vm.permissionRoleIds, projects: vm.permissionProjectIds, mode: vm.permissionProjectAccessMode, globalAccessible: vm.permissionGlobalAccessible, globalEditable: vm.permissionGlobalEditable, defaults: vm.overrideDraft, overrides: vm.projectOverrideDraft }), busy: vm => vm.accountSaving },
   ])],
-  components: { DismissibleGuidance, TableColumnSettings, OperationLogs, AccountListToolbar, AccountScopeFields, SftpCredentialFields, SftpPasswordChangeFields },
+  components: { PageHelp, DismissibleGuidance, TableColumnSettings, OperationLogs, AccountListToolbar, AccountScopeFields, SftpCredentialFields, SftpPasswordChangeFields },
   name: 'AccountManagement',
   data() {
     return {

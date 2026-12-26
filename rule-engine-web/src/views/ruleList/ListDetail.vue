@@ -10,18 +10,23 @@
         </div>
         </div>
       </div>
+      <page-help>
+        <guidance-group
+          guide-id="list-detail.steps"
+          label="名单内容变更流程"
+          :items="[
+            { key: 'edit', label: '填写或导入', detail: '准备新增、修改或删除的记录' },
+            { key: 'submit', label: '提交审批', detail: '核对变更内容并提交审批' },
+            { key: 'approve', label: '审批通过后生效', detail: '生效后可查看有效记录与变更日志' },
+          ]"
+        >
+          <template #header>
+            <strong>名单内容变更流程</strong>
+            <p class="change-guide">审批通过前，当前有效记录和变更日志都不会改变。系统会自动跳过重复数据，提示错误行。导出的 Excel 包含记录 ID，修改或删除时可保留该列。</p>
+          </template>
+        </guidance-group>
+      </page-help>
     </div>
-
-    <config-layer-guide
-      guide-id="list-detail.steps"
-      title="名单内容变更流程"
-       description="审批通过前，当前有效记录和变更日志都不会改变；重复数据会自动跳过，错误行会明确提示。Excel 导出包含记录 ID，修改或删除时可保留该列。"
-      :items="[
-        { key: 'edit', label: '填写或导入', detail: '准备新增、修改或删除的记录' },
-        { key: 'submit', label: '提交审批', detail: '核对变更内容并提交审批' },
-        { key: 'approve', label: '审批通过后生效', detail: '生效后可查看有效记录与变更日志' },
-      ]"
-    />
 
     <div
       v-if="batchFeedback && !dialogVisible"
@@ -405,7 +410,8 @@
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
-import ConfigLayerGuide from '@/components/common/ConfigLayerGuide.vue'
+import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
+import PageHelp from '@/components/common/PageHelp.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import { markRaw } from 'vue'
 import {
@@ -434,7 +440,7 @@ function emptyLogQuery(pageSize = DEFAULT_TABLE_PAGE_SIZE) {
 }
 
 export default {
-  components: { ConfigLayerGuide, RemoteFilterSelect },
+  components: { GuidanceGroup, PageHelp, RemoteFilterSelect },
   data() {
     return {
       tablePageSize: DEFAULT_TABLE_PAGE_SIZE,
@@ -753,6 +759,7 @@ export default {
 </script>
 
 <style scoped>
+.change-guide { margin: 4px 0 12px; }
 .list-detail-page :deep(.uiue-filter-toolbar .el-form-item) {
   margin-right: 16px;
 }

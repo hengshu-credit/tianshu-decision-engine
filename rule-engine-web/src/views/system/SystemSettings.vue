@@ -1,10 +1,16 @@
 <template>
   <div class="uiue-list-page system-settings-page" :aria-busy="loading || tabLoading">
-    <dismissible-guidance guide-id="system.intro" label="系统设置说明" popup>
-      此处为全局配置，统一管理系统品牌、通知邮箱、账户访问与对外结果码。
-    </dismissible-guidance>
     <el-alert v-if="tabError" :title="tabError" type="error" :closable="false" show-icon><el-button @click="refreshTab()">重新加载</el-button></el-alert>
-    <el-tabs v-model="tab" :before-leave="beforeTabLeave" @tab-change="refreshTab" class="system-settings-tabs">
+    <div class="system-settings-tabs">
+      <page-help tabs>
+        <dismissible-guidance guide-id="system.intro" label="系统设置说明">
+          此处为全局配置，统一管理系统品牌、通知邮箱、账户访问与对外结果码。
+        </dismissible-guidance>
+        <dismissible-guidance v-if="tab === 'codes'" guide-id="system.result-codes" label="对外结果码说明">
+          一个对外 code 可对应多个系统码。只转换对外 code 和描述，内部成功/失败、HTTP 状态与重试语义保持不变。
+        </dismissible-guidance>
+      </page-help>
+      <el-tabs v-model="tab" :before-leave="beforeTabLeave" @tab-change="refreshTab">
       <el-tab-pane label="基本信息" name="brand">
         <div v-if="form.brand" class="brand-columns">
           <el-form label-position="top" :disabled="!canEdit || saving || configurationUnavailable">
@@ -74,9 +80,6 @@
       </el-tab-pane>
       <el-tab-pane lazy label="对外结果码" name="codes">
         <template v-if="form.codes">
-          <dismissible-guidance guide-id="system.result-codes" label="对外结果码说明" popup>
-            一个对外 code 可对应多个系统码。只转换对外 code 和描述，内部成功/失败、HTTP 状态与重试语义保持不变。
-          </dismissible-guidance>
           <div class="uiue-search-container uiue-filter-toolbar code-toolbar"><div class="code-filters"><el-input v-model="codeSearch" clearable placeholder="搜索系统码、对外 code 或描述" @input="codePage = 1" /><el-select popper-class="filter-select-options" v-model="codeGroup" clearable placeholder="全部分类" @change="codePage = 1"><el-option v-for="item in codeGroups" :key="item.value" :label="item.label" :title="item.label" :value="item.value" /></el-select></div><div class="code-actions"><span>启用对外映射</span><el-switch v-model="form.codes.enabled" :disabled="!writable" /></div></div>
           <el-table :data="visibleCodes" border size="small"><el-table-column prop="code" label="系统 code" width="110" /><el-table-column prop="message" label="系统描述" min-width="160" /><el-table-column label="对外 code" min-width="150"><template #default="{ row }"><el-input :model-value="mappingValue(row.code, 'code')" :placeholder="row.code" maxlength="64" :disabled="!writable" @update:model-value="value => changeMapping(row.code, 'code', value)" /></template></el-table-column><el-table-column label="对外描述" min-width="200"><template #default="{ row }"><el-input :model-value="mappingValue(row.code, 'message')" :placeholder="row.message" maxlength="120" :disabled="!writable" @update:model-value="value => changeMapping(row.code, 'message', value)" /></template></el-table-column><el-table-column label="操作" width="74"><template #default="{ row }"><el-button link :disabled="!writable || !form.codes.mappings[row.code]" @click="restoreMapping(row.code)">恢复</el-button></template></el-table-column></el-table>
           <el-pagination v-model:current-page="codePage" :page-size="tablePageSize" :total="filteredCodes.length" layout="total, prev, pager, next" />
@@ -89,7 +92,8 @@
         <el-pagination v-model:current-page="historyPage" :page-size="tablePageSize" :total="historyTotal"
                        layout="total, prev, pager, next" @current-change="loadHistory" />
       </el-tab-pane>
-    </el-tabs>
+      </el-tabs>
+    </div>
     <div v-if="tab !== 'history'" class="settings-footer"><small>{{ draft ? draft.status === 'EDITING' ? '草稿已保存，尚未提交审批' : '审批处理中，已生效配置保持不变' : dirty ? '有未保存的修改' : '当前为已生效配置' }}</small><div><el-button :disabled="!dirty || saving || fontBusy || configurationUnavailable" @click="cancelChanges">取消修改</el-button><el-button v-if="tab !== 'brand'" :disabled="!writable || !dirty" :loading="saving" @click="saveDraft">保存草稿</el-button><el-button v-if="tab === 'brand'" type="primary" :disabled="!writable || !dirty || fontBusy || !fontValid" :loading="saving" @click="saveBrand">保存配置</el-button><el-button v-else type="primary" :disabled="!canSubmit || (!dirty && !draft) || (draft && draft.status !== 'EDITING')" :loading="saving" @click="submit">提交审批</el-button><route-button v-if="draft && hasApprovalView" :to="'/approval/' + draft.id">查看审批</route-button></div></div>
     <el-dialog v-model="testDialog" title="发送测试邮件" width="460px" :close-on-click-modal="false"><el-form label-position="top"><el-form-item label="测试收件人" required><el-input v-model="testRecipient" type="email" placeholder="仅用于本次测试" /></el-form-item></el-form><p>将使用当前表单配置发送真实测试邮件。</p><template #footer><el-button :disabled="testing" @click="testDialog = false">取消</el-button><el-button type="primary" :loading="testing" @click="sendTest">发送测试邮件</el-button></template></el-dialog>
   </div>
@@ -100,6 +104,7 @@ import SettingHistory from './SettingHistory.vue'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
+import PageHelp from '@/components/common/PageHelp.vue'
 import { getSystemSettings, saveSystemBrand, uploadSystemAsset, testSystemMail, getSystemSettingsHistory } from '@/api/systemSettings'
 import { createResourceDraft, saveGovernanceDraft, submitGovernanceRequest, getWorkspaceDraft } from '@/api/governance'
 import { hasPermission } from '@/security/permissionState'
@@ -119,7 +124,7 @@ const groups = { brand: 1, mail: 2, access: 3, codes: 4 }
 export default {
   mixins: [pageTabState('tab', vm => ['brand','mail','access','codes', ...(vm.canAudit ? ['history'] : [])])],
   name: 'SystemSettings',
-  components: { SettingHistory, DismissibleGuidance, MailLetter, NavigationBrand, LoginPage, WatermarkSettings, FontSettings },
+  components: { SettingHistory, PageHelp, DismissibleGuidance, MailLetter, NavigationBrand, LoginPage, WatermarkSettings, FontSettings },
   data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, fontBusy: false, fontValid: true, tabLoading: false, tabError: '', tabRequestId: 0, imageAccept: BRAND_IMAGE_ACCEPT, brandImageFields: [{ id: 'logoId', url: 'logoUrl', label: '系统 Logo' }, { id: 'faviconId', url: 'faviconUrl', label: '浏览器图标' }], tab: 'brand', form: {}, saved: {}, drafts: {}, effectiveAccess: {}, catalog: [], managed: {}, history: [], historyPage: 1, historyTotal: 0, brand: systemBrand, loading: false, saving: false, mailPassword: '', assetPreviews: {}, codeSearch: '', codeGroup: '', codePage: 1, previewCode: '000000', testDialog: false, testRecipient: '', testing: false, mailEvidence: null, mailGeneration: 0, mailTemplate: 'reset', codeGroups: [{ value: '0', label: '成功' }, { value: '1', label: '请求参数' }, { value: '2', label: '规则与模型' }, { value: '3', label: '身份与权限' }, { value: '4', label: '执行与限流' }, { value: '5', label: '资源与额度' }, { value: '6', label: '外部调用' }, { value: '7', label: '治理与发布' }, { value: '9', label: '系统异常' }] }),
   computed: {
     canEdit() { return hasPermission('system:edit') },

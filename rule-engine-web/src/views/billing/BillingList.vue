@@ -1,14 +1,16 @@
 <template>
   <div class="uiue-list-page billing-page management-list-page">
-    <dismissible-guidance guide-id="billing.intro" label="账单管理提示" heading="账单管理" popup>
-      维护客户定价、调用权限与预充值。计费明细和汇总可切换客户账单与历史计费、供应商成本。
-    </dismissible-guidance>
+    <page-help tabs>
+      <dismissible-guidance guide-id="billing.intro" label="账单管理提示" heading="账单管理">
+        维护客户定价、调用权限与预充值。计费明细和汇总可切换客户账单与历史计费、供应商成本。
+      </dismissible-guidance>
+      <dismissible-guidance v-if="activeTab === 'config'" guide-id="billing.approval" label="计费审批说明">
+        计费配置变更先审批、后生效；审批通过前，当前计费口径保持不变。计费明细查询和汇总刷新仍可即时使用。
+      </dismissible-guidance>
+    </page-help>
 
     <el-tabs class="management-table-region" v-model="activeTab" :before-leave="beforeTabLeave" @tab-click="onTabChange">
       <el-tab-pane class="management-table-region" label="计费配置" name="config">
-        <dismissible-guidance guide-id="billing.approval" label="计费审批说明">
-          计费配置变更先审批、后生效；审批通过前，当前计费口径保持不变。计费明细查询和汇总刷新仍可即时使用。
-        </dismissible-guidance>
         <div class="uiue-search-container uiue-filter-toolbar">
           <el-form :inline="true" size="small" @keyup.enter="handleConfigQuery">
             <el-form-item label="项目编码">
@@ -1015,6 +1017,7 @@ import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import { APPROVAL_REFRESH_KEY } from '@/utils/governanceWorkspace'
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ExecutionVersionFilter from '@/components/common/ExecutionVersionFilter.vue'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
@@ -1250,7 +1253,7 @@ export default {
     }
   },
   name: 'BillingList',
-  components: { BillingControl, BillingSourceFilter, DismissibleGuidance, ExecutionVersionFilter, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { BillingControl, BillingSourceFilter, PageHelp, DismissibleGuidance, ExecutionVersionFilter, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus, ProjectFilterSelect, ProjectResourceSelect, RemoteFilterSelect, TableColumnSettings },
   computed: {
     canRefreshSummary() { return hasUnrestrictedPermissions('billing:view', 'billing:edit') },

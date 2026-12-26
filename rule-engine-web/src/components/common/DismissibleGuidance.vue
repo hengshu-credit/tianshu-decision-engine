@@ -3,19 +3,21 @@
     <help-popover v-if="popup" class="guidance-content" :label="heading || label" :action-label="label">
       <template #trigger><strong class="guidance-heading">{{ heading || label }}</strong></template>
       <span class="guidance-body"><slot /></span>
+      <button class="guidance-hide" type="button" :aria-label="closeLabel" @click="close">隐藏这条说明</button>
     </help-popover>
     <component v-else :is="tag === 'p' ? 'span' : 'div'" class="guidance-content" :class="{ 'with-heading': heading }">
-      <strong v-if="heading" class="guidance-heading">{{ heading }}</strong>
+      <strong v-if="heading || inPageHelp" class="guidance-heading">{{ heading || label }}</strong>
       <component :is="tag === 'p' ? 'span' : 'div'" class="guidance-body"><slot /></component>
     </component>
-    <button type="button" class="guidance-close" :aria-label="closeLabel" :title="closeLabel" @click="close">
-      <Close aria-hidden="true" />
+    <button v-if="!popup" type="button" class="guidance-close" :aria-label="closeLabel" :title="closeLabel" @click="close">
+      <span v-if="inPageHelp">隐藏</span>
+      <Close v-else aria-hidden="true" />
     </button>
   </component>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { Close } from '@element-plus/icons-vue'
 import HelpPopover from './HelpPopover.vue'
 import { hideGuidance, isGuidanceHidden } from '@/utils/pageGuidance'
@@ -28,6 +30,7 @@ const props = defineProps({
   heading: { type: String, default: '' },
 })
 const emit = defineEmits(['close'])
+const inPageHelp = inject('tianshuPageHelp', false)
 const closed = ref(false)
 const visible = computed(() => props.guideId ? !isGuidanceHidden(props.guideId) : !closed.value)
 function close() {
@@ -84,15 +87,28 @@ const closeLabel = computed(() => '关闭' + props.label)
   background: transparent;
   align-items: center;
 }
-.is-help.approval-guide { background: var(--tianshu-info-bg); }
 .dismissible-guidance.is-help:not(li) {
   width: fit-content;
   max-width: 100%;
   margin-bottom: 8px;
 }
 .is-help .guidance-heading { font-weight: 500; }
-.is-help .guidance-close:not(:hover, :focus-visible) { color: var(--tianshu-text-tertiary); }
-.is-help .guidance-close svg { width: 13px; height: 13px; }
+.guidance-hide {
+  display: block;
+  margin: 8px 0 0 auto;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--tianshu-text-tertiary);
+  background: transparent;
+  cursor: pointer;
+}
+.guidance-hide:is(:hover, :focus-visible) {
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-hover-bg);
+}
 @media (max-width: 768px) {
   .management-list-page > .dismissible-guidance { margin-bottom: 8px; }
 }

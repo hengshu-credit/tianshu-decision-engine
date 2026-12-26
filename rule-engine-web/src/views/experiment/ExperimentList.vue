@@ -1,7 +1,5 @@
 <template>
   <div class="uiue-list-page experiment-page uiue-compact-workbench management-list-page">
-    <guidance-group guide-id="experiment.intro" label="分流实验说明" :items="experimentGuidance" />
-
     <div class="uiue-search-container uiue-filter-toolbar">
       <el-form :inline="true" size="small" @keyup.enter="handleQuery">
         <el-form-item label="项目编码">
@@ -41,9 +39,12 @@
             style="width: 180px"
           />
         </el-form-item>
-        <el-form-item>
+        <el-form-item style="grid-column: 1 / -1">
           <el-button type="primary" @click="handleQuery">查询</el-button>
           <el-button @click="resetQuery">重置</el-button>
+          <page-help>
+            <guidance-group guide-id="experiment.intro" label="分流实验说明" :items="experimentGuidance" />
+          </page-help>
         </el-form-item>
       </el-form>
       <div class="uiue-btn-bar">
@@ -192,6 +193,7 @@
 
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
+import PageHelp from '@/components/common/PageHelp.vue'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import GovernanceWorkspaceToolbar from '@/components/GovernanceWorkspaceToolbar.vue'
@@ -243,7 +245,7 @@ export default {
     }
   },
   name: 'ExperimentList',
-  components: { GuidanceGroup, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { PageHelp, GuidanceGroup, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus,
     TableColumnSettings,
     ProjectFilterSelect,
@@ -336,6 +338,8 @@ export default {
 
 <style lang="scss" scoped>
 .experiment-page {
+  .uiue-filter-toolbar .page-help { margin-inline-start: 8px; }
+
   .group-tag {
     margin-right: 4px;
     margin-bottom: 4px;

@@ -1,8 +1,10 @@
 <template>
   <div class="uiue-list-page management-list-page sftp-log-page">
-    <dismissible-guidance guide-id="sftp-log.intro" label="SFTP 查询日志提示" heading="SFTP 查询日志" popup>
-      记录变量或规则触发的 SFTP 文件读取、远端地址和 trace_id。预览会重新从对应数据源读取文件，页面不会保存文件副本。
-    </dismissible-guidance>
+    <page-help tabs>
+      <dismissible-guidance guide-id="sftp-log.intro" label="SFTP 查询日志提示" heading="SFTP 查询日志">
+        记录变量或规则触发的 SFTP 文件读取、远端地址和 trace_id。预览会重新从对应数据源读取文件，页面不会保存文件副本。
+      </dismissible-guidance>
+    </page-help>
     <sftp-tabs active="logs" />
     <div class="uiue-search-container uiue-filter-toolbar"><el-form :inline="true" size="small" @keyup.enter="handleQuery"><el-form-item label="项目编码"><project-filter-select v-model:value="query.projectCode" field="projectCode" placeholder="项目编码" style="width: 150px" /></el-form-item><el-form-item label="Trace ID"><el-input v-model="query.traceId" clearable placeholder="规则或模块 trace_id" style="width: 230px" /></el-form-item><el-form-item label="结果"><el-select v-model="query.success" clearable placeholder="全部" style="width: 100px"><el-option label="成功" :value="1" /><el-option label="失败" :value="0" /></el-select></el-form-item><el-form-item><el-button type="primary" @click="handleQuery">查询</el-button><el-button @click="reset">重置</el-button></el-form-item></el-form><div class="uiue-btn-bar"><div class="btn-right"><table-column-settings v-model="logColumnOrder" :columns="logColumns" storage-key="tianshu:table-columns:sftp-logs" /><el-button size="small" @click="load">刷新</el-button></div></div></div>
     <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError"><el-button link type="primary" :disabled="loading" @click="load">重新加载</el-button></el-alert>
@@ -38,6 +40,7 @@
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { operationColumnWidth } from '@/utils/operationColumnWidth'
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ContentReference from '@/components/common/ContentReference.vue'
 import SftpTabs from './SftpTabs.vue'
@@ -52,7 +55,7 @@ import { routeProjectId } from '@/utils/projectContext'
 
 export default {
   name: 'SftpQueryLog',
-  components: { SftpDialog, SftpTabs, DismissibleGuidance, ProjectFilterSelect, ContentReference, TableColumnSettings },
+  components: { SftpDialog, SftpTabs, PageHelp, DismissibleGuidance, ProjectFilterSelect, ContentReference, TableColumnSettings },
   data() { return { fileLocation: {}, locating: false, logColumns: [
     { key: 'actionType', label: '触发动作', minWidth: 170 }, { key: 'targetName', label: '触发变量/数据源', minWidth: 150 },
     { key: 'remotePath', label: '文件路径', minWidth: 260 }, { key: 'requestUrl', label: '文件链接地址', minWidth: 260 },

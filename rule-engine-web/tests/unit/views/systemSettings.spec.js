@@ -20,6 +20,24 @@ const settings = () => ({
 })
 
 describe('系统配置', () => {
+  test('页签共用一个使用说明入口，结果码说明仅随对应页签显示，恢复码提醒保留在表单', async () => {
+    const wrapper = shallowMount(SystemSettings, {
+      stubs: { PageHelp: false, HelpPopover: false, DismissibleGuidance: false },
+    })
+    await flushPromises()
+    const help = wrapper.get('.page-help')
+    expect(help.get('[aria-label="系统设置说明"]').text()).toContain('统一管理系统品牌')
+    expect(help.find('[aria-label="对外结果码说明"]').exists()).toBe(false)
+
+    await wrapper.setData({ tab: 'codes' })
+    expect(wrapper.findAll('.help-popover__trigger')).toHaveLength(1)
+    expect(help.get('[aria-label="对外结果码说明"]').text()).toContain('HTTP 状态与重试语义保持不变')
+    await wrapper.setData({ tab: 'access' })
+    expect(help.find('[aria-label="对外结果码说明"]').exists()).toBe(false)
+    expect(wrapper.get('.access-form [aria-label="恢复码说明"]').text()).toContain('服务器一次性恢复码')
+    wrapper.unmount()
+  })
+
   test('测试邮件绑定发起时的配置和收件人，迟到成功不能验证新配置，失败覆盖旧成功', async () => {
     const wrapper = shallowMount(SystemSettings); await flushPromises()
     const vm = wrapper.vm

@@ -8,7 +8,6 @@
         tag="li"
         :guide-id="itemId(item)"
         :label="item.label"
-        :popup="!$slots.default"
         :heading="$slots.default ? '' : item.label"
       >
         <slot :item="item" :index="index">{{ item.detail }}</slot>

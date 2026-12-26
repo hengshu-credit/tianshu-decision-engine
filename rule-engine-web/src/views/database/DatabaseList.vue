@@ -1,11 +1,11 @@
 <template>
   <div class="uiue-list-page database-page management-list-page">
-    <div class="uiue-help-strip">
-      <dismissible-guidance guide-id="database.intro" label="数据库管理提示" heading="数据库管理" popup>
+    <page-help tabs>
+      <dismissible-guidance guide-id="database.intro" label="数据库管理提示" heading="数据库管理">
         统一维护可复用的数据库连接，在变量管理中选择“数据库查询”来获取业务数据。
       </dismissible-guidance>
       <guidance-group guide-id="database.steps" label="数据库引导" :items="databaseGuideCards" />
-    </div>
+    </page-help>
 
     <el-tabs class="management-table-region" v-model="activeTab">
       <el-tab-pane class="management-table-region" label="数据源配置" name="datasource">
@@ -444,6 +444,7 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import GovernanceWorkspaceToolbar from '@/components/GovernanceWorkspaceToolbar.vue'
@@ -576,7 +577,7 @@ export default {
     }
   },
   name: 'DatabaseList',
-  components: { GuidanceGroup, DismissibleGuidance, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { GuidanceGroup, PageHelp, DismissibleGuidance, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus,
     TableColumnSettings,
     ModuleCallLog,

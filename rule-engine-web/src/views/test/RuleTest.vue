@@ -1,19 +1,21 @@
 <template>
   <div class="uiue-list-page rule-test-page" :class="{ 'management-list-page': activeTestTab === 'cases' }">
+    <page-help v-if="activeTestTab === 'test'" tabs :inert="restoringRun">
+      <guidance-group
+        guide-id="rule-test.steps"
+        label="规则测试步骤"
+        data-testid="rule-test-layers"
+        :items="[
+          { key: 'scope', label: '选择范围和规则', detail: '确定项目与规则版本' },
+          { key: 'input', label: '准备输入样例', detail: '加载字段或手工填写参数' },
+          { key: 'trace', label: '执行并查看追踪', detail: '核对结果、耗时和命中路径' },
+        ]"
+      />
+    </page-help>
     <el-tabs v-model="activeTestTab" class="test-page-tabs" :class="{ 'management-table-region': activeTestTab === 'cases' }" aria-label="规则测试工作区" @tab-change="onWorkspaceTabChange">
       <el-tab-pane label="单笔测试" name="test" :aria-owns="activeTestTab === 'test' ? 'rule-test-workspace' : undefined" />
       <el-tab-pane label="批量测试" name="batch" :aria-owns="activeTestTab === 'batch' ? 'rule-test-workspace' : undefined" />
       <section v-show="activeTestTab !== 'cases'" id="rule-test-workspace" class="test-workspace" :inert="restoringRun">
-    <config-layer-guide v-if="!isBatchRun"
-      guide-id="rule-test.steps"
-      title="规则测试步骤"
-      test-id="rule-test-layers"
-      :items="[
-        { key: 'scope', label: '选择范围和规则', detail: '确定项目与规则版本' },
-        { key: 'input', label: '准备输入样例', detail: '加载字段或手工填写参数' },
-        { key: 'trace', label: '执行并查看追踪', detail: '核对结果、耗时和命中路径' },
-      ]"
-    />
     <div class="run-heading">
       <el-radio-group :model-value="runMode" size="small" aria-label="执行模式" @change="changeRunMode">
         <el-radio-button value="OFFLINE">离线测试</el-radio-button>
@@ -659,7 +661,8 @@ import { getModel } from '@/api/model'
 import TraceTree from '@/components/common/TraceTree.vue'
 import RuleValidationReport from '@/components/rule/RuleValidationReport.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
-import ConfigLayerGuide from '@/components/common/ConfigLayerGuide.vue'
+import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
+import PageHelp from '@/components/common/PageHelp.vue'
 import ExpectedOutputEditor from '@/components/test/ExpectedOutputEditor.vue'
 import MonacoEditor from '@/components/MonacoEditor'
 import { cloneExactJson, createExactNumber, exactNumberText, isExactNumber, parseExactJson, parseExecutionSnapshotJson, stringifyExactJson } from '@/utils/exactJson'
@@ -687,7 +690,8 @@ export default {
   components: { ExperimentRunResult, ResourceVersionSelect, TestRunRecords, BatchTestInput, TestHistoryPicker, TestCasesPanel, DismissibleGuidance, ExecutionImpactPanel, ProjectResourceSelect, RemoteFilterSelect, RegressionReportDrawer, RuleValidationReport,
     TraceTree,
     AsyncState,
-    ConfigLayerGuide,
+    GuidanceGroup,
+    PageHelp,
     ExpectedOutputEditor,
     MonacoEditor,
     ElIconStarOff,
@@ -2146,10 +2150,6 @@ export default {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-
-  > :deep(.config-layer-guide) {
-    flex: 0 0 auto;
-  }
 }
 .test-page-tabs, .test-workspace {
   display: flex;
@@ -2163,7 +2163,6 @@ export default {
   flex: 1;
   min-height: 0;
 }
-.test-workspace > :deep(.config-layer-guide) { flex-shrink: 0; }
 .test-management { overflow: auto; }
 .execution-identity {
   display: grid;

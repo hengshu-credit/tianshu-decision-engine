@@ -1,10 +1,15 @@
 <template>
   <div class="uiue-list-page account-profile-page">
-    <dismissible-guidance tag="p" guide-id="profile.intro" label="个人设置说明" popup>管理个人资料和控制台登录密码。</dismissible-guidance>
 
     <section class="profile-grid">
       <div class="content-card">
-        <div class="card-heading"><h2>个人资料</h2><span>登录名创建后不可修改</span></div>
+        <div class="card-heading">
+          <h2>个人资料</h2>
+          <page-help>
+            <dismissible-guidance tag="p" guide-id="profile.intro" label="个人设置说明">管理个人资料和控制台登录密码。</dismissible-guidance>
+          </page-help>
+          <span>登录名创建后不可修改</span>
+        </div>
         <el-form :aria-busy="loading" :disabled="loading" label-position="top" :model="profile">
           <el-form-item label="用户名"><el-input :model-value="profile.username" disabled /></el-form-item>
           <el-form-item label="显示名称"><el-input v-model="profile.displayName" clearable /></el-form-item>
@@ -43,6 +48,7 @@
 </template>
 
 <script>
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import SftpPasswordChangeFields from '@/components/auth/SftpPasswordChangeFields.vue'
 import { hasSftpPassword, sftpChangeError, sftpChangePayload, sftpPasswordChange } from '@/utils/consoleSftpCredentials'
@@ -52,7 +58,7 @@ import { changeConsolePassword, getConsoleProfile, updateConsoleProfile, resendC
 import { clearCurrentUser, hasPermission } from '@/security/permissionState'
 
 export default {
-  components: { DismissibleGuidance, SftpPasswordChangeFields },
+  components: { PageHelp, DismissibleGuidance, SftpPasswordChangeFields },
   name: 'AccountProfile',
   computed: {
     hasHiddenGuidance() { return hasHiddenGuidance.value },
@@ -129,7 +135,7 @@ export default {
 .account-profile-page { color: var(--tianshu-text-primary); }
 .profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .content-card { padding: 20px 24px 24px; background: var(--tianshu-bg-surface); border: 1px solid var(--tianshu-border-subtle); border-radius: 8px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
-.card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+.card-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .card-heading h2 { margin: 0; font-size: 17px; }
 .card-heading span { color: var(--tianshu-text-tertiary); font-size: 12px; }
 .email-value { display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--tianshu-text-secondary); }

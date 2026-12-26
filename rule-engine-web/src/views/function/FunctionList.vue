@@ -1,8 +1,5 @@
 <template>
   <div class="uiue-list-page management-list-page">
-    <dismissible-guidance guide-id="function.intro" label="函数管理提示" popup>
-      自定义函数可在规则设计器的函数选择器中使用，无需手写调用表达式。支持脚本、Java 类或 Spring Bean 实现。
-    </dismissible-guidance>
 
     <div v-if="currentProjectId" class="function-context-hint">
       当前项目：<strong>{{ currentProjectName || currentProjectId }}</strong>。列表包含全局函数和当前项目函数，新建默认保存为项目级函数。
@@ -81,6 +78,11 @@
         <el-form-item>
           <el-button type="primary" @click="handleQuery">查询</el-button>
           <el-button @click="resetQuery">重置</el-button>
+          <page-help>
+            <dismissible-guidance guide-id="function.intro" label="函数管理提示">
+              自定义函数可在规则设计器的函数选择器中使用，无需手写调用表达式。支持脚本、Java 类或 Spring Bean 实现。
+            </dismissible-guidance>
+          </page-help>
         </el-form-item>
       </el-form>
       <div class="uiue-btn-bar">
@@ -478,6 +480,7 @@
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { reservedCodeError, isManagedFunction } from '@/utils/reservedContentCode'
+import PageHelp from '@/components/common/PageHelp.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { resourcePermission } from '@/security/builtinPermissions'
 import { hasPermission } from '@/security/permissionState'
@@ -610,7 +613,7 @@ export default {
       ElIconDelete: markRaw(ElIconDelete),
     }
   },
-  components: { DismissibleGuidance, FunctionImpactPanel, ProjectResourceSelect, ResourceVersionManager, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { PageHelp, DismissibleGuidance, FunctionImpactPanel, ProjectResourceSelect, ResourceVersionManager, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus,
     TableColumnSettings,
     MonacoEditor,
