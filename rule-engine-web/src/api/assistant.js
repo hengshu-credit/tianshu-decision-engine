@@ -25,6 +25,8 @@ export const aiPlugins = (model, reasoningEffort) =>
   request.get(root + '/plugins', { params: { model, reasoningEffort }, inlineError: true, timeout: 120000 })
 export const aiNativePluginMarket = () =>
   request.get(root + '/plugins/native', { inlineError: true, timeout: 180000 })
+export const restartAiNativePluginMarket = (channel) =>
+  request.post(root + '/plugins/native/restart', { channel }, { inlineError: true, timeout: 180000 })
 export const stopAiNativePluginMarket = () =>
   request.post(root + '/plugins/native/stop', null, { inlineError: true, timeout: 30000 })
 export const aiPluginAction = (data) =>

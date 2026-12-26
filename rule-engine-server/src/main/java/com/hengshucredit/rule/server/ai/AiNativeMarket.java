@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
@@ -35,6 +36,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -57,7 +59,7 @@ public final class AiNativeMarket {
     public record Page(String url, String channel) {}
     private record ProcessResult(int exitCode, String output) {}
 
-    private static final class NativeProcess {
+    static final class NativeProcess {
         final Process process;
         final String url;
         final String origin;
@@ -77,6 +79,7 @@ public final class AiNativeMarket {
     private final String publicOrigin;
     private final int serverPort;
     private final int nativePortBase;
+    private final BiFunction<Long, String, NativeProcess> launcher;
     private final Map<Long, NativeProcess> processes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "ai-native-market-cleanup");
@@ -84,11 +87,18 @@ public final class AiNativeMarket {
         return thread;
     });
 
+    @Autowired
     public AiNativeMarket(AiRuntime runtime,
                           @org.springframework.beans.factory.annotation.Value("${TIANSHU_DSH_NATIVE_PUBLIC_ORIGIN:}") String publicOrigin,
                           @org.springframework.beans.factory.annotation.Value("${server.port:8080}") int serverPort,
                           @org.springframework.beans.factory.annotation.Value("${TIANSHU_DSH_NATIVE_PORT_BASE:18760}") int nativePortBase) {
+        this(runtime, publicOrigin, serverPort, nativePortBase, null);
+    }
+
+    AiNativeMarket(AiRuntime runtime, String publicOrigin, int serverPort, int nativePortBase,
+                   BiFunction<Long, String, NativeProcess> launcher) {
         this.runtime = runtime;
+        this.launcher = launcher == null ? this::launch : launcher;
         this.publicOrigin = publicOrigin == null ? "" : publicOrigin.strip();
         this.serverPort = serverPort;
         if (nativePortBase < 1024 || nativePortBase > 65525)
@@ -110,6 +120,12 @@ public final class AiNativeMarket {
             return new Page(current.url, current.channel);
         }
         stop(user);
+        NativeProcess started = launcher.apply(user, effectiveOrigin);
+        processes.put(user, started);
+        return new Page(started.url, started.channel);
+    }
+
+    private NativeProcess launch(long user, String effectiveOrigin) {
         try {
             Path home = runtime.profileHome(user);
             secureDirectory(home);
@@ -120,13 +136,36 @@ public final class AiNativeMarket {
             ensureTianshuContextInstalled(home);
             // 新账户安装完插件才有 .modules.yaml。进入工作区后 HOME 会变化，须提前固定同一 store。
             repairPnpmStore(profile);
-            NativeProcess started = start(home, user, effectiveOrigin);
-            processes.put(user, started);
-            return new Page(started.url, started.channel);
+            return start(home, user, effectiveOrigin);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             throw new IllegalArgumentException("DSH Web 启动失败，请检查 Node、pnpm 和 Harness 运行时", failure);
         }
+    }
+
+    /** 与 open、stop 共用锁，旧页面或重复提交的确认不得中断已经替换的新实例。 */
+    public synchronized Page restart(long user, String session, String requestedOrigin, String expectedChannel) {
+        if (session == null || session.isBlank()) throw new IllegalArgumentException("登录状态无效");
+        NativeProcess current = processes.get(user);
+        if (current == null || !current.channel.equals(expectedChannel))
+            throw new IllegalArgumentException("DeepSeek Harness 实例已变化，请重新连接");
+        // 先让 Harness 释放会话与监听端口，再清理未退出的子进程。进程退出前不能重新绑定同一端口。
+        var children = current.process.descendants().toList();
+        try {
+            try {
+                current.process.destroy();
+                current.process.waitFor(3, TimeUnit.SECONDS);
+            } finally {
+                stop(user);
+                children.forEach(child -> { if (child.isAlive()) child.destroyForcibly(); });
+            }
+            if (!current.process.waitFor(5, TimeUnit.SECONDS))
+                throw new IllegalArgumentException("DeepSeek Harness 停止超时，请稍后重试");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalArgumentException("DeepSeek Harness 重启被中断，请重新连接", interrupted);
+        }
+        return open(user, session, requestedOrigin);
     }
 
     public synchronized void stop(long user, String session) {

@@ -602,14 +602,20 @@ window.__ModuleLoader__.load({
       }
       const refreshUi = () => {
         markSendButtons()
-        // 账号菜单通过 portal 挂在 body 下。隐藏整行并禁用按钮，让方向键也跳过反馈项。
-        if (!document.querySelector('button[data-signed-out][aria-expanded="true"]')) return
-        const feedback = document.querySelector('[role="menu"] [data-icon="dsw-icon-paper-plane-outline-regular"]')
+        // 登录前后账号按钮都有 data-signed-out，菜单通过 portal 挂在 body 下。
+        const trigger = document.querySelector('button[data-signed-out][aria-haspopup="menu"][aria-expanded="true"]')
+        if (!trigger) return
+        const settings = document.querySelector('[role="menu"] [data-icon="dsw-icon-settings-outline-regular"]')
           ?.closest('button[role="menuitem"]')
+        if (!settings) return
+        const menu = settings.closest('[role="menu"]')
+        const feedback = menu.querySelector('[data-icon="dsw-icon-paper-plane-outline-regular"]')?.closest('button[role="menuitem"]')
+        // 隐藏整行并禁用按钮，让方向键也跳过反馈项。
         if (feedback && !feedback.disabled) {
           feedback.disabled = true
           feedback.parentElement.hidden = true
         }
+        if (window.parent !== window && !menu.querySelector('[data-tianshu-restart]')) installRestartItem(settings, trigger)
       }
       refreshUi()
       new MutationObserver(refreshUi).observe(document.body, {
@@ -618,6 +624,35 @@ window.__ModuleLoader__.load({
         attributes: true,
         attributeFilter: ['aria-label', 'aria-expanded', 'title', 'data-sending', 'disabled'],
       })
+    }
+
+    // 原生账号菜单没有单项插槽。复用“设置”行的样式和键盘导航，快捷键仍只属于设置。
+    function installRestartItem(settings, trigger) {
+      const row = settings.parentElement.cloneNode(false)
+      row.setAttribute('data-tianshu-restart', '')
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.setAttribute('role', 'menuitem')
+      button.className = settings.className
+      const icon = document.createElement('span')
+      icon.className = settings.querySelector('[class*="itemIcon"]')?.className || ''
+      icon.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M13.2 8a5.2 5.2 0 1 1-1.52-3.68"/><path d="M13.2 2.6v2.6h-2.6"/></svg>'
+      const label = document.createElement('span')
+      label.className = settings.querySelector('[class*="itemLabel"]')?.className || ''
+      label.textContent = '重启'
+      button.append(icon, label)
+      button.title = '重启当前账户的 DeepSeek Harness'
+      button.addEventListener('click', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (trigger.getAttribute('aria-expanded') === 'true') trigger.click()
+        trigger.focus()
+        window.parent.postMessage({ channel, type: 'restart-harness' }, '*')
+      })
+      row.append(button)
+      settings.parentElement.after(row)
     }
 
     function requestHost(type, sessionId, payload = {}) {

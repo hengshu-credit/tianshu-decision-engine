@@ -11,14 +11,17 @@
       <strong>官方 DeepSeek Harness Web 暂时不可用</strong>
       <small>{{ error }}</small>
       <div class="ts-official-ai-actions">
-        <button type="button" @click="loadNative">重试</button>
+        <button type="button" @click="loadNative()">重试</button>
         <button type="button" @click="emit('unavailable')">进入临时旧版</button>
       </div>
     </div>
     <div v-else class="ts-official-ai-content" :aria-busy="!frameReady">
       <div v-if="!frameReady" class="ts-official-ai-state" role="status">
-        <strong>正在连接官方 DeepSeek Harness Web…</strong>
-        <small>首次打开需要准备工作区和插件，之后可继续使用已有会话。</small>
+        <strong v-if="restarting">正在重启 DeepSeek Harness…</strong>
+        <template v-else>
+          <strong>正在连接官方 DeepSeek Harness Web…</strong>
+          <small>首次打开需要准备工作区和插件，之后可继续使用已有会话。</small>
+        </template>
       </div>
       <iframe
         v-if="nativeUrl && !loading"
@@ -37,10 +40,11 @@
 
 <script setup>
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { assistant } from './session'
 import { clearQuote, pendingQuotes } from './nativeContext'
 import { engineFontFace } from '@/system/engineFont'
-import { aiNativePluginMarket } from '@/api/assistant'
+import { aiNativePluginMarket, restartAiNativePluginMarket } from '@/api/assistant'
 import { getCurrentUser } from '@/security/permissionState'
 
 const props = defineProps({ full: Boolean, fallbackOnError: Boolean })
@@ -50,6 +54,9 @@ const frame = ref()
 const frameReady = ref(false)
 let startupObserver, startupTimeout
 let actions
+let nativeChannel, restartEvents, reconnectTimeout
+let confirmingRestart = false
+const restarting = ref(false)
 const loading = ref(false)
 const error = ref('')
 const themeVariableMap = {
@@ -104,6 +111,7 @@ function stopWaitingForFrame() {
 
 function showFrame() {
   stopWaitingForFrame()
+  restarting.value = false
   frameReady.value = true
 }
 
@@ -141,12 +149,13 @@ function onFrameLoad() {
 function onContextMessage(event) {
   const message = event.data
   if (!message || message.channel !== 'tianshu-dsh-context') return
-  if (event.source !== frame.value?.contentWindow || event.origin !== nativeOrigin()) return
+  if (!event.source || event.source !== frame.value?.contentWindow || event.origin !== nativeOrigin()) return
   if (message.type === 'engine-catalog' && typeof message.requestId === 'string') {
     void sendEngineCatalog(event.source, event.origin, message.requestId)
     return
   }
   if (message.type === 'consumed') return clearQuote(message.requestId, assistant().key)
+  if (message.type === 'restart-harness') return void confirmRestart()
   if (message.type === 'ready') {
     syncThemeToNative()
     // 跨域实例无法检查 DOM，带会话的 ready 来自已挂载的输入区。
@@ -167,6 +176,27 @@ function onContextMessage(event) {
       },
     },
   }))
+}
+
+// iframe 只能请求弹窗。账户由服务端登录态确定，进程通道取自工作台上次连接的回执。
+async function confirmRestart() {
+  if (confirmingRestart || loading.value || !nativeChannel) return
+  const owner = assistant().key
+  const channel = nativeChannel
+  const signal = actions.signal
+  confirmingRestart = true
+  try {
+    await ElMessageBox.confirm(
+      '仅影响当前账户。正在进行的对话、终端和任务会中断，已保存的会话和插件配置会保留。',
+      '重启 DeepSeek Harness？',
+      { confirmButtonText: '确认重启', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  } finally {
+    confirmingRestart = false
+  }
+  if (!signal.aborted && owner === assistant().key && channel === nativeChannel) await loadNative(channel)
 }
 
 // 只向发起请求的当前工作台返回可见工具元数据。服务地址、凭据、执行参数均不由 iframe 指定。
@@ -251,28 +281,56 @@ function flushPendingContextResponsesOnReturn() {
   flushPendingContextResponses()
 }
 
-async function loadNative() {
+function disconnectNative() {
+  clearTimeout(reconnectTimeout)
   resetFrame()
   actions?.abort()
+  nativeUrl.value = ''
+}
+
+// 同一浏览器内仍在使用旧进程的面板先断开，避免原生 WebSocket 在重启期间反复重连。
+function onRestartEvent({ data }) {
+  if (!nativeChannel || data?.channel !== nativeChannel) return
+  if (data.phase === 'reconnect') return void loadNative()
+  if (data.phase !== 'restarting') return
+  disconnectNative()
+  restarting.value = true
+  // 发起重启的窗口可能已被关闭。普通连接请求会等待服务端完成正在进行的重启。
+  reconnectTimeout = setTimeout(() => loadNative(), 15000)
+}
+
+async function loadNative(restartChannel = '') {
+  disconnectNative()
   actions = new AbortController()
   const { signal } = actions
+  const owner = assistant().key
+  nativeChannel = ''
+  restarting.value = Boolean(restartChannel)
   loading.value = true
   error.value = ''
   try {
-    const { data } = await aiNativePluginMarket()
-    if (signal.aborted) return
-    nativeUrl.value = data?.url || ''
-    if (data?.channel && nativeUrl.value) {
+    if (restartChannel) restartEvents?.postMessage({ channel: restartChannel, phase: 'restarting' })
+    const { data } = restartChannel
+      ? await restartAiNativePluginMarket(restartChannel)
+      : await aiNativePluginMarket()
+    if (signal.aborted || owner !== assistant().key) return
+    if (!data?.url) throw Error('服务端没有返回官方 Harness Web 地址')
+    if (data.channel) {
       const { receiveNativeActions } = await import('./nativeActions')
+      if (signal.aborted || owner !== assistant().key) return
       void receiveNativeActions(data.channel, signal)
     }
-    if (!nativeUrl.value) throw Error('服务端没有返回官方 Harness Web 地址')
+    nativeChannel = data.channel
+    nativeUrl.value = data.url
   } catch (failure) {
-    nativeUrl.value = ''
-    error.value = failure?.message || '官方 Harness Web 启动失败'
+    if (signal.aborted || owner !== assistant().key) return
+    error.value = failure?.message || (restartChannel ? 'DeepSeek Harness 重启失败，请重试连接' : '官方 Harness Web 启动失败')
     if (props.fallbackOnError) emit('unavailable')
   } finally {
-    loading.value = false
+    if (!signal.aborted) {
+      loading.value = false
+      if (restartChannel) restartEvents?.postMessage({ channel: restartChannel, phase: 'reconnect' })
+    }
   }
 }
 
@@ -289,17 +347,22 @@ onMounted(() => {
   window.addEventListener('tianshu-theme-change', syncThemeToNative)
   window.addEventListener('tianshu-font-change', syncThemeToNative)
   window.addEventListener('tianshu:dsh-context-flush', flushPendingContextResponsesOnReturn)
+  // 只通知仍使用旧进程的侧栏和独立窗口重新连接，不广播新地址或登录令牌。
+  if (typeof BroadcastChannel !== 'undefined') {
+    restartEvents = new BroadcastChannel('tianshu:dsh-native-restarted')
+    restartEvents.onmessage = onRestartEvent
+  }
   loadNative()
 })
 onActivated(() => syncThemeToNative())
 onDeactivated(resetFrame)
 onBeforeUnmount(() => {
-  stopWaitingForFrame()
-  actions?.abort()
+  disconnectNative()
   window.removeEventListener('message', onContextMessage)
   window.removeEventListener('tianshu-theme-change', syncThemeToNative)
   window.removeEventListener('tianshu-font-change', syncThemeToNative)
   window.removeEventListener('tianshu:dsh-context-flush', flushPendingContextResponsesOnReturn)
+  restartEvents?.close()
 })
 </script>
 

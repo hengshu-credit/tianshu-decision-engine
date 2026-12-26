@@ -53,6 +53,7 @@ public class AiController {
                        String question, Boolean saveHistory, Boolean resumeHistory) {}
     public record Versions(com.fasterxml.jackson.databind.JsonNode state) {}
     public record Save(String name, String text) {}
+    public record NativeRestart(String channel) {}
     public record PluginCommand(String model, String reasoningEffort, String action, String target,
                                 Boolean enabled, List<String> approvedBuilds, String registry,
                                 Integer offset, Integer limit, String runtimeVersion, Boolean acceptRisk,
@@ -83,6 +84,14 @@ public class AiController {
         var session = request.getSession(false);
         if (session == null) throw new ConsoleAccessDeniedException("登录状态无效");
         return ApiResponse.ok(nativeMarket.open(files.owner(), session.getId(), nativeOrigin(request)));
+    }
+
+    @PostMapping("/plugins/native/restart")
+    public ApiResponse<AiNativeMarket.Page> restartNativePluginMarket(@RequestBody NativeRestart body,
+                                                                    HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session == null) throw new ConsoleAccessDeniedException("登录状态无效");
+        return ApiResponse.ok(nativeMarket.restart(files.owner(), session.getId(), nativeOrigin(request), body.channel()));
     }
 
     @PostMapping("/plugins/native/stop")

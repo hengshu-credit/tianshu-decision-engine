@@ -1,15 +1,19 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ElMessageBox } from 'element-plus'
 import AiOfficialPanel from '@/assistant/AiOfficialPanel.vue'
 
 const api = vi.hoisted(() => ({
   aiNativePluginMarket: vi.fn(),
+  restartAiNativePluginMarket: vi.fn(),
   stopAiNativePluginMarket: vi.fn(),
+  receiveNativeActions: vi.fn(),
   mcpRequest: vi.fn(),
   engineService: Object.freeze({ name: '天枢 MCP' }),
   identity: { key: 'user-7-1' },
 }))
 
 vi.mock('@/api/assistant', () => api)
+vi.mock('@/assistant/nativeActions', () => ({ receiveNativeActions: api.receiveNativeActions }))
 vi.mock('@/assistant/mcp', () => ({ mcpRequest: api.mcpRequest, engineService: api.engineService }))
 vi.mock('@/assistant/session', () => ({ assistant: () => api.identity }))
 
@@ -27,6 +31,133 @@ describe('AiOfficialPanel', () => {
     wrapper.unmount()
 
     expect(api.stopAiNativePluginMarket).not.toHaveBeenCalled()
+    expect(api.restartAiNativePluginMarket).not.toHaveBeenCalled()
+  })
+
+  async function openRestartMenu() {
+    api.aiNativePluginMarket.mockResolvedValueOnce({ data: { url: 'https://harness.example.test/', channel: 'original' } })
+    const wrapper = mount(AiOfficialPanel)
+    await vi.waitFor(() => expect(wrapper.find('iframe').exists()).toBe(true))
+    const frame = wrapper.get('iframe').element
+    const sender = { postMessage: vi.fn() }
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: sender })
+    const request = (source = sender, origin = 'https://harness.example.test') =>
+      window.dispatchEvent(new MessageEvent('message', {
+        source, origin, data: { channel: 'tianshu-dsh-context', type: 'restart-harness', userId: 99, token: 'ignored' },
+      }))
+    return { wrapper, frame, request }
+  }
+
+  test('只接受当前 iframe 的重启请求，取消后保留原会话和操作通道', async () => {
+    const { wrapper, frame, request } = await openRestartMenu()
+    try {
+      request(window)
+      request(undefined, 'https://other.example.test')
+      expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+      ElMessageBox.confirm.mockRejectedValueOnce('cancel')
+      request()
+      await flushPromises()
+      expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringContaining('当前账户'), expect.stringContaining('DeepSeek Harness'),
+        expect.objectContaining({ confirmButtonText: '确认重启', cancelButtonText: '取消' }))
+      expect(api.restartAiNativePluginMarket).not.toHaveBeenCalled()
+      expect(api.stopAiNativePluginMarket).not.toHaveBeenCalled()
+      expect(wrapper.get('iframe').element).toBe(frame)
+      expect(api.receiveNativeActions.mock.calls[0][1].aborted).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('重复点击只确认并重启一次，以服务端返回的新地址和通道重新连接', async () => {
+    const { wrapper, frame, request } = await openRestartMenu()
+    const dialog = Promise.withResolvers()
+    const restarted = Promise.withResolvers()
+    ElMessageBox.confirm.mockReturnValueOnce(dialog.promise)
+    api.restartAiNativePluginMarket.mockReturnValueOnce(restarted.promise)
+    try {
+      request()
+      request()
+      expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+      expect(api.restartAiNativePluginMarket).not.toHaveBeenCalled()
+      dialog.resolve('confirm')
+      await flushPromises()
+      expect(api.restartAiNativePluginMarket).toHaveBeenCalledTimes(1)
+      expect(api.restartAiNativePluginMarket).toHaveBeenCalledWith('original')
+      expect(api.receiveNativeActions.mock.calls[0][1].aborted).toBe(true)
+      expect(wrapper.find('iframe').exists()).toBe(false)
+      expect(wrapper.get('[role=status]').text()).toContain('正在重启')
+      restarted.resolve({ data: { url: 'https://harness.example.test/?token=new', channel: 'new' } })
+      await vi.waitFor(() => expect(api.receiveNativeActions).toHaveBeenLastCalledWith('new', expect.any(AbortSignal)))
+      expect(wrapper.get('iframe').element).not.toBe(frame)
+      expect(wrapper.get('iframe').attributes('src')).toBe('https://harness.example.test/?token=new')
+      expect(api.aiNativePluginMarket).toHaveBeenCalledTimes(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test.each(['切换账户', '关闭面板'])('确认之前%s不会重启', async reason => {
+    const { wrapper, request } = await openRestartMenu()
+    const dialog = Promise.withResolvers()
+    ElMessageBox.confirm.mockReturnValueOnce(dialog.promise)
+    try {
+      request()
+      if (reason === '切换账户') api.identity.key = 'user-8-1'
+      else wrapper.unmount()
+      dialog.resolve('confirm')
+      await flushPromises()
+      expect(api.restartAiNativePluginMarket).not.toHaveBeenCalled()
+      expect(api.stopAiNativePluginMarket).not.toHaveBeenCalled()
+    } finally {
+      api.identity.key = 'user-7-1'
+      if (reason === '切换账户') wrapper.unmount()
+    }
+  })
+
+  test('重启失败展示原因，重试只重新获取实例，不再中断进程', async () => {
+    const { wrapper, request } = await openRestartMenu()
+    api.restartAiNativePluginMarket.mockRejectedValueOnce(Error('实例已变化'))
+    try {
+      request()
+      await flushPromises()
+      expect(wrapper.get('[role=alert]').text()).toContain('实例已变化')
+      await wrapper.get('.ts-official-ai-actions button').trigger('click')
+      await flushPromises()
+      expect(api.restartAiNativePluginMarket).toHaveBeenCalledTimes(1)
+      expect(api.aiNativePluginMarket).toHaveBeenCalledTimes(2)
+      expect(wrapper.get('iframe').attributes('src')).toBe('https://harness.example.test/?token=fixture')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('侧栏只跟随同一进程的重启，收到完成通知后重新获取地址', async () => {
+    const { wrapper, request } = await openRestartMenu()
+    api.aiNativePluginMarket.mockResolvedValueOnce({ data: { url: 'https://harness.example.test/', channel: 'original' } })
+    const side = mount(AiOfficialPanel)
+    await vi.waitFor(() => expect(side.find('iframe').exists()).toBe(true))
+    api.aiNativePluginMarket.mockResolvedValueOnce({ data: { url: 'https://other.example.test/', channel: 'other' } })
+    const other = mount(AiOfficialPanel)
+    const restarted = Promise.withResolvers()
+    api.restartAiNativePluginMarket.mockReturnValueOnce(restarted.promise)
+    try {
+      await vi.waitFor(() => expect(other.find('iframe').exists()).toBe(true))
+      const untouched = other.get('iframe').element
+      request()
+      await vi.waitFor(() => expect(side.get('[role=status]').text()).toContain('正在重启'))
+      expect(side.find('iframe').exists()).toBe(false)
+      expect(api.aiNativePluginMarket).toHaveBeenCalledTimes(3)
+      api.aiNativePluginMarket.mockResolvedValueOnce({ data: { url: 'https://harness.example.test/new', channel: 'new' } })
+      restarted.resolve({ data: { url: 'https://harness.example.test/new', channel: 'new' } })
+      await vi.waitFor(() => expect(side.get('iframe').attributes('src')).toBe('https://harness.example.test/new'))
+      expect(api.aiNativePluginMarket).toHaveBeenCalledTimes(4)
+      expect(api.restartAiNativePluginMarket).toHaveBeenCalledTimes(1)
+      expect(other.get('iframe').element).toBe(untouched)
+    } finally {
+      wrapper.unmount()
+      side.unmount()
+      other.unmount()
+    }
   })
 
   test('内置连接器只读当前账户的工具元数据，拒绝外来窗口、地址注入及切换账户后的迟到响应', async () => {
