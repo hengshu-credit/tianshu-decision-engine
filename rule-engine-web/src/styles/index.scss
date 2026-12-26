@@ -37,6 +37,41 @@ body {
   }
 }
 
+// 仅合并相邻的说明入口，保留每条说明独立的关闭和恢复行为。
+.uiue-help-strip {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  column-gap: 16px;
+  min-width: 0;
+
+  > .guidance-group {
+    flex: 0 1 446px;
+    margin-bottom: 8px;
+
+    > .guidance-group__items {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+    }
+  }
+  > .is-help + .guidance-group .help-popover__trigger > svg { display: none; }
+}
+@media (max-width: 640px) {
+  .uiue-help-strip:has(> .guidance-group) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+
+    > .guidance-group { grid-area: 1 / 1 / auto / -1; }
+    > .guidance-group > .guidance-group__items {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+    }
+    // 首格留给总说明。关闭总说明后，其余入口自动前移。
+    > .is-help { grid-area: 1 / 1; z-index: 1; }
+    > .is-help + .guidance-group > .guidance-group__items::before { content: ''; }
+  }
+}
+
 /* 详情页统一头部：返回入口始终位于标题左侧，操作按钮保持紧凑排列。 */
 .uiue-detail-header {
   display: flex;

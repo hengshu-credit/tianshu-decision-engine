@@ -1,12 +1,13 @@
 <template>
   <div class="uiue-list-page list-library-page management-list-page">
-    <dismissible-guidance guide-id="list.intro" label="名单管理提示" heading="名单管理" popup>
-      管理黑名单、灰名单、白名单及其他名单库，名单类型仅用于标识和筛选，规则执行通过名单查询变量命中有效期内记录。
-    </dismissible-guidance>
-
-    <dismissible-guidance guide-id="list.approval" label="名单审批流程" class="approval-guide" heading="变更先审批，再生效" popup>
-      保存后为草稿，发布时提交审批。新增草稿无下游引用可直接删除；待审批的新增内容须先驳回。
-    </dismissible-guidance>
+    <div class="uiue-help-strip">
+      <dismissible-guidance guide-id="list.intro" label="名单管理提示" heading="名单管理" popup>
+        管理黑名单、灰名单、白名单及其他名单库，名单类型仅用于标识和筛选，规则执行通过名单查询变量命中有效期内记录。
+      </dismissible-guidance>
+      <dismissible-guidance guide-id="list.approval" label="名单审批流程" class="approval-guide" heading="变更先审批，再生效" popup>
+        保存后为草稿，发布时提交审批。新增草稿无下游引用可直接删除；待审批的新增内容须先驳回。
+      </dismissible-guidance>
+    </div>
 
     <el-tabs class="management-table-region" v-model="activeTab">
       <el-tab-pane class="management-table-region" label="名单管理" name="list">

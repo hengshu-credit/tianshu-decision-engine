@@ -7,7 +7,11 @@
       @pointerenter="enter" @pointerleave="leave"
       @focus="onFocus" @click="toggle"
     >
-      <QuestionFilled aria-hidden="true" />
+      <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+        <circle cx="10" cy="10" r="8" />
+        <path d="M7.8 7.5a2.25 2.25 0 1 1 3.5 1.9c-.9.6-1.3 1-1.3 2" stroke-linecap="round" />
+        <circle cx="10" cy="14" r=".95" fill="currentColor" stroke="none" />
+      </svg>
       <slot name="trigger"><span>{{ label }}</span></slot>
     </button>
     <span
@@ -27,7 +31,6 @@ let closeActive
 
 <script setup>
 import { nextTick, onBeforeUnmount, onDeactivated, ref, useId } from 'vue'
-import { QuestionFilled } from '@element-plus/icons-vue'
 import { autoUpdate, computePosition, flip, hide, offset, shift, size } from '@floating-ui/dom'
 
 const props = defineProps({
@@ -36,6 +39,7 @@ const props = defineProps({
   width: { type: Number, default: 340 },
   placement: { type: String, default: 'bottom-start' },
 })
+const emit = defineEmits(['close'])
 const root = ref(null)
 const trigger = ref(null)
 const panel = ref(null)
@@ -51,7 +55,7 @@ function cancelTimer() { clearTimeout(timer) }
 function enter(event) {
   if (event.pointerType === 'touch') return
   cancelTimer()
-  if (!open.value) timer = setTimeout(show, 160)
+  if (!open.value) timer = setTimeout(show, 220)
 }
 function leave() {
   cancelTimer()
@@ -100,6 +104,7 @@ function close() {
   window.removeEventListener('pointerdown', outside, true)
   window.removeEventListener('keydown', escape, true)
   panel.value?.hidePopover?.()
+  emit('close')
 }
 async function show() {
   cancelTimer()
@@ -123,11 +128,12 @@ async function show() {
     // 两侧都放不下完整内容时改用上下方，给长说明留出可滚动的区域。
     const rect = anchor.getBoundingClientRect()
     const space = Math.max(rect.left, document.documentElement.clientWidth - rect.right)
-    const placement = props.placement === 'right' && space < layer.offsetWidth + 18 ? 'bottom-start' : props.placement
+    const gap = props.placement === 'right' && space >= layer.offsetWidth + 32 ? 20 : 6
+    const placement = props.placement === 'right' && space < layer.offsetWidth + gap + 12 ? 'bottom-start' : props.placement
     const { x, y, middlewareData } = await computePosition(anchor, layer, {
       strategy: 'fixed', placement,
       middleware: [
-        offset(6),
+        offset(gap),
         flip({ padding: 12, crossAxis: false }),
         shift({ padding: 12 }),
         size({ padding: 12, apply({ availableHeight }) {
@@ -150,13 +156,13 @@ onBeforeUnmount(close)
 .help-popover__trigger {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   min-height: 28px;
   padding: 2px 4px;
   border: 0;
   border-radius: 4px;
-  color: var(--tianshu-primary-text);
+  color: var(--tianshu-text-secondary);
   background: transparent;
   font: inherit;
   font-size: 13px;
@@ -165,8 +171,11 @@ onBeforeUnmount(close)
   text-align: start;
   cursor: pointer;
 }
-.help-popover__trigger > svg { width: 15px; height: 15px; flex: none; }
-.help-popover__trigger:is(:hover, [aria-expanded="true"]) { background: var(--tianshu-primary-soft-hover-bg); }
+.help-popover__trigger > svg { width: 16px; height: 16px; flex: none; }
+.help-popover__trigger:is(:hover, [aria-expanded="true"]) {
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-hover-bg);
+}
 .help-popover__trigger:focus-visible { outline: 2px solid var(--tianshu-primary-text); outline-offset: 2px; }
 .help-popover__panel {
   position: fixed;
@@ -177,12 +186,12 @@ onBeforeUnmount(close)
   max-height: calc(100dvh - 24px);
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--tianshu-border);
-  border-radius: 8px;
-  padding: 12px 16px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 10px;
+  padding: 14px 16px;
   color: var(--tianshu-text-secondary);
   background: var(--tianshu-bg-elevated);
-  box-shadow: var(--tianshu-shadow-large);
+  box-shadow: var(--tianshu-shadow-medium);
   font: 400 13px/1.65 var(--tianshu-font-family);
   text-align: start;
   white-space: normal;

@@ -75,21 +75,26 @@ const closeLabel = computed(() => '关闭' + props.label)
   font-weight: 600;
 }
 .dismissible-guidance.is-help {
-  padding: 4px 6px 4px 8px;
-  gap: 6px;
+  grid-template-columns: minmax(0, max-content) auto;
+  justify-content: start;
+  padding: 0;
+  gap: 2px;
+  border-width: 0;
+  border-radius: 6px;
+  background: transparent;
   align-items: center;
 }
+.is-help.approval-guide { background: var(--tianshu-info-bg); }
 .dismissible-guidance.is-help:not(li) {
   width: fit-content;
   max-width: 100%;
+  margin-bottom: 8px;
 }
-.is-help .guidance-content :deep(.help-popover__trigger) {
-  width: 100%;
-  color: var(--tianshu-info-text);
-}
+.is-help .guidance-heading { font-weight: 500; }
+.is-help .guidance-close:not(:hover, :focus-visible) { color: var(--tianshu-text-tertiary); }
+.is-help .guidance-close svg { width: 13px; height: 13px; }
 @media (max-width: 768px) {
   .management-list-page > .dismissible-guidance { margin-bottom: 8px; }
-  .management-list-page .dismissible-guidance.is-help { padding-block: 2px; }
 }
 .guidance-close {
   align-self: start;

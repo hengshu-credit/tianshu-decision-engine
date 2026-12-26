@@ -93,6 +93,13 @@ test('数据库每条提示独立关闭、随主题变色，窄屏自动换行',
   const group = page.getByRole('region', { name: '数据库引导' })
   const cards = group.getByRole('listitem')
   await expect(cards).toHaveCount(3)
+  const strip = page.locator('.uiue-help-strip')
+  const triggers = strip.locator('.help-popover__trigger')
+  await expect(triggers).toHaveCount(4)
+  const rows = () => triggers.evaluateAll(items => new Set(items.map(el => Math.round(el.getBoundingClientRect().top))).size)
+  expect(await rows()).toBe(1)
+  const headingColor = () => cards.first().locator('.guidance-heading').evaluate(el => getComputedStyle(el).color)
+  const originalHeading = await headingColor()
   async function inspectHelpPanels() {
     const first = cards.first().locator('.help-popover__trigger')
     const second = cards.nth(1).locator('.help-popover__trigger')
@@ -119,6 +126,7 @@ test('数据库每条提示独立关闭、随主题变色，窄屏自动换行',
   const drawer = page.getByRole('dialog', { name: '主题设置' })
   await drawer.getByRole('button', { name: '桃粉红', exact: true }).click()
   await expect.poll(border).not.toBe(originalBorder)
+  await expect.poll(headingColor).not.toBe(originalHeading)
   await drawer.locator('[data-theme-scheme="DARK"]').click()
   await drawer.getByRole('button', { name: '保存设置', exact: true }).click()
   await expect(drawer).toBeHidden()
@@ -143,6 +151,18 @@ test('数据库每条提示独立关闭、随主题变色，窄屏自动换行',
     }
   }
   await checkCardLayout()
+  await page.setViewportSize({ width: 320, height: 720 })
+  await expect.poll(rows).toBe(2)
+  await checkCardLayout()
+  expect(await strip.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  for (const trigger of await triggers.all()) {
+    await trigger.hover()
+    await expect(strip.getByRole('dialog')).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await expect(strip.getByRole('dialog')).toHaveCount(0)
+  }
+  await page.setViewportSize({ width: 1600, height: 980 })
+  await expect.poll(rows).toBe(1)
   const widthBefore = (await cards.first().boundingBox()).width
   await group.getByRole('button', { name: '关闭查询模板' }).click()
   await expect(cards).toHaveCount(2)

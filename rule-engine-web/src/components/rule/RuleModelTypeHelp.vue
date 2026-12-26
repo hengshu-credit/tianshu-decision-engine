@@ -1,27 +1,34 @@
 <template>
-  <help-popover class="model-type-help" label="按业务场景选型" placement="right" :width="396" v-slot="{ close }">
-    <div v-if="guide" class="current-model" aria-live="polite">
-      <strong>{{ labels[modelType] }}</strong>
-      <p>{{ guide.purpose }}</p>
-      <p>{{ guide.example }}</p>
-      <p>{{ checks[modelType] }}</p>
+  <help-popover class="model-type-help" label="按业务场景选型" placement="right" :width="358" v-slot="{ close }" @close="resetPreview">
+    <div class="model-guide">
+      <div class="scenario-chooser" role="group" aria-label="选择规则模型"
+        @pointerleave="hoverType = ''" @focusout="focusType = ''">
+        <button
+          v-for="(item, type) in guides"
+          :key="type"
+          type="button"
+          :aria-label="labels[type] + '，' + item.scenario"
+          :disabled="disabled"
+          :aria-pressed="type === modelType"
+          @pointerenter="preview(type, $event)"
+          @focus="focusPreview(type)"
+          @click="choose(type, close)"
+        >
+          <strong>{{ labels[type] }}</strong>
+          <span>{{ item.short }}</span>
+          <Check v-if="type === modelType" aria-hidden="true" />
+        </button>
+      </div>
+      <div class="current-model" aria-live="polite" aria-atomic="true">
+        <template v-if="guide">
+          <p><strong>{{ labels[previewType] }}</strong>{{ guide.purpose }}</p>
+          <p><span>示例</span>{{ guide.example }}</p>
+          <p><span>建议测试</span>{{ guide.check }}</p>
+        </template>
+        <p v-else>选择业务场景，查看对应模型的用法和测试建议。</p>
+      </div>
+      <p class="scenario-publish">创建后可继续配置和测试，通过校验和审批后再发布。</p>
     </div>
-    <p v-else>先选择业务场景。条件判断可从决策表开始，累计打分选评分卡，多步骤编排选决策流。</p>
-    <div class="scenario-chooser" role="group" aria-label="选择规则模型">
-      <button
-        v-for="(item, type) in guides"
-        :key="type"
-        type="button"
-        :disabled="disabled"
-        :aria-pressed="type === modelType"
-        @click="choose(type, close)"
-      >
-        <span>{{ item.scenario }}</span>
-        <strong>{{ labels[type] }}</strong>
-        <Check v-if="type === modelType" aria-hidden="true" />
-      </button>
-    </div>
-    <p class="scenario-publish">创建后继续配置条件和结果，保存后可按需测试，通过校验和审批后再发布。</p>
   </help-popover>
 </template>
 
@@ -31,27 +38,42 @@ import HelpPopover from '@/components/common/HelpPopover.vue'
 import { RULE_MODEL_LABELS } from '@/utils/ruleCallConfig'
 
 const GUIDES = {
-  TABLE: { scenario: '按条件逐行给出处理结果', purpose: '逐行配置“满足哪些条件，执行哪些结果”。', example: '例如：年龄不足 18 岁时拒绝，满足准入条件时通过。请确认多行同时命中时的执行方式。' },
-  TREE: { scenario: '按客户情况逐层分支', purpose: '按判断分支逐层展开决策路径。', example: '例如：先判断是否老客，再分别判断收入或历史逾期情况。' },
-  FLOW: { scenario: '串联多个步骤或子规则', purpose: '编排多个判断、动作和规则调用步骤。', example: '例如：准入检查 → 调用评分规则 → 按评分分支处理 → 输出结论。' },
-  RULE_SET: { scenario: '集中管理多条独立判断', purpose: '集中管理多条条件与动作，并设置命中策略。', example: '例如：多个拒绝条件集中维护；按业务需要选择命中即停或继续执行。' },
-  CROSS: { scenario: '按两个条件查结果', purpose: '用行、列两个维度交叉确定结果。', example: '例如：客户等级 × 逾期次数，交叉格中配置授信额度。' },
-  SCORE: { scenario: '逐项打分后定级', purpose: '将各评分项的得分按权重累加，并按总分划分等级。', example: '例如：年龄、收入、负债分别加减分，再根据总分确定风险等级。' },
-  CROSS_ADV: { scenario: '按多层行列条件查结果', purpose: '为交叉矩阵配置多层行列条件和结果。', example: '适合单一行、列条件不足以表达的额度或定价矩阵；先明确各维度及其分段。' },
-  SCORE_ADV: { scenario: '组合多个维度分段计分', purpose: '组合多个评分维度和条件分段计算结果。', example: '适合需要更复杂维度组合的评分逻辑；先明确每个维度的条件、得分与结果字段。' },
-  SCRIPT: { scenario: '直接编写脚本', purpose: '直接编写 QL 脚本表达决策逻辑。', example: '适合熟悉脚本的配置人员。通过变量选择器插入引用，并用测试覆盖分支和异常情况。' },
-}
-
-const CHECKS = {
-  TABLE: '建议测试：一行命中、多行同时命中、全部不命中，以及阈值恰好相等的情况。',
-  TREE: '建议测试：每条分支、没有分支命中、缺失输入；在追踪中核对最终到达的叶子。',
-  FLOW: '建议测试：分支、汇合、提前终止、子规则失败；按追踪确认动作顺序和最终输出。',
-  RULE_SET: '建议测试：首条命中、多条命中和无命中，确认是否继续执行后续规则。',
-  CROSS: '建议测试：行列区间的端点、重叠、空白格和区间外输入，确认默认结果。',
-  SCORE: '建议测试：每项得分、权重、总分和等级边界，核对缺失输入是否影响累计结果。',
-  CROSS_ADV: '建议测试：每个维度的边界与组合、未覆盖组合和默认结果，核对写入字段。',
-  SCORE_ADV: '建议测试：各维度分段、缺失值、总分与等级边界，逐项解释分数贡献。',
-  SCRIPT: '建议测试：正常、边界与异常路径；动态拼接的引用需要额外检查，不能只依赖静态血缘。',
+  TABLE: {
+    short: '逐行判断', scenario: '按条件逐行给出处理结果', purpose: '逐行定义条件和对应的处理结果。',
+    example: '未满 18 岁拒绝，符合准入条件则通过。', check: '单行命中、多行命中、未命中及边界值。',
+  },
+  TREE: {
+    short: '逐层分支', scenario: '按客户情况逐层分支', purpose: '沿不同分支逐层判断。',
+    example: '先判断新老客户，再分别看收入和逾期情况。', check: '逐条验证分支、缺失输入和最终落点。',
+  },
+  FLOW: {
+    short: '多步编排', scenario: '串联多个步骤或子规则', purpose: '编排多个判断、动作和子规则调用。',
+    example: '先检查准入，再调用评分规则，按分数分流。', check: '分支汇合、提前终止和子规则失败。',
+  },
+  RULE_SET: {
+    short: '独立规则', scenario: '集中管理多条独立判断', purpose: '组合独立规则，设置命中后是否继续。',
+    example: '集中管理多个拒绝条件，首条命中即停止。', check: '首条、多条、无命中和后续执行顺序。',
+  },
+  CROSS: {
+    short: '双维查值', scenario: '按两个条件查结果', purpose: '按行列条件查找交叉格的结果。',
+    example: '用客户等级和逾期次数确定授信额度。', check: '区间端点、重叠、空白格和区间外输入。',
+  },
+  SCORE: {
+    short: '加权计分', scenario: '逐项打分后定级', purpose: '各项得分按权重累加，再按总分定级。',
+    example: '结合年龄、收入和负债计算风险等级。', check: '单项得分、权重、缺失值及等级边界。',
+  },
+  CROSS_ADV: {
+    short: '多层查值', scenario: '按多层行列条件查结果', purpose: '按多层行列条件组合查值。',
+    example: '按客群、期限和风险等级匹配定价。', check: '维度边界、未覆盖组合和默认结果。',
+  },
+  SCORE_ADV: {
+    short: '分段计分', scenario: '组合多个维度分段计分', purpose: '按维度分段计分，再组合得分。',
+    example: '先按收入分档，再结合负债区间给分。', check: '分段边界、缺失值和各维度得分贡献。',
+  },
+  SCRIPT: {
+    short: '自定义逻辑', scenario: '直接编写脚本', purpose: '直接编写 QL 脚本表达决策逻辑。',
+    example: '通过变量选择器插入引用，编写自定义判断。', check: '正常、边界及异常路径，另核对动态引用。',
+  },
 }
 
 export default {
@@ -59,16 +81,29 @@ export default {
   components: { Check, HelpPopover },
   props: { modelType: { type: String, default: '' }, disabled: Boolean },
   emits: ['update:modelType'],
-  data() { return { guides: GUIDES, labels: RULE_MODEL_LABELS, checks: CHECKS } },
+  data() { return { guides: GUIDES, labels: RULE_MODEL_LABELS, hoverType: '', focusType: '' } },
+  computed: {
+    previewType() { return this.hoverType || this.focusType || this.modelType },
+    guide() { return GUIDES[this.previewType] },
+  },
   methods: {
+    preview(type, event) {
+      if (!this.disabled && event.pointerType !== 'touch') this.hoverType = type
+    },
+    focusPreview(type) {
+      this.hoverType = ''
+      this.focusType = type
+    },
+    resetPreview() {
+      this.hoverType = ''
+      this.focusType = ''
+    },
     choose(type, close) {
       if (this.disabled) return
       this.$emit('update:modelType', type)
+      this.resetPreview()
       close()
     },
-  },
-  computed: {
-    guide() { return GUIDES[this.modelType] || null },
   },
 }
 </script>
@@ -79,38 +114,60 @@ export default {
   min-width: 0;
 }
 .model-type-help { margin-inline-start: 8px; }
-.current-model { font-size: 12px; line-height: 1.6; }
-.current-model strong { color: var(--tianshu-text-primary); font-size: 15px; }
-.current-model p { margin: 4px 0 0; }
+.model-guide { container-type: inline-size; }
 .scenario-chooser {
   display: grid;
-  gap: 2px;
-  margin-block: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--tianshu-border-subtle);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 .scenario-chooser button {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 14px;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 4px;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--tianshu-bg-soft);
   color: var(--tianshu-text-secondary);
-  background: transparent;
-  line-height: 1.5;
-  font-family: inherit;
-  font-size: 13px;
-  text-align: start;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
   cursor: pointer;
 }
-.scenario-chooser strong { color: var(--tianshu-text-primary); font-weight: 600; }
-.scenario-chooser svg { width: 14px; }
+.scenario-chooser strong { color: var(--tianshu-text-primary); font-size: 13px; font-weight: 600; }
+.scenario-chooser svg { position: absolute; right: 3px; bottom: 3px; width: 12px; }
 .scenario-chooser button:enabled:hover { background: var(--tianshu-primary-soft-hover-bg); }
-.scenario-chooser button:focus-visible { outline: 2px solid var(--tianshu-primary-text); }
-.scenario-chooser button[aria-pressed="true"] { color: var(--tianshu-primary-text); background: var(--tianshu-bg-active); }
+.scenario-chooser button:focus-visible { outline: 2px solid var(--tianshu-primary-text); outline-offset: 1px; }
+.scenario-chooser button[aria-pressed="true"] {
+  color: var(--tianshu-primary-text);
+  border-color: var(--el-color-primary);
+  background: var(--tianshu-bg-active);
+}
 .scenario-chooser button[aria-pressed="true"] strong { color: inherit; }
 .scenario-chooser button:disabled { cursor: not-allowed; opacity: .65; }
-.scenario-publish { margin: 0; font-size: 12px; color: var(--tianshu-text-secondary); }
+.current-model {
+  margin-top: 12px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.current-model p { margin: 0; }
+.current-model strong { color: var(--tianshu-text-primary); font-size: 13px; margin-right: 8px; }
+.current-model span { color: var(--tianshu-text-tertiary); margin-right: 8px; }
+.scenario-publish {
+  border-top: 1px solid var(--tianshu-border-subtle);
+  margin: 10px 0 0;
+  padding-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tianshu-text-secondary);
+}
+@container (width < 300px) {
+  .current-model { min-height: calc(5lh + 10px); align-content: start; }
+  .scenario-chooser svg { right: 2px; bottom: 2px; width: 10px; }
+}
 </style>

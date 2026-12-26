@@ -3,10 +3,12 @@
     class="uiue-list-page lineage-page"
     :class="{ 'is-embedded': embedded, 'fill-height': fillHeight }"
   >
-    <dismissible-guidance guide-id="lineage.intro" label="血缘分析提示" v-if="!embedded" heading="血缘分析" popup>
-      从变量、规则、项目、API、数据库、名单或模型出发，查看上游依赖与下游引用关系。
-    </dismissible-guidance>
-    <guidance-group guide-id="lineage.steps" label="血缘分析引导" v-if="!embedded" :items="lineageGuideCards" />
+    <div v-if="!embedded" class="uiue-help-strip">
+      <dismissible-guidance guide-id="lineage.intro" label="血缘分析提示" heading="血缘分析" popup>
+        从变量、规则、项目、API、数据库、名单或模型出发，查看上游依赖与下游引用关系。
+      </dismissible-guidance>
+      <guidance-group guide-id="lineage.steps" label="血缘分析引导" :items="lineageGuideCards" />
+    </div>
 
     <div v-if="!embedded" class="query-panel">
       <el-form :inline="true" size="small">
