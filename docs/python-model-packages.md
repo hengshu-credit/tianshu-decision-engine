@@ -4,9 +4,9 @@
 
 ## 启用 Runtime
 
-先通过现有安装脚本更新应用。发布包把 Runtime 源码与锁文件放在当前应用的 `python-runtime/`，为安装目录补齐 `docker/docker-compose.python.yml`。在生效的服务端 env 中分别设置 `PYTHON_MANAGEMENT_TOKEN` 和 `PYTHON_EXECUTION_TOKEN`，使用两个不同的随机值，每个至少 32 个字符。共享布局使用 `config/.env.server`，平铺安装使用 `.env.server`。确认本套服务的 `DEPLOY_PROJECT`、`ENGINE_NETWORK`、`RUNTIME_DIR` 和 `UPLOAD_ANTIVIRUS_HOST` 已配置。服务与 ClamD 必须可以互通。
+首次部署按同版 `DEPLOY.html` 选择本机 Python Runtime。发布包的 `docker/runtime/python-runtime/` 含 Runtime 源码与锁文件。已有站点新增 Python 时，需按清单从同版包提取应用目录和 `docker/docker-compose.python.yml` 等覆盖文件，普通应用更新不会自动添加这些文件。在生效的服务端 env 中分别设置 `PYTHON_MANAGEMENT_TOKEN` 和 `PYTHON_EXECUTION_TOKEN`，使用两个不同的随机值，每个至少 32 个字符。共享布局使用 `config/.env.server`，平铺安装使用 `.env.server`。确认本套服务的 `DEPLOY_PROJECT`、`ENGINE_NETWORK`、`RUNTIME_DIR` 和 `UPLOAD_ANTIVIRUS_HOST` 已配置。服务与 ClamD 必须可以互通。
 
-在安装目录运行 `bash install-release.sh start python`。标准 Compose 配置会复用匹配的本地镜像。使用已导入的镜像时，在生效 env 中填写对应的 `PYTHON_RUNTIME_IMAGE`，并追加 `--python-offline`，让安装器在创建容器前核对镜像是否存在。已有 server 首次接入 Runtime 时，待 Python 服务就绪，再按现场项目名、覆盖文件和副本数重建 server。全量 Compose 继续使用原主文件和两份原环境文件，再追加 Python 覆盖文件。
+**完全断网请使用清单生成的完整命令和下方断网步骤，勿直接套用本段联网示例。** 联网环境在安装目录运行 `bash install-release.sh start python`。标准 Compose 配置会复用匹配的本地镜像。使用已导入的镜像时，在生效 env 中填写对应的 `PYTHON_RUNTIME_IMAGE`，并追加 `--python-offline`，让安装器在创建容器前核对镜像是否存在。已有 server 首次接入 Runtime 时，待 Python 服务就绪，再按现场项目名、覆盖文件和副本数重建 server。全量 Compose 继续使用原主文件和两份原环境文件，再追加 Python 覆盖文件。
 
 ```bash
 docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime config --quiet
@@ -19,7 +19,25 @@ Runtime 默认没有宿主机端口，服务间连接使用本套部署的网络
 
 跨主机部署可在 Java 和 Runtime 各自的运行环境设置 `PYTHON_TLS_DIR`，挂入信任的 CA、服务端或客户端的证书及对应私钥。为每个节点配置可单独寻址的 endpoint，并在 Java 的 `RULE_PYTHON_ENDPOINTS` 中用逗号列出。节点需要同一套不可变环境制品、模型原件和执行记录。不同业务部署分别配置网络、数据目录、主密钥和调用凭据。
 
-### 镜像仓库不可达
+### 完全断网启动与更新
+
+清单在本机 Python 配置后叠加 `docker/compose.python-offline.yml`，禁止现场构建和拉取镜像，并在 `python-runtime` 容器内固定 `UV_OFFLINE=1`。此时 uv、版本查询和 Wheel 下载只用本地材料，内网索引也不会访问。空状态卷仍创建轻量 CPU 环境；没有已冻结的全局 HSCredit 全量环境、也没有登记全局 `hscredit` Wheel 时，跳过全量自动构建。已冻结版本继续按原摘要恢复。若需要新建全量环境，在同平台准备并审核全部传递依赖，在项目 `0` 登记所需 Wheel 后手动构建并核验。镜像本身不含这套全量依赖。
+
+更新前先导入对应版本镜像，按 `BUILD-INFO.txt` 修改生效的 `PYTHON_RUNTIME_IMAGE`。更新沿用现场 Compose，**`--python-offline` 只约束镜像，不会增加离线环境变量**。旧版安装需先在实际加载的 Python 覆盖文件中合并新版断网配置，或在已有 `python-runtime.environment` 下补入 `UV_OFFLINE: "1"` 并保留禁拉取、禁构建设置。仅在 `.env.server` 中填写 `UV_OFFLINE` 不生效。确认配置后运行 `bash install-release.sh 本次发布包.zip --python-offline`，重建后再核实容器内变量。
+
+在 `python-runtime` 容器内逐项执行。`0` 表示全局，项目专属环境改用实际项目 ID；从 `list` 结果选取目标版本的 `id`，不是 `envDigest`。核验目录选用新的可写节点目录，预留解释器和依赖安装空间。
+
+```sh
+printenv UV_OFFLINE
+/opt/supervisor/bin/python -m tianshu_runtime.readiness wait
+/opt/supervisor/bin/python -m tianshu_runtime.environment_cli --installs /node/installed list --project 0
+# 先将 ENVIRONMENT_VERSION_ID 设置为上一步核对过的 id
+/opt/supervisor/bin/python -m tianshu_runtime.environment_cli --installs /node/restored verify --project 0 --version-id "${ENVIRONMENT_VERSION_ID:?请先填写环境版本 ID}"
+```
+
+确认首行输出 `1`，在线模型就绪，`verify` 返回 `inventoryVerified: true` 且摘要与审批记录一致，再用目标模型实际推理。`profiles` 只检查设备。完整登记与恢复命令见发布包 `docker/runtime/python-runtime/README.md` 或源码 `rule-engine-python/README.md`。
+
+### 仅镜像仓库不可达
 
 Docker 构建无法获得基础镜像时，检查运行 Docker 守护进程和 BuildKit 的主机代理。`proxyconnect tcp ... connection refused` 表示构建进程无法连到配置的代理。也可在联网构建机用 `node scripts/package-deployment.mjs --with-python-image` 生成同版 Runtime 镜像 TAR 和 SHA256，部署机校验后导入。
 
@@ -28,7 +46,7 @@ sha256sum -c 本次发布包-python-runtime.tar.sha256
 docker load --input 本次发布包-python-runtime.tar
 ```
 
-将本次 `BUILD-INFO.txt` 里的 `PYTHON_RUNTIME_IMAGE` 写入生效 env，再执行 `bash install-release.sh start python --python-offline`。已有 Runtime 的环境更新应用时，使用 `bash install-release.sh 本次发布包.zip --python-offline`。两条命令都会使用本地镜像，应用更新仍会在停服前检查冻结模型的兼容性。镜像标签应与本次发布匹配。模型环境的解释器和 Wheel 继续按[离线环境恢复](../rule-engine-python/README.md)准备。
+将本次 `BUILD-INFO.txt` 里的 `PYTHON_RUNTIME_IMAGE` 写入生效 env，再执行 `bash install-release.sh start python --python-offline`。已有 Runtime 的环境更新应用时，使用 `bash install-release.sh 本次发布包.zip --python-offline`。两条命令都会使用本地镜像，应用更新仍会在停服前检查冻结模型的兼容性。镜像标签应与本次发布匹配。若要使用内网索引，需另行配置受管源和容器挂载，不能同时启用 `UV_OFFLINE=1`。
 
 ## 控制台操作
 

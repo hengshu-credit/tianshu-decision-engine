@@ -77,6 +77,21 @@ test('复用 Java 制品时构建记录不能声称执行了后端测试', () =>
   assert.match(testDescription(false, false), /跳过测试/)
 })
 
+test('重新打包排除测试临时环境、运输包和清单下载的明文配置', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ts-offline-exclusions-'))
+  try {
+    const paths = ['pytest-of-admin/db.sqlite', 'test/pytest-of-user/log', 'rule-engine-python/.mt-123/job.json',
+      'rule-engine-python/.pytest_cache/nodeids', 'env.client', 'env.server', 'tianshu-offline-linux-amd64-test.zip',
+      'tianshu-offline-linux-amd64-test.zip.sha256', 'ai-config/ai.json', 'offline-plan.json', 'tests/test_offline.py']
+    for (const file of paths) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+      writeFileSync(path.join(dir, file), 'fixture')
+    }
+    writeFileSync(path.join(dir, '.release-source-files.json'), JSON.stringify(paths))
+    assert.deepEqual(releaseSourceFiles(dir), ['tests/test_offline.py'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('发布源码允许两个初始化 SQL，阻止遗留的迁移资源重新进入 JAR', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'tianshu release sql '))
   try {

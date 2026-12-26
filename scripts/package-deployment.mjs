@@ -36,6 +36,8 @@ export function releaseSourceFiles(directory) {
     if (typeof file !== 'string' || path.posix.isAbsolute(file) || path.win32.isAbsolute(file)
       || file.includes('\\') || file.split('/').includes('..')) throw new Error('源码清单包含非法相对路径')
     if (file.split('/').some(part => part.startsWith('.env') && !part.endsWith('.example'))) return false
+    if (file.split('/').some(part => part.startsWith('pytest-of-') || part === '.pytest_cache')) return false
+    if (/^(?:rule-engine-python\/\.mt-[^/]+\/|env\.(?:server|client)$|tianshu-offline-.*\.zip(?:\.sha256)?$)/.test(path.posix.normalize(file))) return false
     if (/^(?:ai-config\/|tianshu-deployment-[\w-]+-images\/|offline-plan\.json$)/.test(path.posix.normalize(file))) return false
     if (path.posix.normalize(file).startsWith('rule-engine-server/src/main/resources/sql/migrations/')) return false
     if (/^(?:rule-engine-server\/)?data\/python-exchange\//.test(path.posix.normalize(file))) return false
@@ -81,12 +83,14 @@ export function fullOfflinePlan(html, archive, platform) {
 
 function buildOfflineImages(sourceRoot, stamp, platform) {
   const images = [
+    ['tianshu-clamav', 'docker/clamav-offline.Dockerfile', 'docker', ['--no-cache',
+      '--build-arg', 'CLAMAV_IMAGE=' + (process.env.PACKAGE_CLAMAV_IMAGE || 'clamav/clamav:1.4')]],
     ['tianshu-python-runtime', 'rule-engine-python/Dockerfile', 'rule-engine-python'],
     ['tianshu-credit-example', 'docker/rule-engine-mysql/example/Dockerfile', 'docker/rule-engine-mysql/example'],
     ['tianshu-ai-server', 'docker/ai-runtime.Dockerfile', '.'],
   ]
-  for (const [name, file, context] of images) {
-    const args = ['build', '--platform', platform, '--tag', name + ':' + stamp, '--file', file, context]
+  for (const [name, file, context, options = []] of images) {
+    const args = ['build', '--platform', platform, '--tag', name + ':' + stamp, ...options, '--file', file, context]
     const build = spawnSync('docker', args, { cwd:sourceRoot, stdio:'inherit' })
     if (build.status !== 0) throw build.error || new Error('预制镜像失败：' + name)
   }
@@ -119,7 +123,7 @@ function listFiles(directory) {
 
 async function main() {
   if (process.argv.includes('--help')) {
-    console.log('--offline 使用联网准备机上的 Docker 和 Python 3.10+，构建同版 Python、AI、模拟供应商及所有默认依赖的断网镜像目录。')
+    console.log('--offline 使用联网准备机上的 Docker 和 Python 3.10+，构建同版 Python、AI、模拟供应商及所有默认依赖的断网镜像目录与完整运输包。')
     console.log('用法：node scripts/package-deployment.mjs [--with-tests] [--with-python-image]\nWindows: ./scripts/package-deployment.ps1\nmacOS/Linux: sh scripts/package-deployment.sh\n需要 Node.js 20.19+、Docker Linux 容器和现代 docker compose 或 docker-compose。\n输出 output/ 下的 ZIP、.zip.sha256、离线清单 DEPLOY.html、install-release.sh 和 compose-down.sh。\n--with-python-image 同时交付本版 Python Runtime 的离线镜像 TAR 和 SHA256。')
     return
   }
@@ -215,7 +219,7 @@ async function main() {
     `Java 产物：${skipJavaBuild ? '复用已有 target，未重新构建' : '本次 Docker Maven CPU 构建'}`,
     `构建平台：${buildPlatform}`, `构建镜像：${mavenImage} / ${nodeImage}`,
     `Python Runtime 离线镜像：${withPythonImage ? `${path.basename(pythonArchive)}（PYTHON_RUNTIME_IMAGE=${pythonImage}）` : offline ? 'PYTHON_RUNTIME_IMAGE=' + pythonImage : '未构建'}`,
-    ...(offline ? [`离线交付：${archiveName}-images/ 和 offline-images.py，AI_SERVER_IMAGE=tianshu-ai-server:${stamp}，供应商 tianshu-credit-example:${stamp}`] : []),
+    ...(offline ? [`离线交付：${archiveName}-images/ 和 offline-images.py，CLAMAV_IMAGE=tianshu-clamav:${stamp}，AI_SERVER_IMAGE=tianshu-ai-server:${stamp}，供应商 tianshu-credit-example:${stamp}`] : []),
     `配置：${configRoot ? '附带指定配置；升级保留服务器现有配置' : '仅含示例模板，不含本机凭据'}`,
     '首次部署打开 DEPLOY.html，选择本机组件并下载统一项目 docker/compose.yaml 和对应的环境文件。默认依赖外接，原有安装保留原拓扑。',
     `已有安装日常更新在原目录执行 bash install-release.sh ${archiveName}.zip，详细说明见 README-DEPLOY.md。`,
@@ -238,9 +242,12 @@ async function main() {
     const planName = archiveName + '-all.json'
     writeFileSync(path.join(outputRoot,planName), JSON.stringify(manifest, null, 2) + '\n')
     const bundle = archiveName + '-images'
-    const exported = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
-      ['-B', 'offline-images.py','export','--plan',planName,'--bundle',bundle], { cwd:outputRoot, stdio:'inherit' })
-    if (exported.status !== 0) throw exported.error || new Error('离线归档不完整，请核对镜像导出错误。')
+    const python = process.platform === 'win32' ? 'python' : 'python3'
+    const args = ['--plan', planName, '--bundle', bundle]
+    for (const command of [['offline-images.py', 'export'], [path.join(sourceRoot, 'scripts/package-offline-delivery.py')]]) {
+      const result = spawnSync(python, ['-B', '-X', 'utf8', ...command, ...args], { cwd: outputRoot, stdio: 'inherit' })
+      if (result.status !== 0) throw result.error || new Error('离线归档不完整，请核对镜像导出与交付校验结果。')
+    }
     console.log('镜像目录：' + path.join(outputRoot,bundle) + '\n脚本 SHA256：' + await sha256(path.join(outputRoot, 'offline-images.py')))
   }
   console.log(`\n部署包：${archive}\nSHA256：${digest}\n校验文件：${archive}.sha256\n首次部署清单：${path.join(outputRoot, 'DEPLOY.html')}\n更新入口：${entry}\n停止入口：${path.join(outputRoot, 'compose-down.sh')}\n已有安装更新时执行 bash install-release.sh ${path.basename(archive)}`)

@@ -29,6 +29,7 @@ from .protocol import runtime_pb2 as pb, runtime_pb2_grpc as rpc
 from .residency import read_online, write_online
 from .supervisor import ModelKey, RuntimeFailure, Supervisor
 from .telemetry import CallStages, LifecycleJournal
+from .wheelhouse import offline
 
 
 RPC_MESSAGE_LIMIT = 8 << 20
@@ -582,6 +583,9 @@ class Service(rpc.PythonRuntimeServicer):
                        and row["profile"] in ("cpu", "custom") for row in catalog):
                 self.envs.build("0", LIGHT_NAME, [], profile="cpu")
             if self.has_hscredit(catalog):
+                return
+            if offline() and not any(w["name"] == "hscredit" for w in self.envs.private_wheels("0")):
+                logging.info("断网模式未登记全局 hscredit Wheel，跳过全量环境初始化，可在补齐依赖后手动构建")
                 return
             self._enqueue_build("0", builtin=True, name=HSCREDIT_NAME, requirements=["hscredit[all]"], profile="cpu")
 

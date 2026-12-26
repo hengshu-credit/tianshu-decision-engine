@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tianshu_runtime import download_sources, environments
+from tianshu_runtime import devices, download_sources, environments
 from tianshu_runtime.package_versions import package_versions
 from tianshu_runtime.wheelhouse import Wheelhouse
 from test_environments import private_wheel
@@ -39,6 +39,31 @@ def test_preset_custom_and_default_are_isolated(store, monkeypatch):
     with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 9443))]):
         with pytest.raises(ValueError, match="内网"):
             download_sources.scoped(envs, value)
+
+
+def test_offline_pending_job_does_not_resolve_saved_custom_source(store, monkeypatch):
+    monkeypatch.setenv("UV_OFFLINE", "true")
+    envs = SimpleNamespace(store=store, tags={"py3-none-any": 1}, version="3.12.12")
+    url = "https://packages.example.org/simple"
+    value = {"url": url, "custom": [{"name": "自定义源", "url": url}]}
+    with patch("socket.getaddrinfo", side_effect=AssertionError("断网作业不应解析软件源")):
+        scoped = download_sources.scoped(envs, value)
+        assert package_versions(scoped, "0", "example") == []
+        assert scoped.source_settings["url"] == url
+        assert scoped.store is store and url not in store.urls
+
+
+def test_offline_scatter_versions_require_a_visible_private_wheel(store, tmp_path, monkeypatch):
+    envs = SimpleNamespace(store=store, tags={"py3-none-any": 1}, version="3.12.12")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    with patch("tianshu_runtime.package_versions._files", side_effect=AssertionError("固定版本不应查询软件源")):
+        assert package_versions(envs, "11", "torch-scatter") == []
+        store.register("11", private_wheel(tmp_path, "2.1.2+local", 1, "torch_scatter"))
+        assert package_versions(envs, "11", "torch_scatter") == ["2.1.2+local"]
+        assert package_versions(envs, "12", "torch-scatter") == []
+        monkeypatch.delenv("UV_OFFLINE")
+        assert package_versions(envs, "12", "torch-scatter") == ["2.1.2+pt25cpu"]
+        assert package_versions(devices.device_sources(envs, "gpu"), "12", "torch-scatter") == []
 
 
 @pytest.mark.parametrize("url,host", [

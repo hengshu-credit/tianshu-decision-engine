@@ -13,6 +13,34 @@ from tianshu_runtime.server import HSCREDIT_NAME, LIGHT_NAME, Service
 from tianshu_runtime.supervisor import RuntimeFailure, Supervisor
 
 
+def test_offline_bootstrap_keeps_light_environment_without_scheduling_public_download(tmp_path, monkeypatch):
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "empty-cache"))
+    monkeypatch.setattr("tianshu_runtime.package_versions._files", lambda *a, **kw: pytest.fail("访问了软件源"))
+    envs = Environments(tmp_path / "env", "3.12.12")
+
+    async def exercise():
+        svc = Service(tmp_path, tmp_path / "node", tmp_path / "exchange", envs, Supervisor(), "m"*32, "x"*32)
+        try:
+            svc.init_environments()
+            light, = envs.catalog(0)
+            assert light["name"] == LIGHT_NAME and envs.verify(0, light["id"])["inventoryVerified"]
+            envs.register_wheel(17, private_wheel(tmp_path, "1.0", "project only", "hscredit"))
+            svc.init_environments()
+            assert not list(svc.jobs.glob("*.json"))
+            assert "hscreditState" not in svc.device_profiles()[0]
+            assert package_versions(envs, "0", "hscredit") == []
+            # 切回联网部署后仍能首次登记全量任务，复用现有轻量环境。
+            monkeypatch.delenv("UV_OFFLINE")
+            svc.init_environments()
+            assert svc.device_profiles()[0]["hscreditState"] == "PENDING"
+            assert envs.catalog(0) == [light]
+        finally:
+            await svc.close()
+
+    asyncio.run(exercise())
+
+
 def test_initial_environments_are_idempotent_and_freeze_latest_stable(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTHON_RUNTIME_HSCREDIT_CPU_WORKER_MEMORY_BYTES", str(2 << 30))
     monkeypatch.setenv("PYTHON_RUNTIME_GPU_WORKER_MEMORY_BYTES", str(8 << 30))
@@ -92,12 +120,15 @@ def test_gpu_rechecked_on_build_and_restore_and_never_silently_downgraded(tmp_pa
 
 def test_manual_global_rebuild_clears_only_the_failure_hint(tmp_path, monkeypatch):
     envs = Environments(tmp_path / "env", "3.12.12")
-    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.delenv("UV_OFFLINE", raising=False)
 
     async def exercise():
         svc = Service(tmp_path, tmp_path / "node", tmp_path / "exchange", envs, Supervisor(), "m"*32, "x"*32)
         try:
             svc.init_environments()
+            # 联网时已入队，切到断网部署后接管该任务，不得向上游查询或删除历史回执。
+            monkeypatch.setenv("UV_OFFLINE", "true")
+            monkeypatch.setattr("tianshu_runtime.package_versions._files", lambda *a, **kw: pytest.fail("访问了软件源"))
             await svc.run_job()
             path = svc.jobs / (svc.builtin_id() + ".json")
             original = path.read_bytes()

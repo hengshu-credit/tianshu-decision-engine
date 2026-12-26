@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from filelock import FileLock
 
 from .artifacts import safe_digest
-from .wheelhouse import scope
+from .wheelhouse import offline, scope
 
 
 PRESETS = [
@@ -110,6 +110,9 @@ def scoped(envs, value):
         return result
     parts = urlsplit(url)
     if url not in PUBLIC_SOURCES and url not in envs.store.urls:
+        # 断网恢复旧作业时保留源设置，但不解析或启用未登记的主机。
+        if offline():
+            return result
         try:
             addresses = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
         except OSError as exc:

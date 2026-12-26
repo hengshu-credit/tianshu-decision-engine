@@ -2,7 +2,6 @@
 
 from html.parser import HTMLParser
 import json
-import os
 import re
 import time
 from urllib.error import HTTPError, URLError
@@ -14,7 +13,7 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
 from .devices import CUDA_INDEX, TORCH_SUFFIX
-from .wheelhouse import scope
+from .wheelhouse import offline, scope
 
 
 class _Links(HTMLParser):
@@ -100,10 +99,10 @@ def package_versions(envs, project, package, newer_than="", *, building=False):
         versions = {Version(envs.sdk["version"])}
     elif private:
         versions = {Version(w["version"]) for w in private if any(t in envs.tags for t in w["tags"])}
+    elif offline():
+        versions = set()
     elif name == "torch-scatter":
         versions = set() if envs.store.routes.get("torch") == CUDA_INDEX else {Version("2.1.2+pt25cpu")}
-    elif os.getenv("UV_OFFLINE", "").lower() in ("true", "1"):
-        versions = set()
     else:
         versions = set()
         files = _files(envs.store, name, building=True) if building else _files(envs.store, name)

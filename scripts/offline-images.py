@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""按 DEPLOY.html 导出的无凭据计划准备或核验镜像，独立运行，需 Python 3.10+。"""
+"""按 DEPLOY.html 导出的无凭据计划准备或核验镜像，独立运行，需 Python 3.10+。
+containerd 镜像存储可能缺层，docker save 只导出索引和清单；导出端会自动改用
+buildx 按本平台清单重建单平台镜像归档，目标端导入与校验方式不变。"""
 
 import argparse
+import gzip
 import hashlib
 import json
 import re
@@ -12,10 +15,11 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 
 
-IMAGE = re.compile(r'(?:[a-z0-9]+(?:(?:\.|-+)[a-z0-9]+)*:[1-9][0-9]{0,4}/)?'
+IMAGE = re.compile(r'(?:[a-z0-9]+(?:(?:\.|-+)[a-z0-9]+)*:([1-9][0-9]{0,4})/)?'
                    r'(?:[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*/)*'
                    r'[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}')
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
@@ -23,6 +27,13 @@ IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
 
 class OfflineError(Exception):
     pass
+
+
+class IncompleteArchive(OfflineError):
+    def __init__(self, tag, descriptor, platform_digest):
+        super().__init__(f'{tag} 归档缺少镜像层或配置。')
+        self.descriptor = descriptor
+        self.platform_digest = platform_digest
 
 
 def require(condition, message):
@@ -35,12 +46,16 @@ def required_file(path):
     return path
 
 
-def sha256(path):
+def stream_sha256(stream):
     digest = hashlib.sha256()
-    with required_file(path).open('rb') as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-            digest.update(chunk)
+    for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+        digest.update(chunk)
     return digest.hexdigest()
+
+
+def sha256(path):
+    with required_file(path).open('rb') as stream:
+        return stream_sha256(stream)
 
 
 def canonical(tag):
@@ -58,8 +73,10 @@ def read_plan(path):
             '计划中的发布包文件名无效。')
     require(plan['platform'] in ('linux/amd64', 'linux/arm64'), '仅支持 linux/amd64、linux/arm64 平台。')
     images, ports = plan['images'], plan['ports']
-    require(isinstance(images, list) and images and all(isinstance(tag, str) and len(tag) <= 384
-            and IMAGE.fullmatch(tag) for tag in images), '需要明确的镜像名称和版本标签。')
+    require(isinstance(images, list) and images, '需要明确的镜像名称和版本标签。')
+    for tag in images:
+        match = isinstance(tag, str) and len(tag) <= 384 and IMAGE.fullmatch(tag)
+        require(match and int(match.group(1) or 0) <= 65535, '需要有效的镜像名称、仓库端口和版本标签。')
     require(len(set(map(canonical, images))) == len(images), '计划中有重复的镜像标签。')
     require(isinstance(ports, list) and all(type(port) is int and 1 <= port <= 65535 for port in ports)
             and len(set(ports)) == len(ports), '端口必须是互不重复的 1 至 65535 整数。')
@@ -89,6 +106,42 @@ def inspect(tag, platform):
     return image_id, int(size)
 
 
+def verify_layers(archive, tag, layers, meta, details):
+    rootfs = meta.get('rootfs', {})
+    diff_ids = rootfs.get('diff_ids')
+    require(rootfs.get('type') == 'layers' and isinstance(diff_ids, list) and len(diff_ids) == len(layers)
+            and all(isinstance(value, str) and IMAGE_ID.fullmatch(value) for value in diff_ids),
+            f'{tag} 镜像层与配置中的 diff_ids 不符。')
+    if details is not None:
+        descriptors = details.get('layers')
+        require(isinstance(descriptors, list) and len(descriptors) == len(layers),
+                f'{tag} OCI 和 Docker 镜像层数量不一致。')
+    for index, name in enumerate(layers):
+        member = archive.getmember(name)
+        label = f'{tag} 第 {index + 1} 个镜像层'
+        require(member.isfile() and member.size > 0, f'{label} 为空或不是常规文件。')
+        expected = diff_ids[index]
+        if details is not None:
+            # OCI 的摘要和大小对应归档原始字节，直接流式核验，避免展开所有压缩层。
+            descriptor = descriptors[index]
+            expected = descriptor.get('digest')
+            require(isinstance(expected, str) and IMAGE_ID.fullmatch(expected)
+                    and name == 'blobs/sha256/' + expected[7:], f'{label} 与 OCI 摘要或顺序不符。')
+            require(type(descriptor.get('size')) is int and descriptor['size'] == member.size,
+                    f'{label} 与 OCI 声明的大小不符。')
+        with archive.extractfile(member) as stream:
+            if details is None and stream.peek(2).startswith(b'\x1f\x8b'):
+                # 经典 Docker 归档没有 OCI 描述符，diff_id 对应未压缩的层。
+                try:
+                    with gzip.GzipFile(fileobj=stream) as uncompressed:
+                        digest = stream_sha256(uncompressed)
+                except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+                    raise OfflineError(f'{label} gzip 数据无效。') from exc
+            else:
+                digest = stream_sha256(stream)
+        require('sha256:' + digest == expected, f'{label} SHA256 不匹配。')
+
+
 def archive_ids(path, tag, platform):
     # 不提取到文件系统。导入前同时检查经典 Docker 和 containerd 使用的标签及身份。
     with tarfile.open(path, mode='r:') as archive:
@@ -110,16 +163,16 @@ def archive_ids(path, tag, platform):
         records = json.loads(read('manifest.json'))
         require(len(records) == 1 and list(map(canonical, records[0]['RepoTags'])) == [canonical(tag)],
                 f'{tag} 归档中含有其他镜像或标签，请只导出目标平台。')
-        require(set(records[0]['Layers']).issubset(names), f'{tag} 归档缺少镜像层。')
-        config = read(records[0]['Config'])
-        meta = json.loads(config)
-        require(f'{meta["os"]}/{meta["architecture"]}' == platform, f'{tag} 归档平台不符。')
-        config_id = 'sha256:' + hashlib.sha256(config).hexdigest()
-        ids = {config_id}
+        record = records[0]
+        layers = record.get('Layers')
+        require(isinstance(layers, list) and layers and all(isinstance(name, str) for name in layers),
+                f'{tag} 镜像层清单为空或无效。')
+        missing = record['Config'] not in names or not set(layers).issubset(names)
         if 'repositories' in names:
             tags = [canonical(f'{repo}:{version}') for repo, versions in json.loads(read('repositories')).items()
                     for version in versions]
             require(tags == [canonical(tag)], f'{tag} 归档的 repositories 标签不符。')
+        descriptor = platform_digest = details = None
         if 'index.json' in names:
             entries = json.loads(read('index.json'))['manifests']
             require(len(entries) == 1, f'{tag} 的 OCI 归档含有多个镜像。')
@@ -127,25 +180,68 @@ def archive_ids(path, tag, platform):
             require(canonical(annotations.get('io.containerd.image.name', tag)) == canonical(tag)
                     and annotations.get('org.opencontainers.image.ref.name', tag.split(':')[-1]) == tag.split(':')[-1],
                     f'{tag} 归档的 OCI 标签不符。')
-            descriptor = entries[0]['digest']
+            descriptor = platform_digest = entries[0]['digest']
             details = read_descriptor(descriptor)
             if 'manifests' in details:
-                # 多架构索引可包含未缓存的其他平台及构建证明，只核验本平台的实际镜像配置。
+                # 忽略其他平台和构建证明；不允许从多个候选中猜测要重建的版本。
+                os_name, arch = platform.split('/')
                 matches = [entry['digest'] for entry in details['manifests']
-                           if entry.get('platform', {}).get('os') == meta['os']
-                           and entry['platform'].get('architecture') == meta['architecture']
-                           and 'blobs/sha256/' + entry['digest'][7:] in names]
+                           if entry.get('platform', {}).get('os') == os_name
+                           and entry['platform'].get('architecture') == arch]
                 require(len(matches) == 1, f'{tag} OCI 索引与目标平台不匹配。')
-                details = read_descriptor(matches[0])
+                platform_digest = matches[0]
+                details = read_descriptor(platform_digest)
+            elif 'platform' in entries[0]:
+                target = entries[0]['platform']
+                require(f'{target["os"]}/{target["architecture"]}' == platform, f'{tag} OCI 归档平台不符。')
+            if missing:
+                raise IncompleteArchive(tag, descriptor, platform_digest)
+        require(not missing, f'{tag} 归档缺少镜像层或配置。')
+        config = read(record['Config'])
+        meta = json.loads(config)
+        require(f'{meta["os"]}/{meta["architecture"]}' == platform, f'{tag} 归档平台不符。')
+        config_id = 'sha256:' + hashlib.sha256(config).hexdigest()
+        ids = {config_id}
+        if descriptor:
             require(details['config']['digest'] == config_id, f'{tag} OCI 配置镜像 ID 不一致。')
-            ids.add(descriptor)
-        return config_id, ids
+            ids.update((descriptor, platform_digest))
+        verify_layers(archive, tag, layers, meta, details)
+        return config_id, ids, descriptor or config_id
+
+
+def rebuild_platform_archive(path, tag, platform, digest):
+    # 用 buildx 按本平台清单重建单平台 docker 格式归档，只依赖联网准备机的 Docker。
+    reference = f'{tag.rsplit(":", 1)[0]}@{digest}'
+    with tempfile.TemporaryDirectory(dir=path.parent) as context:
+        Path(context, 'Dockerfile').write_text(f'FROM {reference}\n', encoding='utf-8')
+        result = run(['docker', 'buildx', 'build', '--platform', platform, '--provenance=false',
+                      '--output', 'type=docker,dest=image.tar', '--tag', tag,
+                      '--file', 'Dockerfile', '.'], cwd=context)
+        require(result.returncode == 0, f'buildx 重建 {tag} 失败，请检查磁盘、网络及仓库授权。')
+        required_file(Path(context, 'image.tar')).replace(path)
+    return archive_ids(path, tag, platform)
 
 
 def check_space(path, size, label):
     free = shutil.disk_usage(path).free
     print(f'{label}预计需要 {size / 2**20:.1f} MiB，{path} 可用 {free / 2**20:.1f} MiB。')
     require(free >= size, f'{label}空间不足。')
+
+
+def import_size(path, reported_size):
+    # containerd 同时保留压缩 blob 和展开后的快照。只读层头尾，不把大层解压到内存。
+    unpacked = 0
+    with tarfile.open(path, mode='r:') as archive:
+        for name in json.load(archive.extractfile('manifest.json'))[0]['Layers']:
+            member = archive.getmember(name)
+            size = member.size
+            with archive.extractfile(member) as layer:
+                if size >= 18 and layer.read(2) == b'\x1f\x8b':
+                    layer.seek(-4, 2)
+                    # gzip ISIZE 仅记录低 32 位，超大层仍须另留余量。
+                    size = max(size, int.from_bytes(layer.read(4), 'little'))
+            unpacked += size
+    return max(reported_size, path.stat().st_size + unpacked)
 
 
 def export_bundle(plan, digest, bundle):
@@ -173,10 +269,22 @@ def export_bundle(plan, digest, bundle):
             print(f'导出 {tag} → {path.name}。', flush=True)
             result = run(['docker', 'image', 'save', '--output', str(path), tag])
             require(result.returncode == 0, f'导出 {tag} 失败，请检查磁盘可用空间。')
-            config_id, ids = archive_ids(path, tag, plan['platform'])
-            require(image_id in ids, f'导出期间 {tag} 镜像 ID 发生变化。')
-            manifest['images'].append({'tag': tag, 'id': image_id, 'configId': config_id, 'file': path.name,
-                                       'size': size, 'sha256': sha256(path)})
+            try:
+                config_id, ids, _ = archive_ids(path, tag, plan['platform'])
+                require(image_id in ids, f'导出期间 {tag} 镜像 ID 发生变化。')
+                entry_id = image_id
+                rebuilt = False
+            except IncompleteArchive as error:
+                require(image_id == error.descriptor, f'导出期间 {tag} 镜像 ID 发生变化。')
+                print(f'{tag} 常规导出不完整（{error}），用 buildx 按本平台清单重建。', flush=True)
+                config_id, _, entry_id = rebuild_platform_archive(path, tag, plan['platform'], error.platform_digest)
+                rebuilt = True
+            entry = {'tag': tag, 'id': entry_id, 'configId': config_id, 'file': path.name,
+                     'size': size, 'sha256': sha256(path)}
+            if rebuilt:
+                entry['rebuilt'] = True
+                entry['sourceId'] = image_id
+            manifest['images'].append(entry)
         for item in manifest['images']:
             (Path(work) / item['file']).rename(bundle / item['file'])
     (bundle / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
@@ -197,13 +305,15 @@ def selected_images(plan, digest, bundle):
                 and item['size'] >= 0, f'{tag} 的归档路径或大小无效。')
         path = bundle / item['file']
         require(sha256(path) == item['sha256'], f'{tag} 镜像归档 SHA256 不匹配。')
-        config_id, ids = archive_ids(path, tag, plan['platform'])
+        config_id, ids, _ = archive_ids(path, tag, plan['platform'])
         require(config_id == item['configId'] and item['id'] in ids, f'{tag} 镜像 ID 与归档不符。')
         local = inspect(tag, plan['platform'])
-        require(not local or local[0] in ids, f'本机 {tag} 标签冲突，保留现场镜像，请先核对版本。')
         if not local:
-            pending.append((tag, path, ids, max(item['size'], path.stat().st_size)))
+            pending.append((tag, path, ids, import_size(path, item['size'])))
+        elif item.get('rebuilt') is True and local[0] == item.get('sourceId'):
+            print(f'本机 {tag} 与重建前的源索引 ID 一致，保留原镜像 {local[0]}。')
         else:
+            require(local[0] in ids, f'本机 {tag} 标签冲突，保留现场镜像，请先核对版本。')
             print(f'已核验本机镜像 {tag} {local[0]}。')
     return pending
 
@@ -284,7 +394,7 @@ def check_target_space(info, destination, expanded, pending):
     if docker_root.stat().st_dev == destination.stat().st_dev:
         required += expanded
     check_space(docker_root, required, 'Docker 镜像导入（同盘含发布包解压）')
-    print('磁盘检查仅估算镜像导入和发布包解压，请额外预留镜像展开、数据及备份空间。')
+    print('估算含归档及镜像层展开，超大层、非 gzip 压缩、独立 containerd 数据盘和业务备份需另核对余量。')
 
 
 def main(argv=None):

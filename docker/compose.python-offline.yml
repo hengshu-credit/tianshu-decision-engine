@@ -2,3 +2,5 @@ services:
   python-runtime:
     pull_policy: never
     build: !reset null
+    environment:
+      UV_OFFLINE: "1"

@@ -241,8 +241,17 @@ function checkUnified(selected) {
       assert.equal(demo.services['example-supplier'].ports, undefined)
       assert.equal(importer.depends_on['example-supplier'].condition, 'service_started')
       assert.equal(demo.services['example-supplier'].depends_on['example-provision'].condition, 'service_completed_successfully')
-      assert.equal(selected.creditImport, prefix + ' --profile example-data build example-supplier &&\n' +
-        prefix + ' --profile example-data run --rm example-data-import')
+      if (selected.isolated) {
+        assert.equal(selected.creditImport, prefix + ' --profile example-data run --rm --pull never example-data-import')
+        assert.equal(demo.services['example-supplier'].image, 'tianshu-credit-example:20261214T010203000Z')
+        for (const service of Object.values(demo.services)) {
+          assert.equal(service.pull_policy, 'never')
+          assert.equal(service.build, undefined)
+        }
+      } else {
+        assert.equal(selected.creditImport, prefix + ' --profile example-data build example-supplier &&\n' +
+          prefix + ' --profile example-data run --rm example-data-import')
+      }
     }
     assert.notEqual(result.services.server.environment.RULE_KAFKA_GROUP_ID, 'unexpected')
     // 更新入口会临时通过标准输入叠加探测容器，必须能看到 include 引入的应用网络。
@@ -325,6 +334,9 @@ test('同机全部组件统一命令、卷和应用网络，授权任务仅按�
   assert.doesNotMatch(selected.sdkEnv, /^(?:REDIS_|APP_BIND_ADDRESS=)/m)
   assert.equal(model.networks['python-bus'].internal,true)
   assert.match(model.services['python-runtime'].build.context, /docker[\\/]runtime[\\/]python-runtime$/)
+  assert.equal(model.services['python-runtime'].environment.UV_OFFLINE, undefined)
+  assert.equal(model.services['upload-clamd'].environment.CLAMAV_NO_FRESHCLAMD, 'false')
+  assert.equal(model.services['upload-clamd'].image, 'clamav/clamav:1.4')
   assert.equal(model.volumes['kafka-data'].name,'tianshu_kafka-data')
   assert.match(selected.monitor('status')[0], /^docker compose --env-file \.env\.client --env-file \.env\.server -f docker\/compose.yaml --profile python-runtime ps --all /)
   assert.match(selected.monitor('follow','',true)[0], /--env-file config\/\.env\.client --env-file config\/\.env\.server/)
@@ -335,6 +347,22 @@ test('同机全部组件统一命令、卷和应用网络，授权任务仅按�
   assert.doesNotMatch(selected.commands, / -f docker\/docker-compose\./)
 })
 
+test('断网部署在启动扫描前预检实际签名卷，Python 只使用导入的镜像和本地依赖', () => {
+  const selected = unified({ delivery:'offline', python:'local', clamd:'local' })
+  const model = checkUnified(selected)
+  const runtime = model.services['python-runtime']
+  assert.equal(runtime.environment.UV_OFFLINE, '1')
+  assert.equal(runtime.build, undefined)
+  assert.equal(runtime.pull_policy, 'never')
+  assert.equal(model.services['upload-clamd'].environment.CLAMAV_NO_FRESHCLAMD, 'true')
+  assert.equal(model.services['upload-clamd'].image, 'tianshu-clamav:20261214T010203000Z')
+  for (const {commands} of [selected, plan({ delivery:'offline', clamd:'local' })]) {
+    assert.match(commands, /run --rm --no-deps --pull never --entrypoint sh upload-clamd .*main\.cvd.*daily.*bytecode/)
+    assert.ok(commands.indexOf('main.cvd') < commands.indexOf('--wait-timeout 900 upload-clamd'))
+    assert.match(commands, /&&\ndocker compose .*up .*--pull never --wait-timeout 900 upload-clamd/)
+  }
+})
+
 test('本机 Kibana 连接外部 ES，不引入管理任务或 ES 文件挂载', () => {
   const selected = unified({es:'external', kibana:'local'})
   const model = checkUnified(selected)
@@ -342,6 +370,38 @@ test('本机 Kibana 连接外部 ES，不引入管理任务或 ES 文件挂载',
   assert.doesNotMatch(selected.composeYaml, /service: (?:es-authorization|kibana-bootstrap)|docker-compose.elasticsearch/)
   assert.doesNotMatch(selected.commands, / run |bootstrap/)
   assert.match(selected.env,/KIBANA_SERVICE_ACCOUNT_TOKEN=/)
+})
+
+test('全组件断网安装只消费预制镜像，SDK 鉴权参数传到容器，常驻供应商可独立查看日志', () => {
+  const selected = unified({ ...allLocal, delivery:'offline', ai:'local', credit:'local', collector:'local' })
+  const credentials = {
+    RULE_USERNAME:'test-user', RULE_PASSWORD:'test-password', RULE_API_KEY_PLACEMENT:'QUERY',
+    RULE_API_KEY_NAME:'custom', RULE_API_KEY:'key', RULE_ACCESS_KEY:'access', RULE_HMAC_SECRET:'secret',
+    RULE_TOKEN_EXCHANGE_ENABLED:'false',
+  }
+  for (const [key,value] of Object.entries(credentials)) {
+    selected.sdkEnv = selected.sdkEnv.replace(new RegExp('^' + key + '=.*$', 'm'), key + '=' + value)
+  }
+  const result = checkUnified(selected)
+  for (const [key,value] of Object.entries(credentials)) assert.equal(result.services['runtime-sdk'].environment[key], value)
+  assert.equal(result.services.server.image, 'tianshu-ai-server:20261214T010203000Z')
+  assert.match(selected.monitor('recent','example-supplier')[0], /--profile example-data logs .*example-supplier$/)
+  assert.ok(selected.files.includes('docker/rule-engine-elasticsearch/service-logs/*'))
+  assert.doesNotMatch(selected.commands + selected.creditImport, / --build\b|\bbuild example-supplier/)
+})
+
+test('断网环境中私有 ES 证书同时挂入 Java 和 Kibana，GPU 覆盖不恢复现场构建', () => {
+  const selected = unified({ delivery:'offline', python:'local', gpu:'local', es:'external', esCA:'local', kibana:'local' })
+  selected.env = selected.env.replace('KIBANA_ES_CA_FILE=\n', 'KIBANA_ES_CA_FILE=/test/ca.pem\n')
+  const { services } = checkUnified(selected)
+  assert.equal(services.server.environment.USE_SYSTEM_CA_CERTS, '1')
+  for (const [name, path] of [['server','/certificates/tianshu-es.crt'],['kibana','/usr/share/kibana/config/elasticsearch-ca.pem']]) {
+    const mount = services[name].volumes.find(v => v.target === path)
+    assert.equal(mount.read_only, true)
+    assert.match(mount.source, /ca\.pem$/)
+  }
+  assert.equal(services['python-runtime'].build, undefined)
+  assert.equal(services['python-runtime'].deploy.resources.reservations.devices[0].driver,'nvidia')
 })
 
 test('项目名不允许注入命令、路径或不合法的 Compose 名称', () => {

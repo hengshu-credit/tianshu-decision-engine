@@ -29,6 +29,11 @@ SCATTER = {"linux_x86_64": "66d556de874e0e3d217a126ed6a3771e1c076311040fafa1a034
            "win_amd64": "25d081cae29b4425fdd55806d66b6b0de3576890d38e9d7a0ee805a49dd7d3d4"}
 
 
+def offline():
+    """软件源查询、下载和启动任务沿用传给 uv 的离线开关。"""
+    return os.getenv("UV_OFFLINE", "").lower() in ("true", "1")
+
+
 def scope(value):
     """把项目归属校验为规范的非负整数，拒绝带前导零、非十进制或超过有符号 64 位上限的标识。非法输入抛出 ValueError。
 
@@ -372,7 +377,7 @@ class Wheelhouse:
         with FileLock(str(target.parent / "fetch.lock")):
             if target.is_file() and hash_file(target) == digest:
                 return target
-            if os.environ.get("UV_OFFLINE", "").lower() in ("true", "1"):
+            if offline():
                 raise ValueError("离线 Wheel 缺失或摘要不符")
             with tempfile.TemporaryDirectory(dir=target.parent) as work:
                 part = Path(work) / "wheel.part"
