@@ -240,7 +240,9 @@ test('独立 Python 环境导出、检查、补齐和送审时校验基座与依
     if (path.endsWith('/list')) data = [{ ...env, state: 'ACTIVE' }]
     else if (path.endsWith('/build')) {
       builds.push(request.postDataJSON())
-      data = { state: 'READY', environment: { ...env, envDigest: builds.length === 1 ? '0'.repeat(64) : env.envDigest } }
+      data = { state: 'READY', environment: builds.length === 1
+        ? { ...env, dependencies: ['numpy==1.26.3'], envDigest: '0'.repeat(64) }
+        : { ...env, envDigest: 'f'.repeat(64) } }
     } else if (path.endsWith('/publication')) {
       approvals.push(path)
       data = { id: '72', status: 'PENDING' }
@@ -250,8 +252,11 @@ test('独立 Python 环境导出、检查、补齐和送审时校验基座与依
   await page.route('**/api/rule/transfer/python/**', async route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: platformResponse(env) })
     expect(route.request().postDataJSON()).toEqual(env)
-    await route.fulfill({ json: platformResponse({ ...env, runtimeEnabled: true, missing: env.dependencies,
-      active: approvals.length > 0, projectId: null }) })
+    const published = approvals.length > 0
+    await route.fulfill({ json: platformResponse({ ...env, runtimeEnabled: true, baseCompatible: true,
+      missing: published ? [] : env.dependencies,
+      candidates: published ? [{ id: env.id, name: env.name, projectId: null, exact: true, extraCount: 0 }] : [],
+      availableVersion: published ? env.id : null, availableOwner: null, active: published, projectId: null }) })
   })
   await page.goto(baseUrl + '#/transfer')
   await page.getByRole('tab', { name: 'Python 环境迁移' }).click()
@@ -273,7 +278,8 @@ test('独立 Python 环境导出、检查、补齐和送审时校验基座与依
       await expect(page.getByRole('button', { name: '提交环境发布审批' })).toHaveCount(0)
     }
   }
-  expect(builds[0]).toEqual({ name: env.name, profile: 'custom', requirements: env.requirements, projectId: null })
+  expect(builds[0]).toEqual({ name: env.name, profile: 'custom', requirements: env.requirements,
+    pythonVersion: env.pythonVersion, lockedDependencies: env.dependencies, projectId: null })
   await page.getByRole('button', { name: '提交环境发布审批' }).click()
   await expect(page.getByText(/核对申请 72/)).toBeVisible()
   expect(approvals).toEqual(['/api/rule/python-environment/' + env.id + '/publication'])

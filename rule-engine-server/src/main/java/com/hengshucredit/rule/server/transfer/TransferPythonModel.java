@@ -10,7 +10,12 @@ import com.hengshucredit.rule.server.service.python.PythonEnvironmentRegistry;
 import com.hengshucredit.rule.server.service.python.PythonRuntimeClient;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -23,7 +28,7 @@ final class TransferPythonModel {
     /** 运行环境主键只在本机有效，以基座、依赖和契约摘要及执行控制项核对可移植内容。 */
     static void normalizeForComparison(Map<String,Object> configuration) {
         var value = recipe(configuration);
-        var controls = new java.util.LinkedHashMap<String,Object>(value.getJSONObject("controls"));
+        var controls = new LinkedHashMap<String,Object>(value.getJSONObject("controls"));
         controls.remove("environmentVersionId");
         configuration.put(KEY,Map.of("controls",controls, "baseProfileDigest",digest(value,"baseProfileDigest"),
                 "envDigest",digest(value,"envDigest"),"contractDigest",digest(value,"contractDigest")));
@@ -86,22 +91,28 @@ final class TransferPythonModel {
      * @return 经校验的环境定义副本
      */
     static Map<String, Object> definition(Map<?, ?> manifest) {
-        var result = new java.util.LinkedHashMap<String, Object>();
+        var result = new LinkedHashMap<String, Object>();
         for (String field : List.of("name", "pythonVersion", "profile")) {
             if (!(manifest.get(field) instanceof String value) || value.isBlank() || value.length() > 100
                     || value.contains("://") || value.chars().anyMatch(Character::isISOControl)
-                    || !field.equals("name") && !value.matches("[A-Za-z0-9._+-]+"))
+                    || field.equals("pythonVersion") && !value.matches("[0-9]+\\.[0-9]+\\.[0-9]+")
+                    || field.equals("profile") && !value.matches("[A-Za-z0-9._+-]+"))
                 throw new IllegalArgumentException("Python 环境定义无效：" + field);
             result.put(field, value);
         }
         for (String field : List.of("requirements", "dependencies")) {
-            if (!(manifest.get(field) instanceof List<?> values) || values.size() > (field.equals("requirements") ? 200 : 4096))
+            if (!(manifest.get(field) instanceof List<?> values) || values.size() > (field.equals("requirements") ? 200 : 4096)
+                    || field.equals("dependencies") && values.isEmpty())
                 throw new IllegalArgumentException("Python 依赖清单无效");
+            var names = new HashSet<String>();
             for (Object entry : values) {
                 if (!(entry instanceof String value) || value.length() > 512 || !value.matches("[A-Za-z0-9][^@:/\\\\\\r\\n]*")
                         || value.chars().anyMatch(Character::isISOControl)
-                        || field.equals("dependencies") && !value.matches("[A-Za-z0-9._-]+==[A-Za-z0-9.!_+-]+"))
+                        || field.equals("dependencies") && !value.matches("[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?==[0-9][A-Za-z0-9.!_+-]*"))
                     throw new IllegalArgumentException("Python 依赖只能引用受管包名和版本");
+                if (field.equals("dependencies") && !names.add(value.substring(0, value.indexOf("=="))
+                        .toLowerCase(Locale.ROOT).replaceAll("[-_.]+", "-")))
+                    throw new IllegalArgumentException("Python 锁定清单含重复包名");
             }
             result.put(field, List.copyOf(values));
         }
@@ -117,9 +128,14 @@ final class TransferPythonModel {
      */
     Map<String, Object> inspect(Map<String, Object> configuration, Long owner) {
         models.requirePythonManagement();
-        var recipe = recipe(configuration);
-        if (!(recipe.get("environment") instanceof Map<?, ?> manifest)) return Map.of();
+        return inspectRecipe(recipe(configuration), owner);
+    }
+
+    private Map<String, Object> inspectRecipe(JSONObject recipe, Long owner) {
+        if (!recipe.containsKey("environment")) return Map.of(); // 仅旧包可以按原摘要查找。
+        if (!(recipe.get("environment") instanceof Map<?, ?> manifest)) throw new IllegalArgumentException("Python 环境定义无效");
         var result = definition(manifest);
+        result.put("id", digest(recipe.getJSONObject("controls"), "environmentVersionId"));
         result.put("envDigest", digest(recipe, "envDigest"));
         result.put("baseProfileDigest", digest(recipe, "baseProfileDigest"));
         result.put("projectId", owner == null || owner <= 0 ? null : owner.toString());
@@ -127,52 +143,87 @@ final class TransferPythonModel {
         return result;
     }
 
-    /**
-     * 按项目复用可见的运行环境清单，对照基础镜像和依赖摘要补全兼容性诊断。
-     *
-     * @param definition 接收缺少依赖及可用版本信息的环境定义
-     * @param owner 目标项目主键，全局资源使用零
-     * @param catalogs 按目标范围缓存的可见环境版本
-     * @param activeKey 当前已启用的环境标识
-     */
+    /** 兼容旧调用，不能仅凭调用方提供的活动 ID 判断已发布。 */
     void detect(Map<String, Object> definition, Long owner,
                 Map<Long, List<JSONObject>> catalogs, String activeKey) {
-        if (definition.isEmpty() || !runtime.enabled()) return;
-        long scope = owner == null ? 0 : owner;
-        var available = catalogs.computeIfAbsent(scope, id -> {
-            var catalog = runtime.catalog(id);
-            var visible = new java.util.ArrayList<JSONObject>();
-            for (int i = 0; i < catalog.size(); i++) {
-                var version = catalog.getJSONObject(i);
-                Long project = version.getLong("projectId");
-                if ((project == null || project == scope) && environments.visibleForTransfer(project))
-                    visible.add(version);
-            }
-            return visible;
-        });
-        var packages = new java.util.HashSet<String>();
-        boolean matched = false;
-        boolean compatibleBase = available.isEmpty();
-        for (var version : available) {
-            if (!definition.get("baseProfileDigest").equals(version.get("baseProfileDigest"))) continue;
-            compatibleBase = true;
-            if (version.get("dependencies") instanceof List<?> entries)
-                for (Object item : entries) if (item instanceof String pin) packages.add(pin);
-            if (definition.get("envDigest").equals(version.get("envDigest"))
-                    && (activeKey == null || activeKey.equals(version.getString("id")))) {
-                matched = true;
-                definition.put("availableVersion", digest(version, "id"));
-                definition.put("availableOwner", version.getString("projectId"));
-            }
+        resolve(definition, owner, catalogs, activeKey);
+    }
+
+    /** 独立环境和模型迁移共用预检。仅在同一预检内按目标范围缓存已核对的运行目录。 */
+    void resolve(Map<String, Object> definition, Long owner, Map<Long, List<JSONObject>> catalogs, String preferredId) {
+        if (!definition.isEmpty()) select(definition, owner, catalogs, preferredId);
+    }
+
+    private record Match(JSONObject version, boolean exact, int extraCount, List<?> missing) {
+        String id() { return version.getString("id"); }
+        String project() { return version.getString("projectId"); }
+        boolean active() { return "ACTIVE".equals(version.get("state")); }
+
+        Map<String, Object> summary() {
+            var result = new LinkedHashMap<String, Object>();
+            result.put("id", id());
+            result.put("name", version.get("name"));
+            result.put("projectId", project());
+            result.put("exact", exact);
+            result.put("extraCount", extraCount);
+            return result;
         }
+    }
+
+    private List<JSONObject> catalog(Long owner) {
+        var versions = environments.transferCatalog(owner, runtime.catalog(owner));
+        return versions.stream().filter(version -> {
+            try {
+                definition(version);
+                digest(version, "id");
+                digest(version, "envDigest");
+                return true;
+            } catch (IllegalArgumentException incomplete) {
+                // 旧记录缺少锁定清单时，不能据此认定能满足其他环境的依赖。
+                return false;
+            }
+        }).toList();
+    }
+
+    /** 缺口也只取一个最接近的版本；不同环境各有一半依赖不构成可用环境。 */
+    private Match select(Map<String, Object> definition, Long owner, Map<Long, List<JSONObject>> catalogs, String preferredId) {
+        long scope = owner == null ? 0 : owner;
+        var versions = runtime.enabled() ? catalogs.computeIfAbsent(scope, this::catalog) : List.<JSONObject>of();
+        if (!(definition.get("dependencies") instanceof List<?> required) || required.isEmpty())
+            throw new IllegalArgumentException("Python 依赖清单无效");
+        var matches = new ArrayList<Match>();
+        boolean compatibleBase = versions.isEmpty();
+        for (var version : versions) {
+            if (!definition.get("baseProfileDigest").equals(version.get("baseProfileDigest"))
+                    || !definition.get("pythonVersion").equals(version.get("pythonVersion"))) continue;
+            compatibleBase = true; // 同一基座可按其他模板构建，但不能跨模板复用或合并依赖。
+            if (!definition.get("profile").equals(version.get("profile"))) continue;
+            var installed = new HashSet<>((List<?>) version.get("dependencies"));
+            var missing = required.stream().filter(pin -> !installed.contains(pin)).toList();
+            matches.add(new Match(version, definition.get("envDigest").equals(version.get("envDigest")),
+                    installed.size() - required.size() + missing.size(), missing));
+        }
+        matches.sort(Comparator.comparingInt((Match item) -> item.missing.size())
+                .thenComparing(item -> !item.exact).thenComparing(item -> item.project() == null)
+                .thenComparing(item -> !item.id().equals(definition.get("id")))
+                .thenComparingInt(Match::extraCount).thenComparing(Match::id));
+        var complete = matches.stream().filter(item -> item.missing.isEmpty()).toList();
+        var candidates = complete.stream().filter(Match::active).toList();
+        boolean specified = preferredId != null && !preferredId.isEmpty();
+        var selected = candidates.stream().filter(item -> !specified || item.id().equals(preferredId)).findFirst().orElse(null);
+        var available = candidates.isEmpty() && !complete.isEmpty() ? complete.get(0) : selected;
         definition.put("baseCompatible", compatibleBase);
-        definition.put("missing", ((List<?>) definition.get("dependencies")).stream()
-                .filter(item -> !packages.contains(item)).toList());
-        definition.put("active", activeKey != null && matched);
+        definition.put("missing", matches.isEmpty() ? required : matches.get(0).missing);
+        definition.put("candidates", candidates.stream().map(Match::summary).toList());
+        definition.put("availableVersion", available == null ? null : available.id());
+        definition.put("availableOwner", available == null ? null : available.project());
+        definition.put("active", selected != null);
+        if (specified && selected == null) throw new IllegalArgumentException("所选 Python 环境未发布、不可见或与锁定清单不匹配，请重新选择");
+        return selected;
     }
 
     /**
-     * 核对管理权限和运行时状态后，按原环境摘要匹配目标可用版本。
+     * 有清单时核对全部锁定版本，只有旧包才沿用环境与运行基座的双摘要校验。
      *
      * @param configuration 待迁移的业务配置
      * @param owner 目标项目主键，全局资源使用零
@@ -180,10 +231,26 @@ final class TransferPythonModel {
      */
     String targetEnvironment(Map<String, Object> configuration, Long owner) {
         models.requirePythonManagement();
+        return targetEnvironment(recipe(configuration), owner, null, false);
+    }
+
+    private String targetEnvironment(JSONObject recipe, Long owner, String preferredId, boolean lock) {
         if (!runtime.enabled()) throw new IllegalArgumentException("目标 Python Runtime 未启用");
-        JSONObject recipe = recipe(configuration);
-        return environments.transferEnvironment(owner, digest(recipe.getJSONObject("controls"), "environmentVersionId"),
-                digest(recipe, "envDigest"), digest(recipe, "baseProfileDigest"));
+        var definition = inspectRecipe(recipe, owner);
+        String key, env, base = digest(recipe, "baseProfileDigest");
+        if (definition.isEmpty()) {
+            env = digest(recipe, "envDigest");
+            key = environments.transferEnvironment(owner, digest(recipe.getJSONObject("controls"), "environmentVersionId"), env, base);
+            if (preferredId != null && !preferredId.isEmpty() && !key.equals(preferredId))
+                throw new IllegalArgumentException("旧版 Python 迁移包只能绑定原摘要匹配的环境");
+        } else {
+            var selected = select(definition, owner, new LinkedHashMap<>(), preferredId);
+            if (selected == null) throw new IllegalArgumentException("目标项目缺少满足锁定清单的已发布 Python 环境");
+            key = selected.id();
+            env = selected.version.getString("envDigest");
+        }
+        if (lock) environments.lockTransferEnvironment(owner, key, env, base);
+        return key;
     }
 
     /**
@@ -205,13 +272,18 @@ final class TransferPythonModel {
     }
 
     void stage(Map<String, Object> configuration, Long owner, String digest) {
+        stage(configuration, owner, digest, null);
+    }
+
+    void stage(Map<String, Object> configuration, Long owner, String digest, String preferredId) {
+        models.requirePythonManagement();
         JSONObject recipe = recipe(configuration);
         var controls = PythonRuntimeClient.controlConfiguration(recipe.getJSONObject("controls"));
-        controls.put("environmentVersionId", targetEnvironment(configuration, owner));
         String contract = digest(recipe, "contractDigest");
         if (!digest.equals(configuration.get("modelDigest"))) {
             throw new IllegalArgumentException("Python 迁移包的原件摘要不一致");
         }
+        controls.put("environmentVersionId", targetEnvironment(recipe, owner, preferredId, true));
         clearSourceRuntime(configuration);
         configuration.remove(KEY);
         configuration.remove("currentVersion");

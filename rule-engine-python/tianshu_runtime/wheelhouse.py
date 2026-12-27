@@ -540,7 +540,7 @@ class Wheelhouse:
                 records.append({**json.loads(path.read_bytes()), "projectId": None if owner == "0" else int(owner)})
         return records
 
-    def select_private(self, project, requirements, tags, *, profile="custom"):
+    def select_private(self, project, requirements, tags, *, profile="custom", locked=None):
         """在已批准的包中按版本约束和平台优先级选取候选，并递归处理适用的依赖。无本地候选时交给索引继续解析。
         内置模板固定的包只考虑匹配模板和平台的候选。其他私有包若版本或 ABI 不符仍拒绝解析。
 
@@ -549,6 +549,7 @@ class Wheelhouse:
             requirements (Iterable[packaging.requirements.Requirement]) 解析完成的依赖要求，包含版本、可选扩展和条件标记。
             tags (dict[str, int]) 目标解释器的兼容标签与优先序号，数值越小越优先。
             profile (str) 构建模板，自定义环境没有平台预设依赖。
+            locked (dict[str, str] | None) 迁移时已核验的包名到精确版本映射。
 
         返回值
             dict[str, dict[str, object]] 按规范包名索引的获选文件记录，同一版本优先选择标签排名靠前的文件。
@@ -578,14 +579,19 @@ class Wheelhouse:
                    (pins[w["name"]].contains(w["version"], prereleases=True) and any(t in tags for t in w["tags"]))]
         constraints = {}
         result = {}
-        queue = list(requirements)
+        # 先锁定可见的私有 Wheel 再递归，避免先选新版并把它的依赖带入旧版。=== 也排除不同的本地后缀。
+        fixed = []
+        if locked is not None:
+            names = sorted(locked.keys() & {w["name"] for w in records})
+            fixed = [Requirement(f"{name}==={locked[name]}") for name in names]
+        queue = fixed + list(requirements)
         seen = set()
         while queue:
             req = queue.pop(0)
             if str(req) in seen:
                 continue
             seen.add(str(req))
-            if len(seen) > 2000:
+            if len(seen) > 2000 + len(fixed):
                 raise ValueError("私有 Wheel 依赖超过编译上限")
             name = canonicalize_name(req.name)
             candidates = [w for w in records if w["name"] == name]

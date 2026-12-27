@@ -15,7 +15,7 @@
     </section>
     <section v-if="canImport">
       <h2>检查目标环境</h2>
-      <p>选择目标范围并上传环境定义 JSON，自动比对运行基座和依赖。缺少的版本可以在这里构建并提交发布审批。</p>
+      <p>上传环境定义 JSON，按运行基座和锁定依赖匹配可复用版本。也可在目标范围新建并提交发布审批。</p>
       <label>目标项目</label>
       <project-resource-select v-model="target" clearable required-permission="transfer:import" aria-label="环境目标项目" placeholder="全局环境" />
       <el-upload accept=".json" drag :show-file-list="false" :auto-upload="false" :on-change="select">
@@ -24,7 +24,15 @@
       <p v-if="checking" role="status">正在核对目标环境…</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <el-button v-if="error && file" link @click="check">重新检查</el-button>
-      <transfer-python-setup v-if="report" :key="sequence" :definition="report" @recheck="check" />
+      <template v-if="report">
+        <p v-if="selected" role="status">可直接复用 {{ selected.name }} · {{ selected.id.slice(0, 12) }}，无需重新构建。</p>
+        <p v-else role="status">尚未选定可复用的发布版本。</p>
+        <el-button type="primary" @click="visible = true">选择目标环境</el-button>
+        <el-dialog v-model="visible" title="导入 Python 环境" width="min(680px, 92vw)" :close-on-click-modal="false">
+          <transfer-python-setup v-model="selection" :definition="report" @recheck="check" />
+          <template #footer><el-button @click="visible = false">返回</el-button></template>
+        </el-dialog>
+      </template>
     </section>
   </div>
 </template>
@@ -35,6 +43,7 @@ import { exportPythonDefinition, checkPythonDefinition } from '@/api/transfer'
 import { hasPermission } from '@/security/permissionState'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import TransferPythonSetup from './TransferPythonSetup.vue'
+import { pythonCandidates, pythonSelection } from './transferPython'
 
 const canExport = computed(() => hasPermission('transfer:export') && hasPermission('model:download'))
 const canImport = computed(() => hasPermission('transfer:import') && hasPermission('model:view'))
@@ -49,12 +58,15 @@ const file = shallowRef(null)
 const sequence = ref(0)
 const checking = ref(false)
 const report = ref(null)
+const selection = ref(null)
+const visible = ref(false)
+const selected = computed(() => pythonCandidates(report.value).find(item => item.id === selection.value?.id))
 const error = ref('')
 let query = 0
 let disposed = false
 onBeforeUnmount(() => { disposed = true; query++; sequence.value++ })
 watch(source, () => { query++; versions.value = []; version.value = ''; loading.value = false; exportError.value = '' })
-watch(target, check)
+watch(target, resetAndCheck)
 async function openList(open) {
   if (!open) return
   const request = ++query
@@ -83,7 +95,11 @@ async function download() {
   } catch (cause) { exportError.value = cause.message || '环境定义导出失败' }
   finally { exporting.value = false }
 }
-function select(upload) { file.value = upload.raw; check() }
+function select(upload) { file.value = upload.raw; resetAndCheck() }
+function resetAndCheck() {
+  selection.value = null
+  check()
+}
 async function check() {
   const request = ++sequence.value
   report.value = null
@@ -98,7 +114,11 @@ async function check() {
     if (data?.format !== 'TIANSHU_PYTHON_ENVIRONMENT_V1' || Object.keys(data).some(key => !fields.includes(key)))
       throw new Error('请选择导出的 Python 环境定义文件')
     const result = await checkPythonDefinition(data, target.value)
-    if (request === sequence.value) report.value = result.data
+    if (request === sequence.value) {
+      selection.value = pythonSelection(result.data, selection.value)
+      report.value = result.data
+      visible.value = true
+    }
   } catch (cause) {
     if (request === sequence.value) error.value = cause instanceof SyntaxError ? '请上传有效的环境定义 JSON' : cause.message || '检查失败'
   } finally { if (request === sequence.value) checking.value = false }

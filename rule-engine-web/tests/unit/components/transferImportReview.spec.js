@@ -164,3 +164,58 @@ test('内外两处关联面板使用同一资源、字段及固定版本绑定�
   vm.submit()
   expect(wrapper.emitted('submit')[0][0][0]).toMatchObject(row.bindings)
 })
+
+const primary = { id: 'a'.repeat(64), projectId: null, name: '标准库', exact: true, extraCount: 0 }
+const other = { id: 'b'.repeat(64), projectId: '7', name: '项目环境', exact: false, extraCount: 1 }
+const pythonRow = (member, fields = {}) => ({
+  member, rowId: member + '|MODEL:1', key: 'MODEL:1', resourceCode: 'score', resourceType: 'MODEL',
+  pythonDraftOnly: true, pythonEnvironment: { active: true, availableVersion: primary.id, runtimeEnabled: true,
+    projectId: '7', candidates: [primary, other], envDigest: 'c'.repeat(64) }, ...fields,
+})
+
+test('按成员隔离同号 Python 模型，锁定推荐和手选版本，未勾选和整模型复用均不绑定环境', () => {
+  const vm = wrapper.vm
+  const first = pythonRow('A'), second = pythonRow('B'), skipped = pythonRow('C', { initiallySelected: false })
+  const reuse = pythonRow('D', { targetId: '99', baselineVersion: 2, targetSnapshotId: '77', targetDigest: 'snapshot' })
+  const rows = [first, second, skipped, reuse]
+  vm.open(rows)
+  expect(vm.pythonRows.map(row => row.member)).toEqual(['A', 'B'])
+  vm.pythonSelections[second.rowId].id = other.id
+  vm.setDelivery(first, 'PUBLISH')
+  vm.open(rows, true)
+  vm.submit()
+  const selected = wrapper.emitted('submit')[0][0]
+  expect(selected).toMatchObject([
+    { member: 'A', action: 'CREATE', delivery: 'DRAFT', pythonEnvironmentVersionId: primary.id },
+    { member: 'B', action: 'CREATE', delivery: 'DRAFT', pythonEnvironmentVersionId: other.id },
+    { member: 'D', action: 'REUSE' },
+  ])
+  expect(selected[2]).not.toHaveProperty('pythonEnvironmentVersionId')
+  expect(selected[0]).not.toHaveProperty('pythonEnvironment')
+  vm.changeAction(reuse, 'CREATE')
+  expect(vm.pythonRows.map(row => row.member)).toEqual(['A', 'B', 'D'])
+})
+
+test('选择新建、等待发布或已选环境失效时不回落推荐版本，重新预检确认所选 ID 后才能送审', () => {
+  const vm = wrapper.vm
+  const row = pythonRow('A')
+  vm.open([row])
+  vm.pythonSelections[row.rowId].id = ''
+  vm.submit()
+  expect(vm.issues).toMatchObject([{ rowId: row.rowId, field: 'pythonEnvironmentVersionId' }])
+  const built = { id: 'd'.repeat(64), name: '独立评分', projectId: '7', exact: false, extraCount: 0 }
+  vm.pythonSelections[row.rowId] = { id: built.id, pending: built }
+  vm.open([row])
+  vm.submit()
+  expect(wrapper.emitted('submit')).toBeUndefined()
+  vm.open([{ ...row, pythonEnvironment: { ...row.pythonEnvironment, candidates: [primary, built] } }])
+  vm.submit()
+  expect(wrapper.emitted('submit')[0][0][0].pythonEnvironmentVersionId).toBe(built.id)
+  vm.open([row])
+  vm.submit()
+  expect(wrapper.emitted('submit')).toHaveLength(1)
+  vm.resetPythonSelections()
+  vm.open([row])
+  vm.submit()
+  expect(wrapper.emitted('submit')[1][0][0].pythonEnvironmentVersionId).toBe(primary.id)
+})

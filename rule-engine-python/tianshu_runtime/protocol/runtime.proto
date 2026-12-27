@@ -46,7 +46,15 @@ message Residency {
   repeated ModelKey models = 2;
 }
 message Document { bytes json = 1; }
-message BuildRequest { string project_id = 1; string name = 2; repeated string requirements = 3; string profile = 4; }
+message BuildRequest {
+  string project_id = 1;
+  string name = 2;
+  repeated string requirements = 3;
+  string profile = 4;
+  // Configuration migration only: exact inventory (including SDK) and interpreter version, supplied together.
+  repeated string locked_dependencies = 5;
+  string python_version = 6;
+}
 message DependencyRequest {
   string project_id = 1;
   string source_id = 2;

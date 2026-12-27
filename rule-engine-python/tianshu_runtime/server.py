@@ -639,6 +639,7 @@ class Service(rpc.PythonRuntimeServicer):
 
         输入参数
             request (pb.BuildRequest) project_id 确定环境归属，name 为不超过 100 个字符的非空名称，requirements 是依赖声明序列，profile 为空时取 cpu。
+                仅配置迁移同时提供 locked_dependencies 完整版本清单和 python_version 精确解释器版本。
             context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
 
         返回值
@@ -660,8 +661,13 @@ class Service(rpc.PythonRuntimeServicer):
         await asyncio.to_thread(check_device, profile)
         if not request.name.strip() or len(request.name) > 100:
             raise ValueError("请填写环境名称")
+        migration = {}
+        if request.locked_dependencies or request.python_version:
+            locked = list(request.locked_dependencies)
+            await asyncio.to_thread(self.envs.migration_lock, locked, request.python_version, requirements)
+            migration = {"lockedDependencies": locked, "pythonVersion": request.python_version}
         return document(await asyncio.to_thread(self._enqueue_build, request.project_id, name=request.name,
-                                                requirements=requirements, profile=profile))
+                                                requirements=requirements, profile=profile, **migration))
 
     @secure()
     async def EnvironmentSources(self, request, context):
@@ -812,7 +818,9 @@ class Service(rpc.PythonRuntimeServicer):
                         job["requirements"] = job["environment"]["requirements"]
                     else:
                         job["environment"] = self.envs.build(job["project"], job["name"], job["requirements"],
-                                                            profile=job.get("profile", "custom"))
+                                                            profile=job.get("profile", "custom"),
+                                                            locked_dependencies=job.get("lockedDependencies"),
+                                                            python_version=job.get("pythonVersion"))
                     job["state"] = "READY"
                 except Exception as exc:
                     job.update(state="FAILED", detail=str(exc)[:1500])

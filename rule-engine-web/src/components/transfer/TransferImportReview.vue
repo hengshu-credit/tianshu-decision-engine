@@ -42,6 +42,9 @@
       <el-button v-if="connectionRows.length" type="primary" plain @click="configureCredentials(connectionRows)">
         配置目标环境凭据（{{ connectionRows.length }}）
       </el-button>
+      <el-button v-if="pythonRows.length" type="primary" plain @click="pythonVisible = true">
+        配置 Python 环境（{{ pythonRows.length }}）
+      </el-button>
       <span>勾选项审批后处理</span>
       <el-button
         v-for="opt in [
@@ -249,6 +252,10 @@
           <span v-else-if="row.pythonDraftOnly && choices[row.rowId].action !== 'REUSE'">草稿</span>
           <span v-else-if="choices[row.rowId].action === 'CREATE'">发布项目</span>
           <span v-else>复用现有内容</span>
+          <el-button v-if="row.pythonEnvironment && choices[row.rowId].action !== 'REUSE' && picked.has(row.rowId)"
+            link :type="selectedPython(row) ? 'primary' : 'warning'" :aria-label="row.resourceCode + ' Python 环境'" @click="pythonVisible = true">
+            {{ selectedPython(row)?.id.slice(0, 12) || '待配置环境' }}
+          </el-button>
           <el-button v-if="pendingDeliveries[row.rowId]" link type="warning" @click="configureCredentials([row])">待补填配置</el-button>
           <span v-else-if="choices[row.rowId].protectedEnvironment" class="cell-note">凭据已填写，送审前复核</span>
           <span v-else-if="needsCredentials(row)" class="cell-note" :title="row.credentialMissing.join('、')">缺少{{ row.credentialMissing.join('、') }}</span>
@@ -275,7 +282,7 @@
         label="资源"
       /><el-table-column prop="version" label="目标版本" />
       <el-table-column prop="field" label="问题字段">
-        <template #default="{ row }">{{ row.field === 'credentials' ? '目标环境凭据' : row.field }}</template>
+        <template #default="{ row }">{{ row.field === 'credentials' ? '目标环境凭据' : row.field === 'pythonEnvironmentVersionId' ? 'Python 环境' : row.field }}</template>
       </el-table-column><el-table-column
         prop="message"
         label="原因"
@@ -284,6 +291,7 @@
       <el-table-column label="操作" width="112"
         ><template #default="{ row }"
           ><el-button v-if="row.field === 'credentials' && row.rowId" link type="primary" @click="repair(row)">重新配置</el-button>
+          <el-button v-else-if="row.field === 'pythonEnvironmentVersionId' && pythonRows.length" link type="primary" @click="pythonVisible = true">配置环境</el-button>
           <el-button v-else-if="row.rowId" link @click="locate(row)">定位</el-button></template
         ></el-table-column
       >
@@ -353,6 +361,16 @@
       </template>
     </el-dialog>
     <transfer-environment-dialog ref="credentials" @bind="bindCredentials" />
+    <el-dialog v-model="pythonVisible" title="配置 Python 环境" append-to-body width="min(720px, 92vw)" :close-on-click-modal="false">
+      <p class="review-intro">默认复用满足要求的已发布环境。新环境须先发布并重新预检，导入的 Python 模型仅生成草稿。</p>
+      <div v-for="row in pythonRows" :key="row.rowId">
+        <strong>{{ row.projectName }} · {{ row.resourceCode }} · {{ row.resourceName }}</strong>
+        <transfer-python-setup v-model="pythonSelections[row.rowId]" :definition="row.pythonEnvironment" :busy="busy" @recheck="$emit('recheck-python')" />
+      </div>
+      <p v-if="busy" role="status">正在重新预检 Python 环境…</p>
+      <p v-else-if="pythonError" role="alert" class="target-error">{{ pythonError }}</p>
+      <template #footer><el-button :disabled="busy" @click="pythonVisible = false">返回核对表</el-button></template>
+    </el-dialog>
   </el-dialog>
 </template>
 
@@ -360,6 +378,8 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { defineComponent, h, resolveComponent } from 'vue'
 import TransferEnvironmentDialog from './TransferEnvironmentDialog.vue'
+import TransferPythonSetup from './TransferPythonSetup.vue'
+import { pythonCandidates, pythonSelection } from './transferPython'
 import TransferTargetPicker from './TransferTargetPicker.vue'
 import { applyBaseline, applyTarget, canManageProduction, canMapTarget, initialChoice, publishedVersions, reviewActions, reviewTarget } from './transferTargets'
 import TransferAssociationPanel from './TransferAssociationPanel.vue'
@@ -399,9 +419,9 @@ const targetColumns = [
 ]
 export default {
   name: 'TransferImportReview',
-  components: { TransferEnvironmentDialog, ColumnFilter, TransferAssociationPanel, TransferVersionBindingRow, TransferTargetPicker },
-  props: { busy: Boolean, activity: Object },
-  emits: ['submit', 'search'],
+  components: { TransferEnvironmentDialog, TransferPythonSetup, ColumnFilter, TransferAssociationPanel, TransferVersionBindingRow, TransferTargetPicker },
+  props: { busy: Boolean, activity: Object, pythonError: String },
+  emits: ['submit', 'search', 'recheck-python'],
   data: () => ({
     visible: false,
     rows: [],
@@ -409,6 +429,8 @@ export default {
     pendingDeliveries: {},
     credentialFieldsByRow: {},
     credentialEditing: [],
+    pythonSelections: {},
+    pythonVisible: false,
     targets: {},
     picked: new Set(),
     page: 1,
@@ -432,6 +454,9 @@ export default {
     connectionRows() {
       return this.rows.filter(row => this.picked.has(row.rowId) && row.credentialFields?.length)
     },
+    pythonRows() {
+      return this.rows.filter(row => row.pythonEnvironment && this.picked.has(row.rowId) && this.choices[row.rowId].action !== 'REUSE')
+    },
     snapshots() {
       return this.rows.filter(row => row.sftpFile && this.picked.has(row.rowId) && this.choices[row.rowId].action !== 'REUSE').length
     },
@@ -445,6 +470,7 @@ export default {
         if (choice.action === 'NEW_VERSION') result.automatic++
         if (choice.latest && choice.targetId) result.switches++
       }
+      result.incomplete += this.pythonRows.filter(row => !this.selectedPython(row)).length
       return result
     },
     filtered() {
@@ -474,6 +500,14 @@ export default {
     },
   },
   methods: {
+    resetPythonSelections() {
+      this.pythonSelections = {}
+      this.pythonVisible = false
+    },
+    selectedPython(row) {
+      const id = this.pythonSelections[row.rowId]?.id
+      return pythonCandidates(row.pythonEnvironment).find(item => item.id === id)
+    },
     clearFilters() {
       this.keyword = ''
       this.filters = {}
@@ -483,11 +517,15 @@ export default {
       for (const row of rows) {
         targets[row.rowId] = (keep && this.targets[row.rowId]) || reviewTarget(row)
         choices[row.rowId] = (keep && this.choices[row.rowId]) || initialChoice(row, targets[row.rowId])
+        if (row.pythonEnvironment) {
+          this.pythonSelections[row.rowId] = pythonSelection(row.pythonEnvironment, this.pythonSelections[row.rowId])
+        }
         if (keep ? this.picked.has(row.rowId) : row.initiallySelected !== false) picked.add(row.rowId)
       }
       if (!keep) {
         this.pendingDeliveries = {}
         this.credentialFieldsByRow = {}
+        this.pythonVisible = false
       }
       this.credentialEditing = []
       this.rows = rows
@@ -736,7 +774,13 @@ export default {
             issue('targetVersion', target.error || '请展开目标业务版本，核对生产快照')
           else if (choice.action === 'REUSE' && !choice.targetVersion) issue('targetVersion', '请指定要复用的版本')
         }
-        rows.push({ ...choice })
+        const decision = { ...choice }
+        if (row.pythonEnvironment && choice.action !== 'REUSE') {
+          const selected = this.selectedPython(row)
+          if (!selected) issue('pythonEnvironmentVersionId', '请选择已发布的 Python 环境，或完成新环境发布后重新预检')
+          else decision.pythonEnvironmentVersionId = selected.id
+        }
+        rows.push(decision)
       }
       if (!this.issues.length) this.$emit('submit', rows)
       else if (this.issues.every(issue => issue.field === 'credentials')) {

@@ -6,6 +6,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.hengshucredit.rule.model.dto.GovernanceDraftRequest;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.governance.*;
+import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.service.ConsoleOperatorResolver;
 import jakarta.annotation.Resource;
@@ -223,8 +224,43 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
      * @return 是否可以向当前调用者展示该范围内的环境
      */
     public boolean visibleForTransfer(Long owner) {
-        var scope = projects.current();
-        return scope != null && scope.can("model:view", owner);
+        if (projects.current() == null) return false;
+        try {
+            projects.requirePermission("model:view", owner); // 审批执行时还要检查迁移申请人。
+            return true;
+        } catch (ConsoleAccessDeniedException denied) {
+            return false;
+        }
+    }
+
+    /** 迁移预检只读目录与登记的交集，不通过 observe 登记、恢复或更新版本。 */
+    public List<JSONObject> transferCatalog(Long owner, JSONArray catalog) {
+        if (catalog.isEmpty() || !visibleForTransfer(owner)) return List.of();
+        var live = new LinkedHashMap<String, JSONObject>();
+        for (int i = 0; i < catalog.size(); i++) {
+            if (!(catalog.get(i) instanceof Map<?, ?>)) continue;
+            var row = catalog.getJSONObject(i);
+            if (row.get("id") instanceof String id)
+                live.put(id, live.containsKey(id) ? null : row); // 不接受目录中身份不唯一的版本。
+        }
+        var result = new java.util.ArrayList<JSONObject>();
+        for (var version : jdbc.query("SELECT " + COLUMNS + """
+                 FROM rule_python_environment_version
+                 WHERE (project_id IS NULL OR project_id=?) AND state IN ('ACTIVE','BUILT','RETIRED')
+                """, ROW, owner != null && owner > 0 ? owner : null)) {
+            var row = live.get(version.key);
+            // 清单必须和受管构建时冻结的内容一致，包括依赖、设备及 catalogRevision，不能只信运行端声明的摘要。
+            if (row == null || version.deleted || !visibleForTransfer(version.projectId)
+                    || !Objects.equals(Objects.toString(version.projectId, null), row.getString("projectId"))
+                    || !version.env.equals(row.get("envDigest")) || !version.base.equals(row.get("baseProfileDigest"))
+                    || !CanonicalJson.sameDocument(version.manifest, CanonicalJson.write(row))) continue;
+            var item = new JSONObject();
+            for (String field : List.of("id", "name", "projectId", "envDigest", "baseProfileDigest", "pythonVersion", "profile",
+                    "requirements", "dependencies")) item.put(field, row.get(field));
+            item.put("state", version.state);
+            result.add(item);
+        }
+        return result;
     }
 
     /**
@@ -275,15 +311,25 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
      */
     public String transferEnvironment(Long modelOwner, String sourceKey, String envDigest, String baseDigest) {
         var scope = projects.current();
+        projects.requirePermission("model:view", modelOwner);
         return jdbc.query("SELECT " + COLUMNS + """
                  FROM rule_python_environment_version
                  WHERE state='ACTIVE' AND env_digest=? AND base_digest=? AND (project_id=? OR project_id IS NULL)
                  ORDER BY (version_key=?) DESC, (project_id IS NOT NULL) DESC, id
                 """, ROW, envDigest, baseDigest, modelOwner, sourceKey).stream()
-                .filter(version -> scope == null || scope.can("model:view", version.projectId))
+                .filter(version -> !version.deleted && (scope == null || visibleForTransfer(version.projectId)))
                 .map(Version::key)
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("目标项目缺少已发布且依赖、运行基座摘要匹配的 Python 环境"));
+    }
+
+    /** 在导入事务内锁住唯一选中的登记行，复核发布状态、权限和本次运行目录所见的不可变身份。 */
+    public void lockTransferEnvironment(Long owner, String key, String envDigest, String baseDigest) {
+        projects.requirePermission("model:view", owner);
+        var rows = jdbc.query("SELECT " + COLUMNS + " FROM rule_python_environment_version WHERE version_key=? FOR UPDATE", ROW, key);
+        if (rows.size() != 1 || !rows.get(0).env.equals(envDigest) || !rows.get(0).base.equals(baseDigest))
+            throw new IllegalArgumentException("目标 Python 环境已变化，请重新预检");
+        requireActive(owner, rows.get(0));
     }
 
     /**
@@ -316,7 +362,7 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
      * @param version 已登记的环境记录
      */
     private void requireActive(Long modelOwner, Version version) {
-        if (!"ACTIVE".equals(version.state) || version.projectId != null && !Objects.equals(version.projectId,modelOwner))
+        if (version.deleted || !"ACTIVE".equals(version.state) || version.projectId != null && !Objects.equals(version.projectId,modelOwner))
             throw new IllegalArgumentException("请选择已发布且属于当前项目或全局的 Python 环境版本");
         projects.requirePermission("model:view", version.projectId);
     }

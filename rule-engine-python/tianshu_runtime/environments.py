@@ -428,7 +428,35 @@ class Environments:
             change = {**change, "downloadSource": {k: source_settings[k] for k in ("url", "trustedHost")}}
         return builder.build(project, source["name"], requirements, profile=profile, previous=(source, lock, change))
 
-    def build(self, project, name, requirements, *, profile="cpu", previous=None):
+    def migration_lock(self, dependencies, python_version, requirements):
+        """只接受源环境的精确版本清单；不接收锁文件、下载地址、安装选项或解释器。"""
+        if python_version != self.version:
+            raise ValueError(f"迁移环境的 Python 精确版本必须与目标 {self.version} 一致")
+        if not isinstance(dependencies, list) or not 1 <= len(dependencies) <= 4096:
+            raise ValueError("迁移锁定依赖清单须包含 1 到 4096 项")
+        locked = {}
+        for raw in dependencies:
+            if not isinstance(raw, str) or len(raw) > 512 or not re.fullmatch(r"[A-Za-z0-9._-]+==[^\s=]+", raw):
+                raise ValueError("迁移锁定依赖必须是精确的 name==version")
+            label, version = raw.split("==")
+            label = canonicalize_name(label, validate=True)
+            if str(Version(version)) != version:
+                raise ValueError("迁移锁定依赖必须使用规范的精确版本号")
+            if label in locked:
+                raise ValueError(f"迁移锁定依赖中存在重复包名 {label}")
+            locked[label] = version
+        if locked.get("tianshu-model") != self.sdk["version"]:
+            raise ValueError("迁移锁定依赖缺少平台 SDK 或 SDK 版本与目标不一致")
+        for req in map(Requirement, requirements):
+            if req.marker is not None and not req.marker.evaluate({"python_full_version": self.version}):
+                continue
+            label = canonicalize_name(req.name)
+            if label not in locked or not req.specifier.contains(locked[label], prereleases=True):
+                raise ValueError(f"迁移锁定依赖缺少 {label} 或与直接声明不相容")
+        return locked
+
+    def build(self, project, name, requirements, *, profile="cpu", previous=None,
+              locked_dependencies=None, python_version=None):
         """按运行设备、受管软件源和目标平台选择二进制包，使用 uv 生成并复核锁文件。
         缺失制品可能触发下载。锁定并离线安装成功后才发布目录记录，未批准来源、版本冲突或缺少兼容 Wheel 时失败。
 
@@ -438,6 +466,8 @@ class Environments:
             requirements (list[str]) 直接依赖声明。空列表只安装平台 SDK，hscredit[all] 选择最新稳定版。
             profile (str) 运行基座 cpu 或 gpu。旧模板标识仍可用于迁移和重建。
             previous (tuple | None) 单包变更时由主管传入原环境、已核验锁文件字节及变更记录。
+            locked_dependencies (list[str] | None) 迁移时含 SDK 和所有间接依赖的精确清单，不替换直接声明。
+            python_version (str | None) 迁移时源环境的完整 CPython 版本。
 
         返回值
             dict[str, object] 含 id、projectId、envDigest、dependencies、wheels 和锁文件摘要的版本描述。id 用于授权查询，envDigest 用于按内容复用安装。
@@ -460,10 +490,15 @@ class Environments:
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise ValueError("环境名称无效")
         builder = device_sources(self, profile)
-        requirements = hscredit.pin_latest(builder, project, requirements)
-        return builder._build(project, name, requirements, profile, previous)
+        locked = None
+        if locked_dependencies is not None or python_version is not None:
+            # 任务可能由其他副本接管，按实际执行节点的解释器、SDK 和展开后的模板重新核验。
+            locked = self.migration_lock(locked_dependencies, python_version, requirements)
+        else:
+            requirements = hscredit.pin_latest(builder, project, requirements)
+        return builder._build(project, name, requirements, profile, previous, locked)
 
-    def _build(self, project, name, requirements, profile, previous):
+    def _build(self, project, name, requirements, profile, previous, locked=None):
         """在本次作业的设备和软件源范围内解析、冻结并安装依赖。"""
         parsed = [Requirement(r) for r in requirements]
         lock_options = []
@@ -479,25 +514,35 @@ class Environments:
                 if label != target and label in installed:
                     parsed.append(Requirement(label + "==" + installed[label]))
         # uv 仅为项目声明的包绑定显式索引。全量环境的 torch 是间接依赖，也必须走对应设备的源。
-        active = [r for r in parsed if r.marker is None or r.marker.evaluate()]
+        markers = {"python_full_version": self.version} if locked is not None else None
+        active = [r for r in parsed if r.marker is None or r.marker.evaluate(markers)]
+        if locked is not None:
+            parsed = active
         names = {canonicalize_name(r.name) for r in active}
         bind_torch = "torch" not in names and (
             bool(names & {"torchvision", "torchaudio", "torch-geometric"}) or
             any(canonicalize_name(r.name) == "hscredit" and r.extras & {"all", "graph", "net"} for r in active))
         if bind_torch:
             parsed.append(Requirement("torch"))
-        selected = self.store.select_private(project, parsed, self.tags, profile=profile)
-        hscredit.add_compatibility_wheels(self, project, parsed, selected)
+        selected = self.store.select_private(project, parsed, self.tags, profile=profile, locked=locked)
+        hscredit.add_compatibility_wheels(self, project, parsed, selected, locked=locked)
         selected["tianshu-model"] = self.sdk
         pins = [*requirements, "tianshu-model==" + self.sdk["version"]]
+        if locked is not None:
+            # 仅给本次 uv 解析附加完整版本约束，环境目录中的 requirements 仍是原直接声明。
+            pins.extend(f"{k}=={v}" for k, v in locked.items())
         if bind_torch:
             pins.append("torch")
         # uv source bindings belong to project requirements; pin the private transitive closure too.
         pins.extend(f"{w['name']}=={w['version']}" for w in selected.values())
         required_names = {canonicalize_name(r.name) for r in parsed}
+        if locked is not None:
+            required_names.update(locked)
         if "torch-scatter" in required_names and "torch-scatter" not in selected:
             if profile == "gpu":
                 raise ValueError("GPU 基座需要先登记与 CUDA 和 PyTorch 匹配的 torch-scatter Wheel")
+            if locked is not None and (locked["torch-scatter"] != "2.1.2+pt25cpu" or locked.get("torch") != "2.5.1+cpu"):
+                raise ValueError("迁移锁定版本与受管 PyG Wheel 不一致")
             tag = "win_amd64" if sys.platform == "win32" else "linux_x86_64"
             if f"cp312-cp312-{tag}" not in self.tags:
                 raise ValueError("当前目标平台缺少已验收的 PyG 原生 Wheel")
@@ -556,6 +601,8 @@ class Environments:
                          if row["action"] == "installed"}
             if inventory.get("tianshu-model") != self.sdk["version"]:
                 raise ValueError("uv 未报告环境内的 SDK")
+            if locked is not None and inventory != locked:
+                raise ValueError("目标环境的完整依赖解析结果与迁移锁定清单不一致")
             if "torch" in inventory and profile in TORCH_SUFFIX:
                 suffix = TORCH_SUFFIX[profile]
                 if not inventory["torch"].endswith(suffix):
@@ -572,9 +619,10 @@ class Environments:
                "lockDigest": hashed(lock.encode()), "pyprojectDigest": hashed(pyproject.encode())}
         if previous:
             env["dependencyChange"] = change
-        return self._save(project, name, env, lock.encode(), pyproject.encode(), getattr(self, "source_settings", None))
+        return self._save(project, name, env, lock.encode(), pyproject.encode(), getattr(self, "source_settings", None),
+                          verify_reuse=locked is not None)
 
-    def _save(self, project, name, env, lock, config, source_settings=None):
+    def _save(self, project, name, env, lock, config, source_settings=None, *, verify_reuse=False):
         """写入环境锁文件并离线安装，校验通过后原子登记版本。
 
         输入参数
@@ -584,6 +632,7 @@ class Environments:
             lock (bytes) uv.lock 内容。
             config (bytes) pyproject.toml 内容。
             source_settings (dict | None) 候选环境首次登记时继承的下载偏好。
+            verify_reuse (bool) 迁移命中已有安装时也须重新核验真实安装清单。
 
         返回值
             dict 含版本 ID 和环境摘要的完整清单。
@@ -597,7 +646,7 @@ class Environments:
         with FileLock(str(folder / "write.lock")):
             (folder / "uv.lock").write_bytes(lock)
             (folder / "pyproject.toml").write_bytes(config)
-            self._install(digest, env)
+            self._install(digest, env, verify_reuse=verify_reuse)
         owner = None if project == "0" else int(project)
         version_id = hashed(encoded([owner, name, digest]))
         desc = {**env, "id": version_id, "name": name, "projectId": owner, "envDigest": digest}
@@ -671,13 +720,14 @@ class Environments:
                     future.result()
         return result
 
-    def _install(self, digest, env):
+    def _install(self, digest, env, *, verify_reuse=False):
         """按环境内容摘要锁定本地目录。命中就绪标记和现存解释器时复用，否则核验锁文件并用 uv 清理、重建该摘要下的虚拟环境。
         只从已验证的本地 Wheel 安装，完整依赖核对通过后才写入就绪标记。
 
         输入参数
             digest (str) 已验证的环境内容摘要 envDigest，须为 64 位十六进制文本。
             env (dict[str, object]) 与摘要对应的冻结记录，至少包含锁文件摘要、项目配置摘要、wheels 和完整 dependencies。
+            verify_reuse (bool) 是否在命中节点就绪标记时也复核清单。
 
         返回值
             pathlib.Path 可执行的节点虚拟环境解释器路径。缺失制品、哈希或安装清单不一致时抛出异常。
@@ -700,6 +750,8 @@ class Environments:
         executable = interpreter(prefix)
         with FileLock(str(prefix) + ".lock"):
             if ready.is_file() and ready.read_text() == digest and executable.is_file():
+                if verify_reuse:
+                    self._verify_inventory(executable, env)
                 return executable
             lockdir = self.root / "locks" / digest
             if (hash_file(lockdir / "uv.lock") != env["lockDigest"]

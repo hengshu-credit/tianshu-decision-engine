@@ -98,8 +98,10 @@
         <transfer-activity :activity="importActivity" :active="pageActive" />
         <el-button v-if="inspectFailed" type="primary" link @click="inspectFile">重试上传与清单读取</el-button>
         <p v-if="importFile" class="import-hint">可在核对表中配置目标环境凭据，或解密选用包内凭据。SFTP 快照将按摘要复用或写入目标项目内置 SFTP。</p>
-        <transfer-python-setup v-for="env in pythonEnvironments" :key="env.envDigest + ':' + env.projectId"
-          :definition="env" :busy="applying || previewing" @recheck="isProjectSet ? reviewSet() : previewPackage()" />
+        <p v-if="pythonEnvironments.length" class="import-hint">
+          {{ pythonEnvironments.some(env => !env.active) ? '部分 Python 环境尚未匹配。' : '已匹配可复用的 Python 环境。' }}
+          在“核对导入资源”中可为模型选择已发布的环境或新建环境。
+        </p>
         <p v-if="fileSnapshots.length" class="import-hint">
           SFTP 文件快照 · {{ fileSnapshots.length }} 项引用，{{ new Set(fileSnapshots.map(file => file.sha256)).size }} 份不同文件。
           复用已有变量时保留其原有文件。
@@ -388,7 +390,8 @@
     </el-tabs>
 
     <transfer-environment-dialog ref="exportCredentials" @export="exportWithCredentials" />
-    <transfer-import-review ref="resourceReview" :busy="applying" :activity="importActivity" @submit="submitReview" @search="searchAssociationCandidates" />
+    <transfer-import-review ref="resourceReview" :busy="applying || previewing" :activity="importActivity" :python-error="pythonError"
+      @submit="submitReview" @search="searchAssociationCandidates" @recheck-python="recheckPython" />
     <el-dialog v-if="pageActive" v-model="planVisible" title="迁移申请详情" width="min(960px, 94vw)" destroy-on-close>
       <transfer-plan-receipt v-if="planVisible && planId" :id="planId" />
     </el-dialog>
@@ -414,7 +417,6 @@ import { reservedCodeError } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import TransferVersionBindingRow from '@/components/transfer/TransferVersionBindingRow.vue'
 import TransferEnvironmentReview from '@/components/transfer/TransferEnvironmentReview.vue'
-import TransferPythonSetup from '@/components/transfer/TransferPythonSetup.vue'
 import TransferPythonEnvironments from '@/components/transfer/TransferPythonEnvironments.vue'
 import TransferSftpOptions from '@/components/transfer/TransferSftpOptions.vue'
 import ResourceVersionSelect from '@/components/common/ResourceVersionSelect.vue'
@@ -469,7 +471,7 @@ export default {
   created() { if (this.activeTab === 'logs') this.loadLogs() },
   mixins: [pageTabState('activeTab', vm => vm.canManagePython ? ['transfer', 'python', 'logs'] : ['transfer', 'logs'])],
   name: 'OfflineTransfer',
-  components: { TransferEnvironmentDialog, TransferPythonEnvironments, TransferPythonSetup, TransferSftpOptions, TransferPlanHistory, TransferPlanReceipt, TransferImportReview, TransferActivity, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, TransferEnvironmentReview, ResourceVersionSelect },
+  components: { TransferEnvironmentDialog, TransferPythonEnvironments, TransferSftpOptions, TransferPlanHistory, TransferPlanReceipt, TransferImportReview, TransferActivity, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, TransferEnvironmentReview, ResourceVersionSelect },
   data() {
     return {
       roots: [newRoot(1, this.fetchRootOptionsByKey)],
@@ -498,6 +500,7 @@ export default {
       previewOptionsSignature: '',
       previewRequestId: 0,
       previewError: '',
+      pythonError: '',
       resourcePage: 1,
       differencePage: 1,
       reviewPageSize: DEFAULT_TABLE_PAGE_SIZE,
@@ -554,7 +557,7 @@ export default {
     },
     scopeSignature() {
       const { targetScope, createProject, targetProjectId, projectCode } = this.options
-      return JSON.stringify([targetScope, createProject, targetProjectId, projectCode, this.scopeDecisions()])
+      return JSON.stringify([targetScope, createProject, targetProjectId, projectCode, this.selectedSetTargets(), this.scopeDecisions()])
     },
     setMembers() {
       if (!this.setResult) return this.setMemberCodes.map(code => ({ code }))
@@ -853,10 +856,13 @@ export default {
       this.previewFile = null
       this.previewOptionsSignature = ''
       this.previewError = ''
+      this.pythonError = ''
       this.previewing = false
     },
     resetTargetBindings() {
       // 资源、字段和版本绑定仅适用于原去向。
+      this.$refs.resourceReview?.resetPythonSelections?.()
+      this.pythonError = ''
       this.resourceBindingsDraft = {}
       this.fieldBindingsDraft = {}
       this.versionBindingsDraft = {}
@@ -1108,6 +1114,7 @@ export default {
       const requestId = this.previewRequestId
       const setTargets = this.selectedSetTargets()
       this.previewError = ''
+      this.pythonError = ''
       this.planReceipt = null
       this.previewing = true
       this.reviewedPreview = null
@@ -1128,6 +1135,46 @@ export default {
         if (file === this.importFile && !activity.controller.signal.aborted) {
           this.previewError = error.message || '项目合集预检失败'
           endActivity(activity, 'failed', this.previewError)
+        }
+      } finally {
+        if (file === this.importFile && this.importActivity === activity) this.previewing = false
+      }
+    },
+    async recheckPython() {
+      if (this.applying || this.previewing || !this.importFile) return
+      const file = this.importFile
+      const requestId = this.previewRequestId
+      const set = this.isProjectSet
+      const options = set ? null : this.normalizedOptions()
+      const signature = set ? '' : JSON.stringify(options)
+      this.pythonError = ''
+      this.previewing = true
+      const activity = this.importActivity = startActivity('重新预检 Python 环境', true)
+      try {
+        if (set) {
+          const setTargets = this.selectedSetTargets()
+          const response = this.inventory.length
+            ? await executeTransferTask({ operation: 'SET_PREVIEW', options: { setTargets, skipTestCases: this.options.skipTestCases, decisions: this.scopeDecisions() } }, file, activity)
+            : await transferProjectSet(file, null, activity, 98, setTargets, this.options.skipTestCases)
+          if (file !== this.importFile || requestId !== this.previewRequestId) return
+          if (!response.data?.digest || !Array.isArray(response.data.projects)) throw new Error('服务端未返回完整的项目合集预检结果')
+          this.setResult = response.data
+          this.reviewedPreview = response.data
+        } else {
+          const response = await previewResourceTransfer(file, { ...options, decisions: this.scopeDecisions() }, activity)
+          if (file !== this.importFile || requestId !== this.previewRequestId || signature !== this.optionsSignature) return
+          if (!response.data?.packageDigest) throw new Error('预检未返回有效的配置包摘要，请重新预览冲突')
+          this.preview = response.data
+          this.previewFile = file
+          this.previewOptionsSignature = this.optionsSignature
+          this.reviewedPreview = response.data
+        }
+        this.openResourceReview(true)
+        endActivity(activity, this.requiresSetup ? 'warning' : 'success', this.requiresSetup ? '请继续核对 Python 环境' : 'Python 环境已更新')
+      } catch (error) {
+        if (file === this.importFile && requestId === this.previewRequestId && !activity.controller.signal.aborted) {
+          this.pythonError = error.message || '重新预检 Python 环境失败'
+          endActivity(activity, 'failed', this.pythonError)
         }
       } finally {
         if (file === this.importFile && this.importActivity === activity) this.previewing = false

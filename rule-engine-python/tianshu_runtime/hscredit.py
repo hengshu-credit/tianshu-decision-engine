@@ -69,7 +69,7 @@ def _pure_wheel(store, name):
         return store.store(output)
 
 
-def add_compatibility_wheels(envs, project, parsed, selected):
+def add_compatibility_wheels(envs, project, parsed, selected, *, locked=None):
     """仅对全量环境补齐缺失的 Wheel，优先使用项目批准的包，企业源不回退到公网。"""
     if not any(canonicalize_name(req.name) == "hscredit" and "all" in req.extras
                and (req.marker is None or req.marker.evaluate()) for req in parsed):
@@ -82,4 +82,6 @@ def add_compatibility_wheels(envs, project, parsed, selected):
         if name in private:
             selected[name] = private[name]
         elif store.default_index.rstrip("/") == "https://pypi.org/simple" and name not in store.routes:
+            if locked is not None and locked.get(name) != _SOURCES[name][0]:
+                raise ValueError(f"迁移锁定版本与受管兼容 Wheel {name} 不一致")
             selected[name] = _pure_wheel(store, name)

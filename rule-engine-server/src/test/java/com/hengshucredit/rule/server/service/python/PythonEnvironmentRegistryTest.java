@@ -10,6 +10,7 @@ import com.hengshucredit.rule.server.governance.GovernanceApprovalService;
 import com.hengshucredit.rule.server.governance.GovernanceImpactService;
 import com.hengshucredit.rule.server.governance.GovernedResourceAdapter;
 import com.hengshucredit.rule.server.governance.ResourceSnapshot;
+import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import org.junit.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -19,6 +20,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.Assert.*;
@@ -124,7 +126,25 @@ public class PythonEnvironmentRegistryTest {
             assertEquals(key, registry.transferEnvironment(7L, "4".repeat(64), env, base));
             assertThrows(IllegalArgumentException.class, () -> registry.transferEnvironment(8L, key, env, base));
             assertThrows(IllegalArgumentException.class, () -> registry.transferEnvironment(7L, key, env, "c".repeat(64)));
+            var access = new ConsoleProjectAccess() {
+                boolean allowed = true;
+                @Override public Scope current() { return new Scope(9L, Set.of(7L), allowed ? Set.of("model:view") : Set.of()); }
+            };
+            var transfer = new PythonEnvironmentRegistry(db, access, "");
+            assertEquals("ACTIVE", transfer.transferCatalog(7L, catalog).get(0).getString("state"));
+            transfer.lockTransferEnvironment(7L, key, env, base);
+            assertThrows(IllegalArgumentException.class, () -> transfer.lockTransferEnvironment(7L, key, "c".repeat(64), base));
+            access.allowed = false;
+            assertTrue(transfer.transferCatalog(7L, catalog).isEmpty());
+            assertThrows(ConsoleAccessDeniedException.class, () -> transfer.lockTransferEnvironment(7L, key, env, base));
+            access.allowed = true;
+            db.update("UPDATE governed_resource SET effective_status='DELETED' WHERE resource_id=?", id);
+            assertTrue(transfer.transferCatalog(7L, catalog).isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> transfer.transferEnvironment(7L, key, env, base));
+            assertThrows(IllegalArgumentException.class, () -> transfer.lockTransferEnvironment(7L, key, env, base));
+            db.update("UPDATE governed_resource SET effective_status='ACTIVE' WHERE resource_id=?", id);
             registry.apply(new ApprovalApplyContext(20L,id,2,"DISABLE",snapshot,"reviewer",null));
+            assertThrows(IllegalArgumentException.class, () -> transfer.lockTransferEnvironment(7L, key, env, base));
             assertTrue(registry.observe(7L,catalog,false).isEmpty());
             assertEquals("RETIRED",registry.observe(7L,catalog,true).getJSONObject(0).getString("state"));
             assertEquals(snapshot.snapshotJson(),registry.loadEffective(id).snapshotJson());

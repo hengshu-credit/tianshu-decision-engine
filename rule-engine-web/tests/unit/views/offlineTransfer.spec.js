@@ -761,6 +761,53 @@ describe('OfflineTransfer', () => {
     wrapper.unmount()
   })
 
+  test.each([false, true])('Python 环境重检与送审锁定同一 ID，失效时不送审，换目标/文件重置（合集 %s）', async set => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    const reset = vm.$refs.resourceReview.resetPythonSelections = vi.fn()
+    const rows = [{ member: set ? 'Credit' : '', key: 'MODEL:8', action: 'CREATE', delivery: 'DRAFT', pythonEnvironmentVersionId: 'e'.repeat(64) }]
+    await vm.selectFile({ raw: new File(['zip'], set ? 'python.project-set.zip' : 'python.zip') })
+    expect(reset).toHaveBeenCalled()
+    reset.mockClear()
+    if (set) {
+      vm.setTargetsDraft.Credit = '12'
+      transferApi.transferProjectSet.mockResolvedValueOnce(checked('digest-1', true, { projects: [{ code: 'Credit', reviewRows: rows }] }))
+      await vm.reviewSet()
+    } else {
+      vm.options.targetScope = 'GLOBAL'
+      transferApi.previewResourceTransfer.mockResolvedValueOnce(checked('digest-1', false, { resources: rows }))
+      await vm.previewPackage()
+    }
+    expect(reset).toHaveBeenCalled()
+    reset.mockClear()
+    const open = vm.$refs.resourceReview.open = vi.fn()
+    if (set) {
+      transferApi.transferProjectSet.mockRejectedValueOnce(new Error('环境目录暂不可用'))
+      await vm.recheckPython()
+      expect(vm.pythonError).toBe('环境目录暂不可用')
+      transferApi.transferProjectSet.mockResolvedValueOnce(checked('digest-1', true, { projects: [{ code: 'Credit', reviewRows: rows }] }))
+      await vm.recheckPython()
+    } else {
+      transferApi.previewResourceTransfer.mockRejectedValueOnce(new Error('环境目录暂不可用'))
+      await vm.recheckPython()
+      expect(vm.pythonError).toBe('环境目录暂不可用')
+      transferApi.previewResourceTransfer.mockResolvedValueOnce(checked('digest-1', false, { resources: rows }))
+      await vm.recheckPython()
+    }
+    expect(vm.pythonError).toBe('')
+    expect(reset).not.toHaveBeenCalled()
+    expect(open).toHaveBeenLastCalledWith(expect.any(Array), true)
+    executeTransferTask.mockResolvedValueOnce(checked('digest-1', set, set
+      ? { ready: false, projects: [{ code: 'Credit', issues: ['环境已失效'] }] } : { missingPythonEnvironments: ['环境已失效'] }))
+    await vm.submitReview(rows)
+    expect(submits()).toHaveLength(0)
+    await vm.submitReview(rows)
+    const calls = executeTransferTask.mock.calls.slice(-2).map(([task]) => task)
+    expect(calls.map(task => task.operation)).toEqual(set ? ['SET_PREVIEW', 'SET_PLAN_SUBMIT'] : ['PREVIEW', 'PLAN_SUBMIT'])
+    expect(calls.map(task => task.options.decisions.rows)).toEqual([rows, rows])
+    wrapper.unmount()
+  })
+
   test('旧预检返回的覆盖建议不会回填，变量类型冲突须另行新增或选择其他目标后复核', async () => {
     const row = { key: 'VARIABLE:1', resourceType: 'VARIABLE', targetId: '75', selectedAction: 'OVERWRITE', conflictType: 'TYPE_CONFLICT' }
     transferApi.previewResourceTransfer.mockResolvedValue({ data: { packageDigest: 'type', resources: [row] } })

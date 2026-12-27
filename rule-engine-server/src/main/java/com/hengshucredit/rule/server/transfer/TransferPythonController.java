@@ -90,16 +90,7 @@ public class TransferPythonController {
         if (!definition.equals(input)) throw new IllegalArgumentException("环境定义或清单摘要不匹配，请重新导出");
         definition.put("projectId", projectId == null ? null : projectId.toString());
         definition.put("runtimeEnabled", runtime.enabled());
-        if (runtime.enabled()) {
-            String active = null;
-            try {
-                active = environments.transferEnvironment(projectId, (String) definition.get("id"),
-                        (String) definition.get("envDigest"), (String) definition.get("baseProfileDigest"));
-            } catch (IllegalArgumentException missing) {
-                // 仍需识别该环境是否已经构建但尚未发布。
-            }
-            transfer.detect(definition, projectId, new LinkedHashMap<>(), active);
-        }
+        transfer.resolve(definition, projectId, new LinkedHashMap<>(), null);
         return ApiResponse.ok(definition);
     }
 }
