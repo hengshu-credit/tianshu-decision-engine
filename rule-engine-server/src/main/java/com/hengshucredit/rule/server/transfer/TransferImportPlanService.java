@@ -301,6 +301,7 @@ public class TransferImportPlanService {
                             "targetVersion",
                             "targetSnapshotId",
                             "targetDigest",
+                            "pythonEnvironmentVersionId",
                             "productionSnapshotId",
                             "productionVersion",
                             "matchedSnapshotId",
@@ -893,7 +894,7 @@ public class TransferImportPlanService {
         var visible = TransferPackageInventory.visible(entries,projects.current());
         response.put("resources",safeRows(plan.intent().getOrDefault("receiptRows",plan.intent().get("resources")),
                 "member","key","resourceType","resourceCode","resourceName","sourceVersion","targetId","destinationProjectId","builtIn","pageSettingCount",
-                "sourceSnapshotId","sourceDigest","sourceVersionMode","plannedAction","plannedVersion","latestRequested","productionVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName","requiresOverwrite","draftOnlyTarget","reusedDraft","credentialMissing").stream()
+                "sourceSnapshotId","sourceDigest","sourceVersionMode","plannedAction","plannedVersion","latestRequested","productionVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName","requiresOverwrite","draftOnlyTarget","reusedDraft","credentialMissing","pythonEnvironmentVersionId").stream()
                 .filter(row -> !"SKIP".equals(row.get("selectedAction"))).toList());
         var execution = new LinkedHashMap<String,Object>();
         execution.put("resources",safeRows(plan.result().get("resources"),"member","sourceKey","targetId","businessVersion","targetVersionId","appliedSnapshotId","status"));

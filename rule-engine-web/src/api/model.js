@@ -23,7 +23,7 @@ export function checkModelCode(modelCode, scope, projectId, excludeId) {
 }
 
 /** 上传模型文件 */
-export function uploadModel(formData, onUploadProgress) {
+export function uploadModel(formData, onUploadProgress, signal) {
   return request({
     ...metadataResponse,
     url: '/rule/model/upload',
@@ -31,6 +31,7 @@ export function uploadModel(formData, onUploadProgress) {
     data: formData,
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 30 * 60 * 1000,
+    signal,
     onUploadProgress
   })
 }
@@ -65,8 +66,17 @@ export function deleteModel(id, impactToken) {
 }
 
 /** 发布模型 */
-export async function publishModel(id, changeLog) {
+export async function publishModel(id, changeLog, expectedDraft) {
   const current = await getWorkspaceDraft('MODEL', id)
+  const draft = current.data
+  // 详情页传 null 表示打开时没有草稿。禁止将另一窗口新建或改写的草稿直接送审。
+  if (expectedDraft !== undefined && (expectedDraft || draft?.id)) {
+    if (!expectedDraft?.id || !expectedDraft.snapshotDigest || draft?.status !== 'EDITING'
+      || String(draft.id) !== String(expectedDraft.id) || String(draft.resourceId) !== String(id)
+      || draft.action !== expectedDraft.action || draft.snapshotDigest !== expectedDraft.snapshotDigest) {
+      throw new Error('模型工作区草稿已变化，请刷新并核对后重新发布')
+    }
+  }
   if (current.data?.id) {
     if (!['CREATE', 'UPDATE', 'RESTORE', 'ENABLE'].includes(current.data.action)) throw new Error('当前模型有删除或停用草稿，请先完成或取消该申请')
     return current

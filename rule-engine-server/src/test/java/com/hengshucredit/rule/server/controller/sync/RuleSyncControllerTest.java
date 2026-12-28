@@ -23,6 +23,8 @@ public class RuleSyncControllerTest {
         RuleSyncController controller = new RuleSyncController();
         var definition = new com.hengshucredit.rule.model.entity.RuleDefinition();
         definition.setId(10L); definition.setProjectId(1L);
+        ReflectionTestUtils.setField(controller, "fieldValidationService",
+                new com.hengshucredit.rule.server.service.RuleFieldValidationService());
         ReflectionTestUtils.setField(controller, "definitionService", new RuleDefinitionService() {
             @Override public com.hengshucredit.rule.model.entity.RuleDefinition getById(java.io.Serializable id) { return definition; }
         });
@@ -133,7 +135,13 @@ public class RuleSyncControllerTest {
     @Test
     public void enrichesPublishedRuleWithOrderedRootOutputScriptNames() {
         RuleSyncController controller = new RuleSyncController();
+        ReflectionTestUtils.setField(controller, "fieldValidationService",
+                new com.hengshucredit.rule.server.service.RuleFieldValidationService());
         ReflectionTestUtils.setField(controller, "definitionService", new RuleDefinitionService() {
+            @Override public List<com.hengshucredit.rule.model.entity.RuleDefinitionInputField> listInputFields(Long id) {
+                return List.of();
+            }
+
             @Override
             public List<RuleDefinitionOutputField> listOutputFields(Long definitionId) {
                 RuleDefinitionOutputField decision = new RuleDefinitionOutputField();

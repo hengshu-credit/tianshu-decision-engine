@@ -64,6 +64,10 @@ docker compose --env-file .env.server -f docker/docker-compose.server.yml -f doc
 
 ## 多副本、升级和恢复
 
-该覆盖层保留原有副本数、命令、JAR 挂载、健康检查和网关。默认 Nginx 对 `/api/rule/ai/` 使用登录 Cookie 选择实例，`/dsh-native/` 通过服务名和端口转发，多个副本下可能落到另一实例。已有多副本环境应先让两条路径按同一登录会话转发给同一 server 实例，再验证重连、切换账户和回调。进程端口按账户 ID 末位分配，同一实例还需检查端口冲突。仅共享卷无法迁移运行中的进程。
+该覆盖层保留原有副本数、命令、JAR 挂载、健康检查和网关。随包 Nginx 对 `/api/rule/ai/` 和原生工作台的内部路由核验使用同一个 `tianshu_ai` 上游，按登录 Cookie 选择实例。该实例核实申请端口属于当前账户的存活进程后，网关再向同一实例转发原生资源、WebSocket 和 OAuth 回调。默认每实例有 10 个内部端口，遇到同尾号账户会改用空闲端口。切换副本时运行中的进程不会随共享卷迁移，需重新连接并检查任务状态。
+
+**已有部署需单独更新 Web 网关。** 日常安装会保留原 Nginx 配置。先更新同版 AI 镜像及所有 server 副本，确认健康后，备份生效的 Web 网关模板，从本包 `docker/nginx/default.conf` 合并 `tianshu_ai`、`$dsh_target` 映射、内部 `/api/rule/ai/plugins/native/route` 和两条 `/dsh-native/` 转发规则。保留原有代理来源和端口设置，使用具备 `http_auth_request_module` 的 Nginx。核对渲染后的配置，执行 `nginx -t`，通过后再平滑重载。回退到旧版 server 前应先恢复对应网关模板。原网关尚未同步时，多副本仍可能出现连接失败。
+
+多主机入口须将同一会话的 AI 请求、原生页面和回调转给同一台 Web 主机。以两个 ID 末位相同的授权账户分别打开工作台，确认同实例可并发连接、各自的 WebSocket 完成 101 升级，登录回调仍返回原窗口。确认切换账户后不能访问前一账户的原生进程。
 
 升级前备份 `ai-config/`、受控环境文件、Redis、SFTP 数据及主机密钥和 `ai-profiles` 命名卷。该卷下的 `ai-profiles/user-<ID>` 保存账户配置与会话，`ai-workspaces/` 是工作区占位目录，个人文件保存在 SFTP 的 `/ai`。恢复时保留卷中符号链接。先导入新包同版镜像，核对生效配置中的 `AI_SERVER_IMAGE` 后按安装清单更新应用。更换模型配置或密钥后重建 server 容器并重新验收。回退时同时恢复匹配的镜像标签、配置和应用版本。

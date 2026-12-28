@@ -13,15 +13,16 @@ from tianshu_runtime import wire
 from tianshu_runtime.devices import check_device
 
 
-def windows_execution_path(path):
-    """仅供 Windows 启动器使用。移除扩展路径前缀并优先采用系统提供的短路径，
-    让 CPython 和原生模型加载器能使用同一解释器或模型目录。
+def windows_execution_path(path, *, interpreter=False):
+    """优先使用 8.3 路径。没有短名的卷上通过扩展路径启动虚拟环境，
+    让 CPython 的 site-packages 可以加载深层依赖，工作目录仍使用普通路径。
 
     输入参数
         path (Path) 解释器文件或模型根目录，先转成绝对路径。
+        interpreter (bool) 仅解释器需要把路径传递到子进程的 sys.prefix。
 
     返回值
-        Path 常规 Windows 路径，系统不提供短路径时沿用移除扩展前缀后的绝对路径。
+        Path 供进程启动器使用的绝对路径。
 
     使用示例
         import sys
@@ -39,7 +40,11 @@ def windows_execution_path(path):
         value = "\\\\" + value[8:]
     elif value.startswith("\\\\?\\"):
         value = value[4:]
-    return Path(short_path(value) or value)
+    short = short_path(value)
+    if not interpreter or short and len(short) < len(value):
+        return Path(short or value)
+    # 禁用 8.3 时 GetShortPathNameW 也可能成功并原样返回长路径。
+    return Path("\\\\?\\UNC\\" + value[2:] if value.startswith("\\\\") else "\\\\?\\" + value)
 
 
 def environment(python, temp, threads, *, gpu=False):
@@ -194,7 +199,7 @@ class WorkerProcess:
         parent.setblocking(False)
         windows = os.name == "nt"
         if windows:
-            python = windows_execution_path(python)
+            python = windows_execution_path(python, interpreter=True)
             root = windows_execution_path(root)
         handle = str(Path(temp.name) / "worker.pid") if windows else str(child.fileno())
         inheritance = {"creationflags": 0x4} if windows else {"pass_fds": (child.fileno(),), "start_new_session": True}

@@ -8,6 +8,7 @@ import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import org.junit.After;
 import org.junit.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -16,16 +17,20 @@ import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.HashMap;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
 public class AiNativeMarketTest {
-    private final Map<Long, Process> processes = new HashMap<>();
+    private final Map<Long, Process> processes = new ConcurrentHashMap<>();
+    private final Map<Long, Integer> ports = new ConcurrentHashMap<>();
     private final AiNativeMarket market = new AiNativeMarket(null, "", 8080, 18760, this::launch);
     private final MockHttpServletRequest request = new MockHttpServletRequest();
     private String behavior = "empty";
@@ -69,7 +74,7 @@ public class AiNativeMarketTest {
         }
     }
 
-    private AiNativeMarket.NativeProcess launch(long user, String origin, boolean restarting) {
+    private AiNativeMarket.NativeProcess launch(long user, String origin, boolean restarting, int port) {
         var previous = processes.get(user);
         if (previous != null) assertFalse("必须等旧进程退出才能重新启动", previous.isAlive());
         try {
@@ -81,7 +86,8 @@ public class AiNativeMarketTest {
             var process = new ProcessBuilder(java.toString(), "-cp", classPath.toString(), StandIn.class.getName(),
                     Long.toString(user), behavior, Boolean.toString(restarting)).start();
             processes.put(user, process);
-            return new AiNativeMarket.NativeProcess(process, origin, "bridge-" + process.pid(),
+            ports.put(user, port);
+            return new AiNativeMarket.NativeProcess(process, port, origin, "bridge-" + process.pid(),
                     url -> origin + "/" + process.pid());
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
@@ -103,6 +109,96 @@ public class AiNativeMarketTest {
 
     @After public void close() {
         market.close();
+    }
+
+    @Test public void sameSuffixAccountsGetSeparatePortsAndRouteOnlyToTheirOwnProcess() {
+        request.getSession();
+        var owner = controller(7L, Set.of(AiController.USE));
+        var other = controller(17L, Set.of(AiController.USE));
+        var original = owner.nativePluginMarket(request).getData();
+        other.nativePluginMarket(request);
+        int port = ports.get(7L);
+        assertNotEquals(ports.get(7L), ports.get(17L));
+        assertEquals(original, owner.nativePluginMarket(request).getData());
+        var accepted = new MockHttpServletResponse();
+        owner.nativeRoute(port, request, accepted);
+        assertEquals(204, accepted.getStatus());
+        assertEquals(Integer.toString(port), accepted.getHeader("X-Tianshu-Dsh-Port"));
+        var denied = new MockHttpServletResponse();
+        other.nativeRoute(port, request, denied);
+        assertEquals(403, denied.getStatus());
+        assertNull(denied.getHeader("X-Tianshu-Dsh-Port"));
+        var loggedOut = new MockHttpServletResponse();
+        owner.nativeRoute(port, new MockHttpServletRequest(), loggedOut);
+        assertEquals(403, loggedOut.getStatus());
+        market.stop(7L, "owner");
+        assertFalse(market.ownsPort(7L, port));
+        assertTrue(market.ownsPort(17L, ports.get(17L)));
+    }
+
+    @Test public void slowLauncherDoesNotBlockOtherUsersOrDoubleBookAReservedPort() throws Exception {
+        var entered = new CountDownLatch(1);
+        var allow = new CountDownLatch(1);
+        try (var occupied = new java.net.ServerSocket(0)) {
+            // 两个账户首选同一已占用的端口，后一个还必须跳过前一个正在启动的端口。
+            int base = Math.min(occupied.getLocalPort(), 65525);
+            long first = 10L + occupied.getLocalPort() - base;
+            long second = first + 10;
+            var service = new AiNativeMarket(null, "", 8080, base, (user, origin, restarting, port) -> {
+                if (user == first) {
+                    entered.countDown();
+                    try {
+                        if (!allow.await(12, TimeUnit.SECONDS)) throw new AssertionError("等待另一账户超时");
+                    } catch (InterruptedException error) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(error);
+                    }
+                }
+                return launch(user, origin, restarting, port);
+            });
+            try {
+                var slow = CompletableFuture.supplyAsync(() -> service.open(first, "first"));
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                var fast = CompletableFuture.supplyAsync(() -> service.open(second, "second"));
+                var connected = fast.get(6, TimeUnit.SECONDS);
+                allow.countDown();
+                assertNotEquals(connected.channel(), slow.get(6, TimeUnit.SECONDS).channel());
+                assertNotEquals(ports.get(first), ports.get(second));
+                assertFalse(ports.containsValue(occupied.getLocalPort()));
+            } finally {
+                allow.countDown();
+                service.close();
+            }
+        }
+    }
+
+    public static class Installer {
+        public static void main(String[] args) throws InterruptedException {
+            if (args[0].equals("silent")) Thread.sleep(15000L);
+            else System.out.print("x".repeat(400000));
+        }
+    }
+
+    private static Process installer(String mode) throws Exception {
+        return new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", Path.of(Installer.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString(),
+                Installer.class.getName(), mode).redirectErrorStream(true).start();
+    }
+
+    @Test(timeout = 7000) public void installationDeadlineIncludesSilentOutput() throws Exception {
+        var silent = installer("silent");
+        try {
+            assertThrows(IllegalStateException.class, () -> AiNativeMarket.awaitCommand(silent, Duration.ofMillis(400)));
+            assertTrue(silent.waitFor(3, TimeUnit.SECONDS));
+        } finally {
+            silent.destroyForcibly();
+        }
+    }
+
+    @Test public void installationDrainsLongLinesBeyondTheDiagnosticLimit() throws Exception {
+        var result = AiNativeMarket.awaitCommand(installer("large"), Duration.ofSeconds(8));
+        assertEquals(0, result.exitCode());
+        assertEquals(200000, result.output().length());
     }
 
     @Test public void restartReplacesOnlyTheConfirmedProcessAndRevokesItsBridge() {

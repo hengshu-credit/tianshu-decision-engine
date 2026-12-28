@@ -101,6 +101,19 @@ public class AiController {
         return ApiResponse.ok(null);
     }
 
+    /** 同源网关先按会话选择 server，再核对此端口是否仍属于当前登录账户。探测不启动实例。 */
+    @GetMapping("/plugins/native/route")
+    public void nativeRoute(@RequestHeader("X-Tianshu-Dsh-Port") int port,
+                            HttpServletRequest request, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        if (request.getSession(false) == null || !nativeMarket.ownsPort(files.owner(), port)) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
+        response.setHeader("X-Tianshu-Dsh-Port", Integer.toString(port));
+        response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+    }
+
     private static String nativeOrigin(HttpServletRequest request) {
         String host = request.getHeader("X-Forwarded-Host");
         if (host == null || host.isBlank()) host = request.getHeader("Host");

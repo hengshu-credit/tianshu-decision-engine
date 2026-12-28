@@ -97,8 +97,8 @@ export function getPythonRollout(modelId, requestId) {
   return request.get(`/rule/model/rollout/${modelId}/${requestId}`, { ...metadataResponse, inlineError: true })
 }
 
-export function inspectPythonPackage(form, onUploadProgress) {
-  return request.post('/rule/model/python-inspect', form, { ...metadataResponse, timeout: 1800000, onUploadProgress })
+export function inspectPythonPackage(form, onUploadProgress, signal) {
+  return request.post('/rule/model/python-inspect', form, { ...metadataResponse, timeout: 1800000, onUploadProgress, signal })
 }
 
 const snippets = '/rule/python-snippets'

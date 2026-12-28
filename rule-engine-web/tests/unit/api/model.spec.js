@@ -44,6 +44,33 @@ describe('model API', () => {
     expect(request).toHaveBeenCalledTimes(1)
   })
 
+  test.each([
+    ['摘要变化', { id: 91, snapshotDigest: 'other' }],
+    ['草稿被替换', { id: 92, snapshotDigest: 'shown' }],
+    ['原草稿被撤销', null],
+    ['草稿被冻结', { id: 91, snapshotDigest: 'shown', status: 'PENDING' }],
+    ['最新草稿没有摘要', { id: 91 }],
+    ['不是当前模型', { id: 91, snapshotDigest: 'shown', resourceId: 11 }],
+  ])('当前工作区发布前校验已展示的草稿，%s 时不得改用其他草稿或创建启用申请', async (_, serverDraft) => {
+    const shown = { id: '91', action: 'UPDATE', snapshotDigest: 'shown' }
+    request.get.mockResolvedValueOnce({ data: serverDraft && { resourceId: 10, action: 'UPDATE', status: 'EDITING', ...serverDraft } })
+    await expect(publishModel(10, '发布', shown)).rejects.toThrow('工作区草稿已变化')
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  test('没有展示草稿时拒绝直接发布另一页刚创建的草稿', async () => {
+    request.get.mockResolvedValueOnce({ data: { id: 91, action: 'UPDATE', status: 'EDITING', resourceId: 10, snapshotDigest: 'other' } })
+    await expect(publishModel(10, '发布', null)).rejects.toThrow('工作区草稿已变化')
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  test('已展示的草稿仍一致时保留完整的发布选项', async () => {
+    const draft = { id: 91, action: 'UPDATE', status: 'EDITING', resourceId: '10', snapshotDigest: 'shown', baseVersionId: 33 }
+    request.get.mockResolvedValueOnce({ data: draft })
+    expect((await publishModel(10, '发布', { id: '91', action: 'UPDATE', snapshotDigest: 'shown' })).data).toEqual(draft)
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
   test('模型已有删除草稿时发布按钮不能把删除申请送审', async () => {
     request.get.mockResolvedValueOnce({ data: { id: 92, action: 'DELETE', status: 'EDITING' } })
     await expect(publishModel(10)).rejects.toThrow('删除或停用草稿')

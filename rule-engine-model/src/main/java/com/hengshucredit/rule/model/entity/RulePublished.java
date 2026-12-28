@@ -51,6 +51,9 @@ public class RulePublished {
     private String modelJson;
     /** 已发布的规则契约快照，包含开放接口和幂等配置。 */
     private String openApiConfigJson;
+    /** 已核对的执行输入及校验项，旧同步协议未提供时为空。 */
+    @TableField(exist = false)
+    private List<com.hengshucredit.rule.model.dto.SdkInputField> inputFields;
     /** 同步给客户端的输出脚本名列表，用于提取规则返回字段。 */
     @TableField(exist = false)
     private List<String> outputScriptNames;

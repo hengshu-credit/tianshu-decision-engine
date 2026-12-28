@@ -184,6 +184,77 @@ for (const [type, url, previous, original, text] of [
   assertClean()
 })
 
+test('模型工作区发布保留本地修改，草稿已变化时须刷新核对后再送审', async ({ page }) => {
+  const data = createDetailApiData()
+  const model = data.get('/api/rule/model/41')
+  const draft = { id: 82, action: 'UPDATE', status: 'EDITING', resourceId: 41,
+    draftSnapshotJson: JSON.stringify(model), snapshotDigest: 'before' }
+  const submitted = []
+  data.set('/api/rule/governance/workspaces/MODEL/41', () => draft)
+  data.set('POST /api/rule/governance/requests/82/submit', ({ request }) => {
+    submitted.push(request.postDataJSON())
+    return { ...draft, status: 'PENDING' }
+  })
+  const { assertClean } = await openDetailPage(page, '/model/41', data)
+  await page.getByRole('tab', { name: /输出字段/ }).click()
+  const row = page.getByRole('row').filter({ hasText: 'riskScore' })
+  const publish = page.locator('.model-detail-header').getByRole('button', { name: '发布', exact: true })
+  await row.getByRole('button', { name: '编辑' }).click()
+  await row.getByRole('switch').locator('..').click()
+  await publish.click()
+  await expect(page.getByText('请先保存当前版本的修改再发布')).toBeVisible()
+  await expect(row.getByRole('switch')).toBeChecked()
+  await row.getByRole('button', { name: '取消' }).click()
+  draft.snapshotDigest = 'other'
+  draft.draftSnapshotJson = JSON.stringify({ ...model, outputFields: [{ ...model.outputFields[0], recordResult: true }] })
+  await publish.click()
+  await expect(page.getByText('模型工作区草稿已变化，请刷新并核对后重新发布')).toBeVisible()
+  await expect(row).toContainText('未开启')
+  expect(submitted).toEqual([])
+  await page.getByRole('tabpanel', { name: /输出字段/ }).getByRole('button', { name: '刷新' }).click()
+  await expect(row).toContainText('已开启')
+  await publish.click()
+  await expect(page.getByText('模型已提交发布审批')).toBeVisible()
+  expect(submitted).toEqual([{ comment: '提交模型发布审批', expectedSnapshotDigest: 'other' }])
+  assertClean()
+})
+
+test('模型外数版本请求未完成时更换来源，迟到响应不会覆盖新来源或阻止保存', async ({ page }) => {
+  const data = createDetailApiData()
+  const variables = data.get('/api/rule/variable/project/1')
+  Object.assign(variables[0], { varSource: 'API', sourceConfig: '{"apiConfigId":21}' })
+  variables.push({ ...variables[0], id: 3, varLabel: '年龄复核', varCode: 'verifiedAge', scriptName: 'verifiedAge', sourceConfig: '{"apiConfigId":22}' })
+  const version = { versionOwnerId: '21', versionId: '81', versionSource: 'BUSINESS_VERSION', displayVersion: 2, version: 4 }
+  data.set('/api/rule/datasource/picker-versions/21', [version])
+  let finish
+  const pending = new Promise(resolve => { finish = resolve })
+  data.set('/api/rule/datasource/picker-version/81', () => pending)
+  let saved
+  data.set('POST /api/rule/governance/drafts', ({ request }) => {
+    saved = JSON.parse(request.postDataJSON().snapshotJson)
+    return { id: 87 }
+  })
+  const { assertClean } = await openDetailPage(page, '/model/41', data)
+  const row = page.getByRole('row').filter({ hasText: 'age' })
+  await row.getByRole('button', { name: '编辑' }).click()
+  await row.locator('.fp-version-select .el-select__wrapper').click()
+  const started = page.waitForRequest('**/datasource/picker-version/81?*')
+  const answered = page.waitForResponse('**/datasource/picker-version/81?*')
+  await page.getByRole('option', { name: 'v2', exact: true }).click()
+  await started
+  await row.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByText('请等待外数接口版本加载完成')).toBeVisible()
+  await row.getByPlaceholder('选择阈值、路径、字段或方法').click()
+  await page.locator('.fp-panel:visible').getByRole('gridcell', { name: 'verifiedAge', exact: true }).dblclick()
+  await expect(row.getByPlaceholder('选择阈值、路径、字段或方法')).toHaveValue(/verifiedAge/)
+  finish({ ...version, refId: '21', refType: 'EXTERNAL_API' })
+  await answered
+  await row.getByRole('button', { name: '保存' }).click()
+  await expect.poll(() => saved?.inputFields[0].varId).toBe(3)
+  expect(JSON.parse(saved.inputFields[0].sourceOperand)).not.toHaveProperty('externalApiVersion')
+  assertClean()
+})
+
 test('历史模型字段只写入所选快照派生的草稿，保留工作区草稿及关联主键', async ({ page }) => {
   const data = createDetailApiData()
   const model = data.get('/api/rule/model/41')

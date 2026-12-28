@@ -151,6 +151,30 @@ describe('字段版本选择', () => {
     expect(wrapper.emitted('change')[0][0]).toMatchObject({ versionSource: 'BUSINESS_VERSION', versionMode: 'FIXED' })
     wrapper.unmount()
   })
+  it('外数接口切换时解除旧版本的忙碌状态，迟到响应不能覆盖新选择或提前解锁', async () => {
+    const first = { versionId: '7', versionSource: 'BUSINESS_VERSION', displayVersion: 1, versionOwnerId: '11', refId: '11', refType: 'EXTERNAL_API' }
+    const second = { ...first, versionId: '8', versionOwnerId: '12', refId: '12' }
+    listFieldVersions.mockResolvedValueOnce({ data: [first] }).mockResolvedValueOnce({ data: [second] })
+    let completeFirst, completeSecond
+    getFieldVersion.mockReturnValueOnce(new Promise(resolve => { completeFirst = resolve }))
+      .mockReturnValueOnce(new Promise(resolve => { completeSecond = resolve }))
+    const wrapper = shallowMount(FieldVersionSelect, { props: { item: { _refType: 'EXTERNAL_API', _varId: '11' } } })
+    await wrapper.vm.load(true)
+    const pendingFirst = wrapper.vm.change('BUSINESS_VERSION:7')
+    await wrapper.setProps({ item: { _refType: 'EXTERNAL_API', _varId: '12' } })
+    expect(wrapper.emitted('loading')).toEqual([[true], [false]])
+    await wrapper.vm.load(true)
+    const pendingSecond = wrapper.vm.change('BUSINESS_VERSION:8')
+    completeFirst({ data: first })
+    await pendingFirst
+    expect(wrapper.emitted('change')).toBeUndefined()
+    expect(wrapper.emitted('loading')).toEqual([[true], [false], [true]])
+    completeSecond({ data: second })
+    await pendingSecond
+    expect(wrapper.emitted('loading')).toEqual([[true], [false], [true], [false]])
+    expect(wrapper.emitted('change')).toEqual([[{ ...second, versionMode: 'FIXED' }]])
+    wrapper.unmount()
+  })
   it('历史元信息加载期间不允许双击提交旧值', async () => {
     const wrapper = shallowMount(VarPicker, { props: { operandMode: true, vars: [item] } })
     wrapper.vm.openPopover()

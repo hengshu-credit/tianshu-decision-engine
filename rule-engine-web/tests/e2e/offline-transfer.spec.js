@@ -288,6 +288,83 @@ test('独立 Python 环境导出、检查、补齐和送审时校验基座与依
   await fixture.assertClean()
 })
 
+test('Python 模型迁移按锁定的直接及间接版本构建，复核和送审沿用手选的非默认环境', async ({ page }) => {
+  const definition = {
+    id: 'c'.repeat(64), envDigest: 'a'.repeat(64), baseProfileDigest: 'b'.repeat(64),
+    projectId: '7', name: '评分基座', profile: 'cpu', pythonVersion: '3.12.12',
+    requirements: ['bundle>=1'], dependencies: ['bundle==1.0', 'example-weights==1.0', 'tianshu-model==1.0.0'],
+    runtimeEnabled: true, baseCompatible: true,
+  }
+  const built = { id: 'e'.repeat(64), name: '精确重建', projectId: '7', exact: true, extraCount: 0 }
+  const alternate = { id: 'd'.repeat(64), name: '兼容环境', projectId: null, exact: false, extraCount: 1 }
+  const builds = []
+  const approvals = []
+  const fixture = await installTransferRoutes(page, null, () => {
+    const active = approvals.length > 0
+    const pythonEnvironment = { ...definition, active, missing: active ? [] : definition.dependencies,
+      candidates: active ? [built, alternate] : [], availableVersion: active ? built.id : null }
+    return { roots: ['MODEL:8'], resources: [{ key: 'MODEL:8', resourceType: 'MODEL', resourceCode: 'risk_model',
+      resourceName: '授信评分', destinationProjectId: 7, pythonDraftOnly: true, pythonEnvironment }] }
+  })
+  await page.route('**/api/rule/python-environment/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    let data
+    if (url.pathname.endsWith('/build')) {
+      builds.push(request.postDataJSON())
+      data = { state: 'PENDING', jobId: 'build-7' }
+    } else {
+      expect(url.searchParams.get('projectId')).toBe('7')
+      if (url.pathname.endsWith('/jobs/build-7')) data = { state: 'READY', environment: { ...definition, ...built } }
+      else if (url.pathname.endsWith('/' + built.id + '/publication')) data = { id: '72', status: 'EDITING', snapshotDigest: 'env-72' }
+      else throw new Error(url.pathname)
+    }
+    await route.fulfill({ json: platformResponse(data) })
+  })
+  await page.route('**/api/rule/governance/requests/72/submit', async route => {
+    approvals.push(route.request().postDataJSON())
+    await route.fulfill({ json: platformResponse({ id: '72', status: 'PENDING' }) })
+  })
+
+  await page.goto(baseUrl + '#/transfer')
+  await upload(page, 'python.zip', 'source-model')
+  await page.getByRole('combobox', { name: '目标项目', exact: true }).fill('授信')
+  await page.getByRole('option', { name: '授信项目 / credit' }).click()
+  await page.getByRole('button', { name: '预览冲突' }).click()
+  await page.getByRole('button', { name: '核对导入资源', exact: true }).click()
+  const review = reviewDialog(page)
+  await review.getByRole('button', { name: '提交迁移审批（1）' }).click()
+  await expect(review).toContainText('请选择已发布的 Python 环境')
+  expect(fixture.imports).toHaveLength(0)
+  await review.getByRole('button', { name: '配置 Python 环境（1）' }).click()
+  const dialog = page.getByRole('dialog', { name: '配置 Python 环境', exact: true })
+  await dialog.getByText('核对环境定义及依赖清单').click()
+  await expect(dialog).toContainText('example-weights==1.0')
+  await dialog.getByRole('textbox', { name: '新环境名称' }).fill(built.name)
+  await dialog.getByRole('button', { name: '补齐依赖并构建' }).click()
+  await page.getByRole('button', { name: '开始构建' }).click()
+  await expect(dialog).toContainText('build-7')
+  await dialog.getByRole('button', { name: '提交环境发布审批' }).click()
+  expect(builds).toEqual([{ name: built.name, projectId: '7', profile: definition.profile, requirements: definition.requirements,
+    pythonVersion: definition.pythonVersion, lockedDependencies: definition.dependencies }])
+  await expect(dialog).toContainText('核对申请 72')
+  expect(approvals).toEqual([expect.objectContaining({ expectedSnapshotDigest: 'env-72' })])
+  await dialog.getByRole('button', { name: '重新预检', exact: true }).click()
+  await expect(dialog).toContainText('完全匹配')
+  await expect(dialog.locator('.el-select')).toContainText(built.name)
+  await dialog.getByRole('combobox', { name: '目标 Python 环境' }).press('ArrowDown')
+  await page.getByRole('option', { name: /兼容环境/ }).click()
+  await expect(dialog.locator('.el-select')).toContainText(alternate.name)
+  await dialog.getByRole('button', { name: '返回核对表' }).click()
+  await expect(review.getByRole('button', { name: 'risk_model Python 环境' })).toHaveText(alternate.id.slice(0, 12))
+  await submitReview(page, 1)
+  const rows = [{ key: 'MODEL:8', action: 'CREATE', delivery: 'DRAFT', pythonEnvironmentVersionId: alternate.id }]
+  expect(fixture.previews.at(-1).decisions.rows).toMatchObject(rows)
+  expect(fixture.imports[0].decisions.rows).toMatchObject(rows)
+  expect(fixture.submissions).toEqual([{ operation: 'PLAN_SUBMIT', digest: 'fixture-digest', file: 'source-model' }])
+  fixture.assertClean()
+})
+
 test('导出前可只读预览所选资源的准确业务版本', async ({ page }) => {
   const fixture = await installTransferRoutes(page)
   await page.goto(baseUrl + '#/transfer')

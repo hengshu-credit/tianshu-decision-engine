@@ -12,7 +12,7 @@ import java.util.Map;
 
 /** 描述本次取值的项目身份、允许访问的来源和所需字段。执行期间会更新来源状态与调用缓存。 */
 @Data
-public class VariableResolveOptions {
+public class VariableResolveOptions implements com.hengshucredit.rule.core.engine.InputParameterBinder.SourceStatus {
     /**
      * 将当前选项转换为可供子规则继承的来源策略。调用入口见 {@code RuleExecutionSession.setSourceExecutionPolicy}。
      *

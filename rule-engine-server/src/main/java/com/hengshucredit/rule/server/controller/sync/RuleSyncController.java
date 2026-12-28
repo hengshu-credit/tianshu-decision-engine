@@ -85,12 +85,14 @@ public class RuleSyncController {
                 published.setModelJson(null);
                 published.setOpenApiConfigJson(null);
                 published.setFrozenFunctions(null);
+                published.setInputFields(null);
                 return published;
             }
         }
         return withOutputScriptNames(published);
     }
     @Resource private com.hengshucredit.rule.server.service.RuleVersionBindingService versionBindingService;
+    @Resource private com.hengshucredit.rule.server.service.RuleFieldValidationService fieldValidationService;
     @Resource private com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService artifactSnapshotService;
 
     /**
@@ -571,6 +573,21 @@ public class RuleSyncController {
                     .collect(Collectors.toList()));
         }
         markServerExecutionRequirement(published, snapshot);
+        published.setInputFields(null);
+        if (!published.isRequiresServerExecution()) {
+            var inputs = snapshot == null ? definitionService.listInputFields(published.getDefinitionId())
+                    : snapshot.getInputFields();
+            String modelJson = snapshot == null || snapshot.getModelJson() == null
+                    ? published.getModelJson() : snapshot.getModelJson();
+            try {
+                var contract = fieldValidationService.sdkInputs(published.getProjectId(), inputs, modelJson);
+                published.setInputFields(contract);
+            } catch (IllegalArgumentException unavailable) {
+                // 单条规则的校验配置失效不能拖垮整批同步，也不能继续按无校验脚本执行。
+                published.setRequiresServerExecution(true);
+                published.setServerExecutionReason("输入契约需要服务端解析或重新核验");
+            }
+        }
         return published;
     }
 
@@ -637,6 +654,11 @@ public class RuleSyncController {
                 return;
             }
             for (var field : snapshot.getDataObjectFields()) {
+                if (field != null && field.referencesValue()) {
+                    published.setRequiresServerExecution(true);
+                    published.setServerExecutionReason("包含需服务端绑定的对象来源变量");
+                    return;
+                }
                 String source = field == null || field.getObjectSourceType() == null ? ""
                         : field.getObjectSourceType().trim().toUpperCase(Locale.ROOT);
                 if ("API".equals(source) || "DB".equals(source) || "DATABASE".equals(source)) {

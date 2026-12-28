@@ -125,7 +125,12 @@ def nginx(nodes, gateway, trusted, web_port, api_port, drain=None):
             '    location ^~ /actuator { return 404; }',
         ])
         if name == 'web':
-            lines.extend(['    location ~ ^/(api/rule/ai/|dsh-native/|oauth/callback) {',
+            # 滚动期间首页和静态资源可能命中不同版本，仅静态读取可向其他在线节点补取。
+            lines.extend(['    location ^~ /assets/ {',
+                          '        limit_except GET { deny all; }',
+                          '        proxy_next_upstream error timeout http_404;',
+                          '        proxy_pass http://ts_edge_web;', '    }',
+                          '    location ~ ^/(api/rule/ai/|dsh-native/|oauth/callback) {',
                           '        proxy_buffering off;', '        proxy_pass http://ts_edge_ai;', '    }'])
         lines.extend([f'    location / {{ proxy_pass http://ts_edge_{name}; }}', '}'])
     return '\n'.join(lines) + '\n'
@@ -143,6 +148,7 @@ def rollout(nodes, port, plan):
 在每台安装目录执行 bash install-release.sh 本次发布包.zip，再执行 bash install-release.sh verify server web。
 完成超级管理员初始化并逐台验收后，才将 nginx.conf 加入专用内网网关的 http 配置，检查 nginx -t 后再接入流量。
 更新前先核对数据库备份、跨版本结构兼容性、剩余容量和会话影响。任一不满足则安排维护窗口。
+首次使用滚动更新前，同步更新完整和摘流网关配置并检查 nginx -t。仅 /assets/ 静态读取可跨节点补取，应用更新保留上一个前端版本的带摘要资源。
 按顺序一次仅处理一台。用对应的摘流配置替换网关正在使用的清单，检查并平滑重载，确认在途请求排空。
 {os.linesep.join(f'{index}. {ip} 使用 drain/{ip}.conf' for index, ip in enumerate(nodes, 1))}
 每台按首装相同命令更新、验收，恢复完整清单并复核流量后再继续。失败保持摘流并停止后续更新。

@@ -52,7 +52,16 @@ export default {
       return `指定业务版本 ${this.versionLabel(this.selectedEntry)}，跟随该版本的覆盖发布`
     },
   },
-  watch: { identityKey() { this.requestNumber++; this.versions = []; this.loaded = false; this.loading = false } },
+  watch: {
+    identityKey() {
+      // 原请求已失效，其 finally 不再更新状态，切换时同步解除父表单的保存锁。
+      this.requestNumber++
+      this.versions = []
+      this.loaded = false
+      if (this.loading) this.$emit('loading', false)
+      this.loading = false
+    },
+  },
   beforeUnmount() { this.requestNumber++; this.$emit('loading', false) },
   methods: {
     versionKey(entry) { return (entry.versionSource ? entry.versionSource + ':' : '') + String(entry.versionId) },

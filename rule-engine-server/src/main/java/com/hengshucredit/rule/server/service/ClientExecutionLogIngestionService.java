@@ -97,7 +97,7 @@ public class ClientExecutionLogIngestionService {
             if (billing != null && billing.route(traceProjectId == null ? 0 : traceProjectId, rule.getId())
                     != com.hengshucredit.rule.server.billing.BillingSyncScope.Route.LOCAL)
                 throw invalid(403,"受控规则只能由服务端执行及记账");
-            sanitize(log, auth, rule);
+            sanitize(log, auth, rule, traceProjectId);
             Map<String, RuleTraceRegistry> tree = new LinkedHashMap<>();
             try {
                 collectTraces(log, rule, traceProjectId, auth.isGlobalAccess(), tree);
@@ -153,15 +153,17 @@ public class ClientExecutionLogIngestionService {
      * @param log 记录执行身份、输入输出及耗时的日志
      * @param auth 已核验的调用身份、项目范围和凭据归属
      * @param rule 规则的基本信息和项目归属
+     * @param projectId 已核验的调用项目，全局鉴权下为规则实际归属
      */
-    private void sanitize(RuleExecutionLog log, ProjectAuthContext auth, RuleDefinition rule) {
+    private void sanitize(RuleExecutionLog log, ProjectAuthContext auth, RuleDefinition rule, Long projectId) {
         log.setActorUserId(null);
         log.setId(null);
         log.setCreateTime(null);
         log.setProjectCode(auth.isGlobalAccess() && rule != null ? rule.getProjectCode() : auth.getProjectCode());
         log.setSource("CLIENT");
-        log.setRootRuleId(null);
-        log.setExecutionProjectId(null);
+        // 与追踪登记使用相同的可信身份，绝不沿用客户端声明的 ID。
+        log.setRootRuleId(rule.getId());
+        log.setExecutionProjectId(projectId);
         log.setStartedAt(null);
         log.setHistoryFields(null);
         log.setAuthId(auth.getAuthId());

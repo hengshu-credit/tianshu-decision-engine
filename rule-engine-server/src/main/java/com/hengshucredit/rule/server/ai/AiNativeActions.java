@@ -52,7 +52,8 @@ public class AiNativeActions {
 
         Pending(String channel, String tool, String mode, JsonNode arguments) {
             this.channel = channel;
-            long timeout = "prepare_import".equals(tool) ? 1_800_000L : 120_000L;
+            // 选择原件、扫描和上传共用同一总时限，浏览器按 expiresAt 中止在途请求。
+            long timeout = "prepare_import".equals(tool) || "prepare_model_upload".equals(tool) ? 1_800_000L : 120_000L;
             this.response = new DeferredResult<>(timeout);
             this.action = new Action(UUID.randomUUID().toString(), tool, mode, arguments, System.currentTimeMillis() + timeout);
         }

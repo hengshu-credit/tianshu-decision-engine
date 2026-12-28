@@ -50,8 +50,8 @@ public class LogReportControllerTest {
         assertEquals("CLIENT", saved.getSource());
         assertNull(saved.getId());
         assertNull(saved.getCreateTime());
-        assertNull(saved.getRootRuleId());
-        assertNull(saved.getExecutionProjectId());
+        assertEquals(Long.valueOf(1L), saved.getRootRuleId());
+        assertEquals(Long.valueOf(1L), saved.getExecutionProjectId());
         assertNull(saved.getStartedAt());
         assertNull(saved.getHistoryFields());
     }

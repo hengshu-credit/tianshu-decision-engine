@@ -727,7 +727,7 @@ export async function prepareNative(name, args, file, sheet, signal) {
   const kind = name.replace(/^prepare_/, '')
   if (kind.startsWith('model_') || kind.startsWith('python_')) {
     const { prepareModelAction } = await import('./modelOperations')
-    const prepared = await prepareModelAction(kind, args, file)
+    const prepared = await prepareModelAction(kind, args, file, signal)
     if (kind === 'model_upload' && sheet) {
       const { readMapping } = await import('./modelFields')
       const fields = await readMapping(sheet)

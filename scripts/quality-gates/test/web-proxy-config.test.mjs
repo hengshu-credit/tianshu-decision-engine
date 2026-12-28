@@ -53,5 +53,30 @@ test('DSH 登录回调直接返回独立页面，授权码转发保留 Host 和�
   assert.ok(callback.startsWith('(?<dsh_port>1876[0-9])/oauth/callback$'))
   assert.match(callback, /access_log off;/)
   assert.match(callback, /proxy_set_header Host \$http_host;/)
-  assert.match(callback, /proxy_pass http:\/\/server:\$dsh_port\/oauth\/callback\$is_args\$args;/)
+  assert.match(callback, /proxy_pass http:\/\/\$dsh_target\/oauth\/callback\$is_args\$args;/)
+})
+
+test('Harness 回调、普通资源和 WebSocket 先通过 AI 的同一会话上游确认进程端口', () => {
+  const nginx = readFileSync(new URL('../../../docker/nginx/default.conf', import.meta.url), 'utf8')
+  const route = nginx.match(/location = \/api\/rule\/ai\/plugins\/native\/route \{([^}]+)\}/)?.[1] ?? ''
+  assert.match(route, /internal;/)
+  assert.match(route, /proxy_pass_request_body off;/)
+  assert.match(route, /proxy_set_header X-Tianshu-Dsh-Port \$dsh_port;/)
+  assert.match(route, /proxy_pass http:\/\/tianshu_ai;/)
+  assert.match(nginx, /upstream tianshu_ai \{[^}]+hash "\$cookie_SESSION:\$cookie_JSESSIONID";/)
+  assert.match(nginx, /location \/api\/rule\/ai\/ \{[^}]+proxy_pass http:\/\/tianshu_ai;/)
+  assert.ok(nginx.includes('map "$dsh_instance:$dsh_owned_port" $dsh_target'))
+  assert.ok(nginx.includes('~^([0-9.]+):8080:(1876[0-9])$ $1:$2;'))
+  const routes = nginx.split('location ~ ^/dsh-native/').slice(1)
+  assert.equal(routes.length, 2)
+  for (const location of routes) {
+    const block = location.split('\n    }')[0]
+    assert.match(block, /auth_request \/api\/rule\/ai\/plugins\/native\/route;/)
+    assert.match(block, /auth_request_set \$dsh_instance \$upstream_addr;/)
+    assert.match(block, /auth_request_set \$dsh_owned_port \$upstream_http_x_tianshu_dsh_port;/)
+    assert.match(block, /proxy_pass http:\/\/\$dsh_target[;/]/)
+    assert.match(block, /proxy_next_upstream off;/)
+  }
+  assert.doesNotMatch(nginx, /proxy_pass http:\/\/server:\$dsh_port/)
+  assert.match(routes[1], /proxy_set_header Upgrade \$http_upgrade;/)
 })

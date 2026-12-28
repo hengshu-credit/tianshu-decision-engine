@@ -56,6 +56,39 @@ public class RuleSyncCapabilitySnapshotTest {
         }
     }
 
+    @Test public void syncUsesPublishedInputTypesAndOnlyVisibleValidationSettings() {
+        var snapshot = snapshot("INPUT");
+        var input = new RuleDefinitionInputField();
+        input.setFieldName("age"); input.setScriptName("age"); input.setFieldType("INTEGER");
+        input.setVarId(31L); input.setRefType("VARIABLE"); input.setValidationRuleIds("[17]");
+        input.setExampleValue("not-for-sync");
+        snapshot.getInputFields().add(input);
+        var minimum = new RuleFieldValidation();
+        minimum.setId(17L); minimum.setStatus(1); minimum.setScope("PROJECT"); minimum.setProjectId(1L);
+        minimum.setValidationType("MIN_VALUE"); minimum.setValidationValue("18"); minimum.setErrorMessage("年龄过小");
+        minimum.setDescription("not-for-sync");
+        var fixture = new Fixture(snapshot, List.of(), true);
+        ReflectionTestUtils.setField(fixture.controller, "fieldValidationService",
+                new com.hengshucredit.rule.server.service.RuleFieldValidationService() {
+                    @Override public List<RuleFieldValidation> listByIds(java.util.Collection<? extends java.io.Serializable> ids) {
+                        assertEquals(java.util.Set.of(17L), ids);
+                        return List.of(minimum);
+                    }
+                });
+        var rule = fixture.mark();
+        assertFalse(rule.isRequiresServerExecution());
+        var transferred = rule.getInputFields().get(0);
+        assertEquals("INTEGER", transferred.getFieldType());
+        assertEquals(Long.valueOf(31L), transferred.getVarId());
+        assertEquals("18", transferred.getValidations().get(0).getValidationValue());
+        assertFalse(com.alibaba.fastjson.JSON.toJSONString(rule).contains("not-for-sync"));
+        fixture.assertSingleSnapshotOnly();
+        minimum.setProjectId(2L);
+        rule = fixture.mark();
+        assertTrue(rule.isRequiresServerExecution());
+        assertNull(rule.getInputFields());
+    }
+
     @Test public void modelCapabilityReusesTheAlreadyVerifiedSnapshot() {
         var snapshot = snapshot(null); snapshot.getModels().add(new RuleModel());
         Fixture fixture = new Fixture(snapshot, List.of(), true);
@@ -86,6 +119,8 @@ public class RuleSyncCapabilitySnapshotTest {
         final AtomicInteger liveReads = new AtomicInteger(), snapshotLoads = new AtomicInteger();
         Fixture(ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot, List<RuleVariable> live, boolean artifact) {
             var definition = new RuleDefinition(); definition.setId(10L); definition.setProjectId(1L);
+            ReflectionTestUtils.setField(controller, "fieldValidationService",
+                    new com.hengshucredit.rule.server.service.RuleFieldValidationService());
             ReflectionTestUtils.setField(controller, "definitionService", new RuleDefinitionService() {
                 @Override public RuleDefinition getById(java.io.Serializable id) { return definition; }
                 @Override public List<RuleDefinitionOutputField> listOutputFields(Long id) { return List.of(); }

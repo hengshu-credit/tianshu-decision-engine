@@ -194,8 +194,15 @@ public class PythonEnvironmentController {
      * @param projectId 所属项目主键，全局资源为空
      * @param requirements 受管软件源中的依赖声明列表
      * @param profile 运行设备或旧环境模板标识
+     * @param pythonVersion 仅按迁移清单重建时提供的精确解释器版本
+     * @param lockedDependencies 与解释器版本一同提供，含 SDK 和间接依赖
      */
-    public record Build(String name, Long projectId, List<String> requirements, String profile) {}
+    public record Build(String name, Long projectId, List<String> requirements, String profile,
+                        String pythonVersion, List<String> lockedDependencies) {
+        public Build(String name, Long projectId, List<String> requirements, String profile) {
+            this(name, projectId, requirements, profile, null, null);
+        }
+    }
     /**
      * 校验上传权限与构建参数后把作业提交给运行时。
      *
@@ -208,7 +215,9 @@ public class PythonEnvironmentController {
         models.requirePythonManagement();
         check("model:upload", build.projectId());
         if (build.name() == null || build.requirements() == null) throw new IllegalArgumentException("请填写环境名称和依赖");
-        return ApiResponse.ok(runtime.build(build.projectId(), build.name(), build.requirements(), build.profile()));
+        var lock = build.pythonVersion() == null && build.lockedDependencies() == null ? null
+                : new PythonEnvironmentLock(build.pythonVersion(), build.lockedDependencies());
+        return ApiResponse.ok(runtime.build(build.projectId(), build.name(), build.requirements(), build.profile(), lock));
     }
 
     /**

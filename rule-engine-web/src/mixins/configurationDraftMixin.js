@@ -8,7 +8,7 @@ export default function configurationDraftMixin(readDraft, isSaving = () => fals
       configurationFingerprint() {
         const draft = readDraft(this)
         return JSON.stringify(draft, function (key, value) {
-          if (['_editing', '_origin', '_saving'].includes(key)) return undefined
+          if (['_editing', '_origin', '_saving', '_apiVersionLoading'].includes(key)) return undefined
           // 新建成功分配的根资源 ID 不算用户修改；嵌套引用 ID 仍参与比较。
           if (key === 'id' && (this === draft.form || this === draft.model)) return undefined
           if (this === draft.form && ['_secretConfigured', 'configuredSecrets'].includes(key)) return undefined

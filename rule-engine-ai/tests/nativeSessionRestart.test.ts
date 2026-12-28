@@ -5,7 +5,7 @@ import { snapshotTasks, restoreTasks } from '../src/nativeSessionRestart.mjs'
 const start = (turn: number) => ({ type: 'turn/start', data: { turn } })
 const end = (reason: object, turn = 2) => ({ type: 'turn/end', data: { turn, reason } })
 const message = (id: string, source: object) => ({ type: 'user/message', data: { id, source } })
-type LogEvent = ReturnType<typeof start | typeof end | typeof message>
+type LogEvent = ReturnType<typeof start | typeof end | typeof message> | { type: 'goal/change', data: { operation: string } }
 const paused = { kind: 'aborted', reason: { kind: 'user' } }
 const interrupted = { kind: 'interrupted' }
 const skipped = { resumed: 0, failed: 0 }
@@ -144,6 +144,63 @@ test('仅匹配本轮真实自动化投递，重启前后任一时刻暂停都�
   assert.equal((await snapshotTasks(current)).length, 1)
   current.catalog[0].status = 'paused'
   assert.deepEqual(await snapshotTasks(current), [])
+})
+
+test('每次新建会话的同一自动化可有两次在途投递，按历史分页核对，恢复时重新检查暂停状态', async () => {
+  const older = agent('older'), newer = agent('newer')
+  older.events.push(message('m1', { kind: 'schedule' }))
+  newer.events.push(message('m2', { kind: 'schedule' }))
+  const task = { id: 'daily', target: { kind: 'new' }, status: 'active',
+    lastDelivery: { targetSessionId: 'newer', messageId: 'm2' } }
+  const schedule = {
+    catalog: async () => [task],
+    history: async ({ id, before }: { id: string, before?: string }) => {
+      assert.equal(id, 'daily')
+      if (!before) return { records: [task.lastDelivery], nextBefore: 'm2' }
+      assert.equal(before, 'm2')
+      return { records: [{ targetSessionId: 'older', messageId: 'm1' }] }
+    },
+  }
+  const tasks = await snapshotTasks({ ...host(older, newer), schedule })
+  assert.deepEqual(tasks.map(t => t.sessionId), ['older', 'newer'])
+  const left = restored(older), right = restored(newer)
+  const current = { ...host(left, right), schedule }
+  task.status = 'paused'
+  assert.deepEqual(await restoreTasks(current, tasks), skipped)
+  assert.equal(left.followups.length + right.followups.length, 0)
+  task.status = 'active'
+  assert.deepEqual(await restoreTasks(current, tasks), { resumed: 2, failed: 0 })
+  assert.deepEqual(left.followups[0].source, { kind: 'session-auto-resume', deliveryIds: ['m1'] })
+  assert.deepEqual(right.followups[0].source, { kind: 'session-auto-resume', deliveryIds: ['m2'] })
+})
+
+test('无法核实投递的归属时保留原进程，恢复期间丢失凭据按失败计数', async () => {
+  const work = agent('automation')
+  work.events.push(message('m', { kind: 'schedule' }))
+  const old = host(work)
+  await assert.rejects(snapshotTasks(old), /投递/)
+  old.catalog.push({ status: 'active', lastDelivery: { targetSessionId: work.id, messageId: 'm' } })
+  const next = restored(work)
+  assert.deepEqual(await restoreTasks(host(next), await snapshotTasks(old)), { resumed: 0, failed: 1 })
+  assert.equal(next.followups.length, 0)
+})
+
+test('已完成的旧目标不能阻断后续普通问答，也不能重新授权该目标', async () => {
+  const work = agent('chat')
+  work.events.push(message('ask', { kind: 'user' }))
+  const old = host(work)
+  const completed = { id: 'history', revision: 3, phase: 'complete', activation: 'disarmed' }
+  old.goals.set(work, completed)
+  const tasks = await snapshotTasks(old)
+  assert.equal(tasks.length, 1)
+  const next = restored(work)
+  const current = host(next)
+  current.goals.set(next, completed)
+  assert.deepEqual(await restoreTasks(current, tasks), resumed)
+  assert.deepEqual(current.rearmed, [])
+  assert.deepEqual(next.followups[0].source, { kind: 'session-auto-resume' })
+  work.events.push({ type: 'goal/change', data: { operation: 'complete' } })
+  assert.deepEqual(await snapshotTasks(old), [])
 })
 
 test('仅重新授权原本已激活的同一目标版本，不唤醒暂停、未授权、阻塞或耗尽轮数的目标', async () => {

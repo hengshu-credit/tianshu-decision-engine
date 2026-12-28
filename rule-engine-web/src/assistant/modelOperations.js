@@ -265,7 +265,8 @@ function runtimePayload(python) {
     ...python,
     warmupJson: stringifyExactJson(python.warmupCases || []),
   }
-  cfg.environmentVersionId = engineId(cfg.environmentVersionId)
+  requireValue(typeof cfg.environmentVersionId === 'string' && /^[0-9a-f]{64}$/.test(cfg.environmentVersionId),
+    '请提供已就绪的 Python 环境版本 ID')
   requireValue(
     ['PAYLOAD', 'PARAMETERS'].includes(cfg.inputMode) && ['FUNCTION', 'FACTORY'].includes(cfg.kind),
     '请核对入口类型与输入模式',
@@ -282,7 +283,7 @@ function uploadForm(args, file) {
   if (projectId) form.append('projectId', projectId)
   return form
 }
-async function upload(args, file) {
+async function upload(args, file, signal) {
   const projectId = project(args.projectId)
   permit('model:upload', projectId)
   permit('model:create', projectId)
@@ -314,7 +315,8 @@ async function upload(args, file) {
     cfg.modelType = 'PYTHON'
     const python = { ...args.python }
     if (!python.target) {
-      const { candidates = [] } = await unwrap(inspectPythonPackage(uploadForm(args, file)))
+      const { candidates = [] } = await unwrap(inspectPythonPackage(uploadForm(args, file), undefined, signal))
+      signal?.throwIfAborted()
       if (candidates.length !== 1)
         return {
           blocked: '需从静态检查结果中明确 Python 入口后重新预览',
@@ -341,8 +343,9 @@ async function upload(args, file) {
       for (const [key, value] of Object.entries(cfg))
         if (value != null)
           form.append(key, typeof value === 'object' ? stringifyExactJson(value) : String(value))
+      signal?.throwIfAborted()
       guard()
-      return uploadModel(form)
+      return uploadModel(form, undefined, signal)
     },
   }
 }
@@ -502,8 +505,8 @@ async function pythonEdit(kind, args) {
     },
   }
 }
-export async function prepareModelAction(kind, args, file) {
-  if (kind === 'model_upload') return upload(args, file)
+export async function prepareModelAction(kind, args, file, signal) {
+  if (kind === 'model_upload') return upload(args, file, signal)
   if (kind === 'model_bind') return binding(args, file)
   if (kind === 'model_trial') {
     const modelId = engineId(args.modelId),

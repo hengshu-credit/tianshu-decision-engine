@@ -15,7 +15,9 @@ function runningTurn(ctx, agent, signals) {
   const { openTurnStartSeq: start, lastTurn: turn } = ctx.agents.turnBoundaryOf(agent.session)
   const step = signals.get(agent)
   if (start == null || (step?.turn === turn && step.signal.aborted)) return
-  const goal = ctx.goals.get(agent)
+  const current = ctx.goals.get(agent)
+  // 已完成的目标仍保留在会话投影中。后续的普通问题不授予旧目标新的执行轮次。
+  const goal = current?.phase === 'complete' ? undefined : current
   if (goal && (goal.phase !== 'active' || goal.activation !== 'armed')) return
   return { sessionId: agent.id, start, turn, ...(goal && { goal: { id: goal.id, revision: goal.revision } }) }
 }
@@ -33,10 +35,45 @@ function deliveryIds(events) {
   return [...ids]
 }
 
-function deliveriesAllowed(catalog, sessionId, ids) {
-  return ids.every(id => {
-    const matched = catalog.filter(task => task.lastDelivery?.targetSessionId === sessionId && task.lastDelivery.messageId === id)
-    return matched.length > 0 && matched.every(task => task.status === 'active' || task.status === 'ended')
+function completedGoal(events) {
+  return events.some(({ type, data }) => type === 'goal/change' && data.operation === 'complete')
+}
+
+// 每次创建独立会话的自动化可以同时有多次在途投递。目录只给出最新一条，
+// 因此仅在缺失时翻查本账户历史。存入清单的仍然只有投递 ID，不复制提示词。
+async function deliveryCheck(schedule, tasks) {
+  const pending = new Map()
+  for (const { sessionId, deliveryIds } of tasks) {
+    for (const id of deliveryIds) pending.set(id, sessionId)
+  }
+  if (!pending.size) return () => true
+  let catalog = await schedule.catalog()
+  for (const { lastDelivery: receipt } of catalog) {
+    if (receipt && pending.get(receipt.messageId) === receipt.targetSessionId) pending.delete(receipt.messageId)
+  }
+  const history = new Map()
+  for (const task of catalog) {
+    if (!pending.size) break
+    if (task.target?.kind !== 'new') continue
+    let before
+    do {
+      const page = await schedule.history({ id: task.id, before, limit: 100 })
+      if (!Array.isArray(page.records)) throw Error('无法确认自动化投递历史')
+      for (const { messageId, targetSessionId } of page.records) {
+        if (pending.get(messageId) !== targetSessionId) continue
+        history.set(messageId, task.id)
+        pending.delete(messageId)
+      }
+      before = page.nextBefore
+    } while (pending.size && before)
+  }
+  if (pending.size) throw Error('无法确认自动化投递归属')
+  if (history.size) catalog = await schedule.catalog()
+  return ({ sessionId, deliveryIds }) => deliveryIds.every(id => {
+    const matched = catalog.filter(task => history.has(id) ? task.id === history.get(id) :
+      task.lastDelivery?.targetSessionId === sessionId && task.lastDelivery.messageId === id)
+    if (!matched.length) throw Error('自动化投递已变化')
+    return matched.every(task => task.status === 'active' || task.status === 'ended')
   })
 }
 
@@ -48,16 +85,19 @@ export async function snapshotTasks(ctx, signals = new WeakMap()) {
   }
   if (!candidates.length) return []
   // 等待落盘后再核对。期间若被用户停止、进入等待或开始了其他轮次，不携带原来的执行授权。
-  await Promise.all(candidates.map(async ({ agent, task }) => {
+  const saved = await Promise.all(candidates.map(async ({ agent, task }) => {
     if (!await ctx.sessions.flush(agent.session)) throw Error('会话尚未保存')
-    task.deliveryIds = deliveryIds(await agent.session.readEvents(task.start))
+    const events = await agent.session.readEvents(task.start)
+    if (completedGoal(events)) return []
+    return [{ agent, task: { ...task, deliveryIds: deliveryIds(events) } }]
   }))
-  const catalog = await ctx.schedule.catalog()
-  return candidates.flatMap(({ agent, task }) => {
+  const active = saved.flat()
+  const allowed = await deliveryCheck(ctx.schedule, active.map(({ task }) => task))
+  return active.flatMap(({ agent, task }) => {
     const current = runningTurn(ctx, agent, signals)
     if (!current || current.start !== task.start || current.turn !== task.turn
         || current.goal?.id !== task.goal?.id || current.goal?.revision !== task.goal?.revision
-        || !deliveriesAllowed(catalog, task.sessionId, task.deliveryIds)) return []
+        || !allowed(task)) return []
     return [task]
   })
 }
@@ -80,14 +120,18 @@ async function restoreTask(ctx, task) {
   if ('error' in resolved) throw resolved.error
   const { agent } = resolved
   const events = await agent.session.readEvents(start)
-  if (!interrupted(events, task)) return false
+  if (!interrupted(events, task) || completedGoal(events)) return false
   // 快照完成到进程退出之间仍可能有投递进入本轮，需要和原清单一起核对。
   const ids = [...new Set([...task.deliveryIds, ...deliveryIds(events)])]
-  if (ids.length && !deliveriesAllowed(await ctx.schedule.catalog(), sessionId, ids)) return false
+  if (ids.length) {
+    const pending = { sessionId, deliveryIds: ids }
+    const allowed = await deliveryCheck(ctx.schedule, [pending])
+    if (!allowed(pending)) return false
+  }
   if (ctx.agents.get(sessionId) !== agent || agent.status !== 'idle' || unavailable(ctx, agent)
       || ctx.agents.turnBoundaryOf(agent.session).lastTurn !== task.turn) return false
   const goal = ctx.goals.get(agent)
-  if (task.goal || goal) {
+  if (task.goal || (goal && goal.phase !== 'complete')) {
     // goals.resume 本身也允许恢复已暂停的目标。只为同一版本、原来已激活的目标重新授权一次。
     if (!task.goal || goal?.phase !== 'active' || goal.activation !== 'disarmed'
         || goal.id !== task.goal.id || goal.revision !== task.goal.revision

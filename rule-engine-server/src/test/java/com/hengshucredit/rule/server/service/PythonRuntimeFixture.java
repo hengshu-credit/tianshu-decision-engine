@@ -28,6 +28,8 @@ public final class PythonRuntimeFixture extends PythonRuntimeGrpc.PythonRuntimeI
     public volatile PrepareRequest prepared;
     public volatile DependencyRequest dependency;
     public volatile List<Map<String, Object>> catalogRows = List.of();
+    public volatile BuildRequest environmentBuild;
+    public boolean ignoreLock;
     public volatile InferRequest inferred;
     public java.util.function.Function<InferRequest, ByteString> diagnostics = ignored -> ByteString.EMPTY;
     public volatile Residency residency;
@@ -66,6 +68,18 @@ public final class PythonRuntimeFixture extends PythonRuntimeGrpc.PythonRuntimeI
     public String address() { return "127.0.0.1:" + server.getPort(); }
     @Override public void catalog(Scope request, StreamObserver<Document> response) {
         response.onNext(Document.newBuilder().setJson(ByteString.copyFrom(CanonicalJson.writeBytes(catalogRows))).build());
+        response.onCompleted();
+    }
+    @Override public void buildEnvironment(BuildRequest request, StreamObserver<Document> response) {
+        environmentBuild = request;
+        var job = new java.util.LinkedHashMap<String,Object>();
+        job.put("jobId", "build1");
+        job.put("state", "PENDING");
+        if (!ignoreLock && !request.getPythonVersion().isEmpty()) {
+            job.put("pythonVersion", request.getPythonVersion());
+            job.put("lockedDependencies", request.getLockedDependenciesList());
+        }
+        response.onNext(Document.newBuilder().setJson(ByteString.copyFrom(CanonicalJson.writeBytes(job))).build());
         response.onCompleted();
     }
     @Override public void changeDependency(DependencyRequest request, StreamObserver<Document> response) {

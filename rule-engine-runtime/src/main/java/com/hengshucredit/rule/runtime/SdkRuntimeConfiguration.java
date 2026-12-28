@@ -136,7 +136,7 @@ public class SdkRuntimeConfiguration {
     }
 
     /**
-     * 创建就绪检查。项目模式逐项核对白名单中的本地规则，全局密钥模式跳过此项检查。
+     * 创建就绪检查。项目模式逐项核对白名单，全局模式要求首次规则和函数同步均成功。
      *
      * @param client 用于检查缓存规则的 SDK
      * @param env 提供鉴权方式和允许列表的环境
@@ -147,8 +147,11 @@ public class SdkRuntimeConfiguration {
         boolean globalAccess = ClientAuthConfig.GLOBAL_KEY.equalsIgnoreCase(
                 env.getProperty("RULE_AUTH_TYPE", ClientAuthConfig.LEGACY_TOKEN));
         var codes = RuntimeConfiguration.allowedCodes(env);
-        return () -> globalAccess || codes.stream().allMatch(code -> executable(client, code))
-                ? Health.up().build() : Health.down().build();
+        return () -> {
+            long lastSync = client.getLastSuccessfulSyncMs();
+            boolean ready = globalAccess ? lastSync > 0 : codes.stream().allMatch(code -> executable(client, code));
+            return (ready ? Health.up() : Health.down()).withDetail("lastSuccessfulSyncMs", lastSync).build();
+        };
     }
 
     /**

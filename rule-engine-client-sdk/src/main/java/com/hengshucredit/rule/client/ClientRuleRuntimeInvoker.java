@@ -5,7 +5,11 @@ import com.alibaba.qlexpress4.Express4Runner;
 import com.hengshucredit.rule.client.cache.CachedRule;
 import com.hengshucredit.rule.client.cache.L1MemoryCache;
 import com.hengshucredit.rule.client.sync.HttpSyncClient;
+import com.hengshucredit.rule.core.engine.InputFieldValidator;
+import com.hengshucredit.rule.core.engine.InputParameterBinder;
 import com.hengshucredit.rule.core.engine.QLExpressEngine;
+import com.hengshucredit.rule.model.PlatformCode;
+import com.hengshucredit.rule.model.PlatformException;
 import com.hengshucredit.rule.core.engine.RuntimeContextBridge;
 import com.hengshucredit.rule.core.engine.RuleTerminationResultCollector;
 import com.hengshucredit.rule.core.engine.RuleTerminationSignal;
@@ -34,6 +38,7 @@ class ClientRuleRuntimeInvoker {
     private static final Class<?>[] TWO_STRINGS = new Class<?>[]{String.class, String.class};
     private static final Class<?>[] NO_ARGS = new Class<?>[]{};
 
+    private final InputParameterBinder parameterBinder = new InputParameterBinder();
     private final L1MemoryCache l1Cache;
     private final HttpSyncClient httpSyncClient;
     private final QLExpressEngine engine;
@@ -94,6 +99,28 @@ class ClientRuleRuntimeInvoker {
         } catch (Exception e) {
             registered.set(false);
             log.warn("Register client rule runtime functions failed: {}", e.getMessage());
+        }
+    }
+
+    /** 新协议按已发布字段绑定并校验，再交给同一份根、子规则共享的可写上下文。 */
+    @SuppressWarnings("unchecked")
+    Object bindRootInputs(CachedRule rule, Object input) {
+        var fields = rule.getInputFields();
+        if (fields == null) return input; // 旧服务端没有下发入参声明。
+        try {
+            Object raw = input == null || input instanceof Map ? input : JSONObject.toJSON(input);
+            if (raw != null && !(raw instanceof Map)) throw new IllegalArgumentException("规则输入必须是对象");
+            var values = parameterBinder.bindRuleInputsPreservingMissing(fields, (Map<String, Object>) raw);
+            var violations = new java.util.ArrayList<String>();
+            for (var field : fields) {
+                InputFieldValidator.validate(field, field.getValidations(), values,
+                        (path, validation, message) -> violations.add(message));
+            }
+            if (!violations.isEmpty())
+                throw new PlatformException(PlatformCode.PARAMETER_INVALID, String.join("；", violations));
+            return values;
+        } catch (IllegalArgumentException invalid) {
+            throw new PlatformException(PlatformCode.PARAMETER_INVALID, invalid.getMessage(), invalid);
         }
     }
 
@@ -404,6 +431,14 @@ class ClientRuleRuntimeInvoker {
         try (var ignored = frame.requestContext.bindFunctions(cached.getPreparedFunctions())) {
             frame.currentRule = cached;
             setRuleContext(cached, childTrace.getTraceId());
+            // 对齐服务端子规则，仅重绑声明类型，父规则已处理继承及显式覆盖的校验项。
+            if (cached.getInputFields() != null && !cached.getInputFields().isEmpty()) {
+                if (!(frame.context instanceof Map<?, ?>))
+                    throw new IllegalArgumentException("子规则的输入声明需要根规则输入契约，请刷新规则");
+                @SuppressWarnings("unchecked")
+                var values = (Map<String, Object>) frame.context;
+                parameterBinder.bindRuleInputsInPlace(cached.getInputFields(), values, null);
+            }
             RuleResult result = engine.execute(engine.prepare(cached.getCompiledScript()), frame.context, frame.traceEnabled, frame.requestContext);
             childTrace.setExpressionTrace(result.getTraces() == null
                     ? Collections.<Object>emptyList() : result.getTraces());

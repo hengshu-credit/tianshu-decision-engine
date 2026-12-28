@@ -146,6 +146,7 @@
       database: ${REDIS_DATABASE:0}
 </code></pre>
 <p>本地模式启动时同步规则及函数。项目客户端按真实 <code>project-code</code> 订阅项目频道和全局广播，<code>project-id</code> 用于函数同步。切换至服务端模式后不下载规则、不订阅推送。分流实验与跨请求执行状态只在服务端模式可用。</p>
+<p>新版服务端随可本地执行的规则下发入参类型和生效的字段校验项。SDK 按声明转换再校验，失败时返回入参校验错误，脚本不会执行。例如整数入参 <code>age</code> 传入字符串“20”，计算 <code>age + 1</code> 得到 21。校验项调整后可调用 <code>client.refreshRule(ruleCode)</code> 立即刷新，或等待下次全量同步。旧服务端未下发契约时沿用旧行为，需同步升级服务端和 SDK。</p>
 <h3>全局规则访问（Ed25519）</h3>
 <p>仅在需要全量同步时使用。通过受控的密钥管理流程生成密钥对，把公钥放入服务端配置，私钥仅注入客户端。JDK 17 中可以调用仓库提供的工具生成密钥对。</p>
 <pre><code class="language-java">var pair = com.hengshucredit.rule.model.security.GlobalAccessSignature.generateKeyPair();
@@ -166,6 +167,7 @@ RULE_GLOBAL_ACCESS_PUBLIC_KEY=&lt;publicKey&gt;
 client.start();
 </code></pre>
 <p>本地全量同步时省略 <code>project-code</code>，SDK 的 <code>/sync/all</code> 和 <code>/sync/functions/all</code> 会同步全部已发布规则与启用函数，并订阅所有规则推送。全量同步不会让本地客户端执行外数或 SFTP 取件，含这些依赖的规则仍需使用服务端执行模式。签名包含 HTTP 方法、原始路径、原始查询串、请求体摘要、时间戳和随机 nonce，服务端会校验时间窗并拒绝 nonce 重放。</p>
+<p>独立运行时在全局模式下首次完整同步规则和函数后才报告就绪。有效的空目录也算同步成功。短暂断网时保留已装载的快照。Java 接入可用 <code>client.getLastSuccessfulSyncMs()</code> 检查最后成功时间，零表示尚未完成。只读同步 GET 在收到响应头前断连时会重新认证并重试一次。执行、恢复与订单提交的 POST 不会因此重放。</p>
 </section>
 <section class="manual-section deployment-section" id="api" data-search="4. 暴露业务接口并处理结果">
 <h2>4. 暴露业务接口并处理结果</h2>
@@ -235,6 +237,7 @@ public class DecisionController {
 </table>
 <p>两个开关独立：关闭追踪但保留上报时，可保留基础执行日志；开启追踪但关闭上报时，可在 Java 服务读取追踪而不从 SDK 上报。服务端执行不重复从客户端上报日志。服务端基础执行日志、鉴权审计、外数日志及计费不受 <code>log-report-enabled</code> 控制；两个开关都关闭不等于平台不留任何日志。</p>
 <p>本地上报默认使用有界 HTTP 异步队列。启用上报且有自定义 <code>ExecutionLogReporter</code> 时使用自定义实现；使用内置 Kafka 通道必须显式配置 <code>log-report-transport: KAFKA</code>，不会因宿主存在 <code>KafkaTemplate</code> 自动切换。Kafka 配置、项目隔离、失败补报与旧版迁移见 <a href="https://github.com/hengshu-credit/tianshu-decision-engine/blob/master/docs/kafka-execution-logs.md">Kafka 执行日志上报</a>。日志上报失败不应改变决策结果。程序化 Builder 支持 <code>.traceEnabled(false).logReportEnabled(false)</code>；即使显式传入 reporter，关闭上报仍然生效。</p>
+<p>服务端按鉴权项目或 Kafka 主题绑定的项目登记本地执行日志，并按核验过的规则定义填写根规则 ID。全局身份调用时使用规则归属项目。可按项目和规则筛选新上报的记录，旧记录中缺失的 ID 不会根据编码回填。</p>
 </section>
 <section class="manual-section deployment-section" id="example" data-search="6. 直接调用 Server API">
 <h2>6. 直接调用 Server API</h2>

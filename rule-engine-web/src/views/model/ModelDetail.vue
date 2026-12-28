@@ -1112,6 +1112,11 @@ export default {
       return this.detailVersion.group === 'REVISION' && this.detailVersion.editable ? this.detailVersion.row : null
     },
     filesDirty() { return this.detailVersion ? this.versionFilesDirty : this.pythonFilesDirty },
+    workspaceFieldsChanged() {
+      // 文件编辑器有独立的“保存并继续”流程，只比较工作区模型字段。
+      return !this.configurationBaseline || JSON.stringify(JSON.parse(this.configurationFingerprint).model)
+        !== JSON.stringify(JSON.parse(this.configurationBaseline).model)
+    },
     versionFieldsChanged() {
       return !!this.detailVersion && this.detailVersion.baseline !== this.modelFingerprint(this.model)
     },
@@ -1393,8 +1398,7 @@ export default {
       }
       const snapshot = parseMetadataResponse(draft.draftSnapshotJson)
       if (snapshot?.modelFormat !== PYTHON_PACKAGE || String(snapshot.id) !== String(modelId)) throw new Error('草稿与当前模型不一致')
-      if (this.pythonConfigDirty || this.pythonConfigBusy || !this.configurationBaseline
-        || JSON.stringify(JSON.parse(this.configurationFingerprint).model) !== JSON.stringify(JSON.parse(this.configurationBaseline).model)) {
+      if (this.pythonConfigDirty || this.pythonConfigBusy || this.workspaceFieldsChanged) {
         throw new Error('本页还有未保存的模型配置，请先核对配置修改')
       }
       return { draft, config: this.parseModelConfig(snapshot.modelConfig) }
@@ -1818,21 +1822,27 @@ export default {
       }
     },
     async publishModelDraft() {
-      if (this.versionLocked || this.modelPublishing || !this.model.id || this.modelSaving) return
-      if (this.detailVersion && (!this.currentModelDraft || this.versionFieldsChanged)) {
+      if (this.versionLocked || this.versionSwitchBusy || !this.model.id) return
+      if (this.model.inputFields?.some(row => row._apiVersionLoading)) { this.$message.warning('请等待外数接口版本加载完成'); return }
+      const changed = () => this.detailVersion ? !this.currentModelDraft || this.versionFieldsChanged
+        : this.pythonConfigDirty || this.workspaceFieldsChanged
+      if (changed()) {
         this.$message.warning('请先保存当前版本的修改再发布')
         return
       }
       if ((this.filesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
+      const shown = this.currentModelDraft
       this.modelPublishing = true
       try {
-        const response = this.detailVersion ? { data: this.currentModelDraft } : await api.publishModel(this.model.id, '提交模型发布审批')
+        const response = this.detailVersion ? { data: shown } : await api.publishModel(this.model.id, '提交模型发布审批', shown)
         const draft = response?.data
         if (draft?.id && draft.status === 'EDITING') {
           const selectable = canChoosePublishTarget(draft, this.detailVersion)
           const choice = selectable ? await this.$refs.versionSelect.choosePublish(draft) : {}
           if (!choice) return
-          if (this.detailVersion && (this.versionFieldsChanged || draft !== this.currentModelDraft)) throw new Error('草稿已变化，请保存后重新发布')
+          if (changed() || this.filesDirty || shown !== this.currentModelDraft || !draft.snapshotDigest) {
+            throw new Error('草稿已变化，请保存后重新发布')
+          }
           await submitGovernanceRequest(draft.id, choice.comment || '提交模型发布审批', draft.snapshotDigest, choice.options)
           this.$message.success('模型已提交发布审批')
           if (this.detailVersion) {

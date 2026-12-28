@@ -1,5 +1,6 @@
 import { approveEscalation } from '@deepseek-ai/dsh-sandbox'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { request } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import z from '@deepseek-ai/schemastery'
 import { engineName, mountConnector } from './connector.js'
@@ -9,10 +10,34 @@ export const Config = z.object({ engineEnabled: z.boolean().default(true).volati
 const bridgeUrl = String(process.env.TIANSHU_AI_NATIVE_SFTP_URL || '').replace(/\/+$/u, '')
 const engineBridgeUrl = String(process.env.TIANSHU_AI_NATIVE_ENGINE_URL || bridgeUrl.replace(/\/native-sftp$/u, '/native-engine')).replace(/\/+$/u, '')
 const bridgeToken = String(process.env.TIANSHU_AI_NATIVE_SFTP_TOKEN || '')
+const actionTimeout = 1_800_000
+
+// 大文件回执可能长时间没有响应头。让本机 HTTP 请求沿用本轮总时限和取消信号，
+// 不受 fetch 的默认响应头等待上限影响，也不得在断线后重新派发写操作。
+function waitForReceipt(url, { headers, body, signal }) {
+  const deadline = AbortSignal.timeout(actionTimeout)
+  return new Promise((resolve, reject) => {
+    const req = request(url, {
+      method: 'POST', headers, signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    }, res => {
+      const chunks = []
+      res.on('data', chunk => chunks.push(chunk))
+      res.on('error', reject)
+      res.on('end', () => resolve({
+        status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300,
+        json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')),
+      }))
+    })
+    req.on('error', reject)
+    req.end(body)
+  })
+}
 
 async function bridge(operation, payload, signal, endpoint = bridgeUrl) {
   if (!endpoint || !bridgeToken) throw Error('天枢桥接未就绪')
-  const response = await fetch(`${endpoint}/${operation}`, {
+  const send = operation === 'execute' && ['prepare_import', 'prepare_model_upload'].includes(payload.tool)
+    ? waitForReceipt : fetch
+  const response = await send(`${endpoint}/${operation}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-tianshu-ai-bridge-token': bridgeToken },
     body: JSON.stringify(payload),
@@ -195,7 +220,7 @@ function engineTool(ctx) {
   return defineTool({
     name: 'tianshu_engine',
     host: 'independent',
-    timeoutMs: 1_800_000,
+    timeoutMs: actionTimeout,
     description: [
       '天枢查询可直接调用，无需先查目录。入口、用法、演示用 inspect_navigation{keyword:具体任务或路径,projectId?}，如“单笔测试”。按返回的用途、原因、步骤和演示主题回答。需深入时用 skill_guide{skill:返回的技能编号}。',
       '找对象用 inspect_resources{resourceType:PROJECT/RULE等,projectId?,keyword或code}。核对范围、大小写、分页和重名，不能默认选第一条。依赖查 resource_lineage{nodeType,nodeId}，规则修订查 inspect_revisions{ruleId}。流水查 execution_find{projectId,traceId}，再用同条记录的 execution_trace{id,createTime} 核对原因。',

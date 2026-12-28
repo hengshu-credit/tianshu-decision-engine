@@ -1974,7 +1974,7 @@ function syncDelivery() {
     (isolated && local('python') ? '完全断网时 UV_OFFLINE=1，只使用本地材料，不查询内网源。' : '新环境用内网源或预先登记的 Wheel。') + '按 docs/python-model-packages.md 验证恢复。')
   if (local('gpu')) extras.push('本机安装匹配驱动及 NVIDIA Container Toolkit。核对容器设备可见性，用目标 GPU 环境做实际推理。')
   if (local('esCA')) extras.push('把可信 PEM 文件上传到宿主机绝对路径 KIBANA_ES_CA_FILE。使用 Temurin 证书入口导入 JVM，并核对 HTTPS 主机名。')
-  if (local('ai')) extras.push('按 docs/offline-ai.md 准备含 Node.js 和同版依赖的预制镜像、内网模型和受控的 ai-config/ai.json，现场注入模型密钥。默认单副本，多副本先配置同实例会话亲和。核对 /dsh-native/、个人 SFTP 与 Office 预览。')
+  if (local('ai')) extras.push('按 docs/offline-ai.md 准备含 Node.js 和同版依赖的预制镜像、内网模型和受控的 ai-config/ai.json，现场注入模型密钥。默认单副本，多副本须同步更新同版 Web 网关并验证会话亲和。核对 /dsh-native/、个人 SFTP 与 Office 预览。')
   if (local('collector')) extras.push('另备宿主机 Python 3.10+ 和 Docker CLI，使用有权读取目标日志的专用系统身份。只在受控网关后信任请求 ID。采集器单独常驻。')
   byId('extras').replaceChildren(...extras.map(message => {
     const item = document.createElement('li')

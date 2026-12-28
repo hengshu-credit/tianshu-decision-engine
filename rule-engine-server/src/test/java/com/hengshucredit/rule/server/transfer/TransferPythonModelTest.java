@@ -5,6 +5,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.hengshucredit.rule.model.entity.RuleModel;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
+import com.hengshucredit.rule.server.config.JacksonConfig;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.service.PythonRuntimeFixture;
 import com.hengshucredit.rule.server.service.RuleModelService;
@@ -15,6 +16,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -286,6 +288,55 @@ public class TransferPythonModelTest {
             var pending = JSON.parseObject((String) cfg.get("modelConfig"));
             assertEquals(id, JSON.parseObject(pending.getString("pendingControlsJson")).getString("environmentVersionId"));
         }
+    }
+
+    @Test public void reviewedEnvironmentSurvivesJacksonMemberSelectionAndApprovalReplay() throws Exception {
+        var builder = Jackson2ObjectMapperBuilder.json();
+        new JacksonConfig().localDateTimeCustomizer().customize(builder);
+        var json = builder.build();
+        var first = version("1", 73L, "c", "numpy==1.26.4");
+        var second = version("2", 73L, "2", "numpy==1.26.4");
+        register(first, "ACTIVE");
+        register(second, "ACTIVE");
+        String id = second.get("id").toString();
+        try (var runtime = new PythonRuntimeFixture(files.getRoot().toPath())) {
+            runtime.catalogRows = List.of(first, second);
+            var transfer = new TransferPythonModel(modelPermissions, runtime.client, registry);
+            for (String operation : List.of("PREVIEW", "SET_PREVIEW", "PLAN_SUBMIT", "SET_PLAN_SUBMIT")) {
+                String member = operation.startsWith("SET_") ? "B" : "";
+                String body = """
+                        {"operation":"%s","options":{"targetProjectId":73,"decisions":{"rows":[
+                          {"member":"%s","key":"MODEL:12","action":"CREATE","delivery":"DRAFT","pythonEnvironmentVersionId":"%s"}
+                        ]}}}
+                        """.formatted(operation, member, id);
+                var options = json.readValue(body, TransferTaskService.Request.class).options();
+                var restored = json.convertValue(CanonicalJson.readMap(CanonicalJson.write(options)), TransferImportOptions.class);
+                var decision = restored.reviewedMember(member, restored.decisions()).decision("MODEL:12");
+                assertEquals(id, decision.pythonEnvironmentVersionId());
+                var config = model(TransferPythonModel.definition(first));
+                var row = new LinkedHashMap<String, Object>();
+                transfer.review(config, 73L, new LinkedHashMap<>(), row, decision);
+                assertEquals(id, row.get("pythonEnvironmentVersionId"));
+                assertEquals(id, ((Map<?,?>)row.get("pythonEnvironment")).get("availableVersion"));
+                transfer.stage(config, 73L, "f".repeat(64), decision.pythonEnvironmentVersionId());
+                var pending = JSON.parseObject((String) config.get("modelConfig"));
+                assertEquals(id, JSON.parseObject(pending.getString("pendingControlsJson")).getString("environmentVersionId"));
+                assertThrows(com.fasterxml.jackson.core.JsonProcessingException.class, () ->
+                        json.readValue(body.replace(id, "bad"), TransferTaskService.Request.class));
+            }
+        }
+    }
+
+    @Test public void exportSizeDoesNotGrowWithInterpreterOrWheelBytes() {
+        var manifest = version("b", 7L, "c", "demo==1.2.3", "tianshu-model==1.0");
+        var portable = TransferPythonController.portable(manifest);
+        manifest.put("runtime", Map.of("interpreter", "x".repeat(1_000_000)));
+        manifest.put("wheels", List.of(Map.of("content", "y".repeat(1_000_000))));
+        manifest.put("sourceSettings", Map.of("token", "source-only"));
+        assertEquals(portable, TransferPythonController.portable(manifest));
+        assertEquals(Set.of("name","pythonVersion","profile","requirements","dependencies","id","envDigest",
+                "baseProfileDigest","format","checksum"), portable.keySet());
+        assertTrue(CanonicalJson.writeBytes(portable).length < 1024);
     }
 
     @Test public void invalidPinsAreNotLegacyAndOnlyDigestOnlyRecipesUseStrictMatching() throws Exception {

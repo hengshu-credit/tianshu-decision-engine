@@ -3,7 +3,7 @@ import importlib.util
 import io
 import json
 import os
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from pathlib import Path
 import subprocess
@@ -190,6 +190,18 @@ class SingleServiceTest(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, '', '')
             deployment.preflight_connections(plan, self.root)
 
+    def test_recovered_replica_reports_oom_without_misclassifying_current_health(self):
+        plan = {'config': {'services': {'elasticsearch': {}}}, 'args': ['docker', 'compose']}
+        state = {'Running': True, 'OOMKilled': True, 'Health': {'Status': 'healthy'}}
+        with patch.object(deployment, '_compose_service_ids', return_value=['a' * 12]), \
+                patch.object(deployment, '_inspect_json', side_effect=[state, []]), \
+                patch.object(deployment, 'REPORT') as report, redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(deployment.inspect_started_service(plan, self.root, 'elasticsearch', audit=True), [])
+            self.assertIn('elasticsearch', output.getvalue())
+            self.assertIn('内存不足', output.getvalue())
+            self.assertEqual('OOMKilled', report.component.call_args.args[0])
+            report.replica.assert_called_once_with('通过')
+
     def test_runtime_check_rejects_container_environment_drift(self):
         plan = {'project': 'site', 'services': ['server'], 'counts': {'server': 1},
                 'args': ['docker', 'compose'],
@@ -333,7 +345,6 @@ class SingleServiceTest(unittest.TestCase):
 
     def test_start_error_reports_safe_cause_without_echoing_credentials(self):
         logs = 'Caused by: RedisConnectionFailureException private-example-password'
-        from contextlib import redirect_stderr
         with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, logs, '')), \
                 redirect_stderr(io.StringIO()) as output:
             deployment.report_start_failure({'args': ['docker', 'compose']}, self.root, 'server', 'timestamp')
@@ -1066,7 +1077,6 @@ class DeployTest(unittest.TestCase):
         self.assertIn('original-client', [c for c in self.commands if 'up' in c][-1])
 
     def test_rollback_continues_after_probe_failure_and_keeps_original_error(self):
-        from contextlib import redirect_stderr
         legacy = self.make_nested_legacy()
         self.fail_new_config = True
         def verify(plan, target, service):
@@ -1269,6 +1279,37 @@ class DeployTest(unittest.TestCase):
         deployment.verify_release(self.release)
         self.write(self.release / 'docker/runtime/runtime.jar', 'broken')
         self.assertRaises(deployment.DeployError, deployment.verify_release, self.release)
+
+    def test_rolling_web_keeps_one_previous_asset_set_and_rolls_back_its_index(self):
+        dist = self.target / 'docker/runtime/dist'
+        new = self.release / 'docker/runtime/dist'
+        assets = dist / 'assets'
+        self.write(assets / 'index-AAAAAAAA.js', 'old')
+        self.write(assets / 'map-0123456789abcdef.json', 'shared')
+        self.write(assets / 'settings.json', 'obsolete')
+        self.write(new / 'assets/map-0123456789abcdef.json', 'shared')
+        self.write(new / 'assets/index-BBBBBBBB.js', 'second')
+        for _ in range(2):
+            self.deploy()
+            self.assertEqual((assets / 'index-AAAAAAAA.js').read_text(), 'old')
+            self.assertEqual((assets / 'index-BBBBBBBB.js').read_text(), 'second')
+            self.assertFalse((assets / 'settings.json').exists())
+            self.assertFalse((dist / 'obsolete.js').exists())
+        index = dist.parent / '.web-retained-assets.json'
+        self.assertEqual(json.loads(index.read_text()), ['index-AAAAAAAA.js'])
+        (new / 'assets/index-BBBBBBBB.js').unlink()
+        self.write(new / 'assets/index-CCCCCCCC.js', 'third')
+        self.fail_start = True
+        self.assertRaises(deployment.DeployError, self.deploy)
+        self.assertEqual(json.loads(index.read_text()), ['index-AAAAAAAA.js'])
+        self.assertTrue((assets / 'index-AAAAAAAA.js').is_file())
+        self.assertFalse((assets / 'index-CCCCCCCC.js').exists())
+        self.fail_start = False
+        self.deploy()
+        self.assertEqual(json.loads(index.read_text()), ['index-BBBBBBBB.js'])
+        self.assertEqual({p.name for p in assets.iterdir()},
+                         {'index-BBBBBBBB.js', 'index-CCCCCCCC.js', 'map-0123456789abcdef.json'})
+        self.assertFalse((new / 'assets/index-BBBBBBBB.js').exists())
 
     def test_update_preserves_projects_replicas_env_infrastructure_and_backup(self):
         self.deploy()

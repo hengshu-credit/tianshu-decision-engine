@@ -54,6 +54,10 @@ public class RuleEngineClient {
     private final Object lifecycleLock = new Object();
     private LifecycleState lifecycleState = LifecycleState.STOPPED;
     private ScheduledExecutorService scheduler;
+    private volatile long lastSuccessfulSyncMs;
+
+    /** 最近一次完整装载规则与函数目录的时间戳，零表示尚未完成首次同步。 */
+    public long getLastSuccessfulSyncMs() { return lastSuccessfulSyncMs; }
     private volatile com.hengshucredit.rule.model.ExternalCodeMapping codeMapping = com.hengshucredit.rule.model.ExternalCodeMapping.DEFAULT;
     /** {@return 本地最近生效的对外结果码映射，首次同步前使用平台默认值} */
     public com.hengshucredit.rule.model.ExternalCodeMapping getCodeMapping() { return codeMapping; }
@@ -136,6 +140,7 @@ public class RuleEngineClient {
             try {
                 if (!config.isServerSideExecution()) {
                     // 本地执行模式才下载规则、函数并订阅 Redis。
+                    lastSuccessfulSyncMs = 0;
                     fullSync();
                     redisSubscriber.setFunctionRegistrar(functionRegistrar);
                     redisSubscriber.start();
@@ -144,6 +149,9 @@ public class RuleEngineClient {
                         t.setDaemon(true);
                         return t;
                     });
+                    if (lastSuccessfulSyncMs == 0 && config.getHeartbeatIntervalMs() > 5000) {
+                        scheduleInitialRetry(scheduler);
+                    }
                     scheduler.scheduleAtFixedRate(this::syncOnHeartbeat,
                             config.getHeartbeatIntervalMs(), config.getHeartbeatIntervalMs(), TimeUnit.MILLISECONDS);
                 }
@@ -313,10 +321,11 @@ public class RuleEngineClient {
         ensureLocalPureRule(cached);
 
         String originalInputJson = config.isLogReportEnabled() ? toJsonSafely(params) : null;
-        runtimeRuleInvoker.enter(cached, params, collectTrace);
+        Object bound = runtimeRuleInvoker.bindRootInputs(cached, params);
+        runtimeRuleInvoker.enter(cached, bound, collectTrace);
         RuleResult result = new RuleResult();
         try {
-            result = engine.execute(cached.getPreparedScript(), params, collectTrace,
+            result = engine.execute(cached.getPreparedScript(), bound, collectTrace,
                     runtimeRuleInvoker.requestContext());
         } catch (RuleTerminationSignal e) {
             result.setSuccess(true);
@@ -541,34 +550,32 @@ public class RuleEngineClient {
      *
      * @throws ProjectClientAuthenticationException 上游拒绝本次同步身份
      */
-    private void syncFunctions() {
-        if (config.getProjectId() <= 0 && (config.getProjectCode() == null || config.getProjectCode().isBlank())) {
-            try {
-                List<JSONObject> functions = httpSyncClient.fetchFunctionsAll();
-                if (functions != null) {
-                    functionRegistrar.replaceRemoteSnapshot(functions);
-                    log.info("Global function sync completed, {} functions registered", functions.size());
-                }
-            } catch (ProjectClientAuthenticationException e) {
-                throw e;
-            } catch (Exception e) {
-                log.warn("Global function sync failed: {}", e.getMessage());
-            }
-            return;
-        }
-        if (config.getProjectId() <= 0) return;
+    private boolean syncFunctions() {
+        boolean global = config.getProjectId() <= 0
+                && (config.getProjectCode() == null || config.getProjectCode().isBlank());
+        if (!global && config.getProjectId() <= 0) return true;
         try {
-            List<JSONObject> functions = httpSyncClient.fetchFunctions(config.getProjectId());
-            if (functions == null) {
-                return;
-            }
+            List<JSONObject> functions = global ? httpSyncClient.fetchFunctionsAll()
+                    : httpSyncClient.fetchFunctions(config.getProjectId());
+            if (functions == null) return false;
             functionRegistrar.replaceRemoteSnapshot(functions);
             log.info("Function sync completed, {} functions registered", functions.size());
+            return true;
         } catch (ProjectClientAuthenticationException e) {
             throw e;
         } catch (Exception e) {
             log.warn("Function sync failed: {}", e.getMessage());
+            return false;
         }
+    }
+
+    /** 首次未就绪时缩短等待，不在完整同步后新增常驻轮询任务。 */
+    private void scheduleInitialRetry(ScheduledExecutorService current) {
+        current.schedule(() -> {
+            if (lastSuccessfulSyncMs != 0 || current.isShutdown()) return;
+            syncOnHeartbeat();
+            if (lastSuccessfulSyncMs == 0 && !current.isShutdown()) scheduleInitialRetry(current);
+        }, 5, TimeUnit.SECONDS);
     }
 
     /**
@@ -587,7 +594,7 @@ public class RuleEngineClient {
      * 只有接受了规则快照才拉取新的结果码映射。
      */
     private synchronized void fullSync() {
-        syncFunctions();
+        boolean functionsLoaded = syncFunctions();
         try {
             long start = l1Cache.revision();
             List<CachedRule> rules = httpSyncClient.fetchAll();
@@ -596,6 +603,8 @@ public class RuleEngineClient {
                 log.warn("规则全量请求期间的变更超过缓存记录范围，保留当前缓存并等待下一次同步");
                 return;
             }
+            // 空目录是有效快照，不以缓存条数推断同步是否成功。短暂断网时沿用最后一次成功状态。
+            if (functionsLoaded) lastSuccessfulSyncMs = System.currentTimeMillis();
             try { codeMapping = httpSyncClient.fetchCodeMapping(); }
             catch (RuntimeException error) { log.warn("结果码映射同步失败，保留上一生效版本: {}", error.getMessage()); }
             log.debug("Full sync completed, {} rules", rules.size());

@@ -900,18 +900,7 @@ public class OfflineResourceTransferService {
                 if (!reusable) {
                     try {
                         var owner = destinationProject(resource, options, preserveSourceScope, included);
-                        var definition = pythonModels.inspect(resource.configuration(), owner);
-                        if (!definition.isEmpty()) row.put("pythonEnvironment", definition);
-                        String activeKey;
-                        try {
-                            activeKey = pythonModels.targetEnvironment(resource.configuration(), owner);
-                        } catch (IllegalArgumentException missing) {
-                            pythonModels.detect(definition, owner, pythonCatalogs, null);
-                            throw missing;
-                        }
-                        pythonModels.detect(definition, owner, pythonCatalogs, activeKey);
-                        if (!definition.isEmpty() && !Boolean.TRUE.equals(definition.get("active")))
-                            throw new IllegalArgumentException("已登记的 Python 环境在运行端不可用，请按清单补齐");
+                        pythonModels.review(resource.configuration(), owner, pythonCatalogs, row, decision);
                         row.put("environmentChecks", List.of(TransferEnvironmentReview.row("Python 环境", "BOUND", message)));
                     } catch (IllegalArgumentException | IllegalStateException | com.hengshucredit.rule.server.security.ConsoleAccessDeniedException error) {
                         row.put("environmentChecks", List.of(TransferEnvironmentReview.row("Python 环境", "MISSING", error.getMessage())));

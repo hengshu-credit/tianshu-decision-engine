@@ -222,6 +222,41 @@ test('表达式行直接配置，删除融入各行，缩进块和列表底部�
   assertClean()
 })
 
+test('全屏表达式按整对象 ID 选择业务版本并保留类型回填规则', async ({ page }) => {
+  const data = createDesignerApiData()
+  const version = { versionId: '81', versionOwnerId: '10', versionSource: 'BUSINESS_VERSION', displayVersion: 2, version: 4 }
+  data.set('/api/rule/dataobject/picker-versions/10', [version])
+  data.set('/api/rule/dataobject/picker-version/81', ({ url }) => {
+    expect(url.searchParams.get('refType')).toBe('DATA_OBJECT_ROOT')
+    expect(url.searchParams.get('refId')).toBe('10')
+    expect(url.searchParams.get('versionSource')).toBe('BUSINESS_VERSION')
+    return { ...version, refType: 'DATA_OBJECT_ROOT', refId: '10', code: 'OldRequest', label: '历史税务请求', valueType: 'OBJECT' }
+  })
+  let operand
+  data.set('POST /api/rule/expression/compile', ({ request }) => {
+    operand = request.postDataJSON().operand
+    return { success: true, compiledScript: 'OldRequest' }
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData: data })
+  await page.goto('http://tianshu.local/index.html#/designer/table/101')
+  await page.getByRole('button', { name: '添加行', exact: true }).click()
+  await openExpressionFromPicker(page)
+  await page.locator('.fp-panel:visible').getByRole('button', { name: '展开页面', exact: true }).click()
+  const editor = page.locator('.expression-editor-page:visible')
+  await editor.getByRole('button', { name: /^数据对象/ }).click()
+  await editor.locator('.palette-reference-group').filter({ hasText: 'TaxRequest' }).click()
+  const root = editor.locator('.palette-reference-child-row').filter({ has: page.getByText('TaxRequest', { exact: true }) })
+  await root.locator('.fp-version-select .el-select__wrapper').click()
+  await page.getByRole('option', { name: 'v2', exact: true }).click()
+  await editor.locator('.palette-reference-child').filter({ hasText: '历史税务请求' }).click()
+  await editor.getByRole('button', { name: '应用到规则' }).click()
+  await expect(page).toHaveURL(/#\/designer\/table\/101$/)
+  expect(operand).toMatchObject({ refType: 'DATA_OBJECT_ROOT', versionMode: 'FIXED', versionId: '81',
+    versionSource: 'BUSINESS_VERSION', versionOwnerId: '10', code: 'OldRequest', valueType: 'OBJECT' })
+  expect(String(operand.refId)).toBe('10')
+  assertClean()
+})
+
 test('表达式画布支持删除空项、修改运算符及连续键盘缩进反缩进', async ({ page }) => {
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(error.message))

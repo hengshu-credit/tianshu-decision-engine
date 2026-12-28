@@ -199,6 +199,12 @@ def inspect_started_service(plan, target, service, *, audit=False):
         if REPORT:
             REPORT.checking(identifier)
         state = _inspect_json(identifier, '{{json .State}}', target)
+        if state.get('OOMKilled') is True:
+            # Docker 可能在自动重启后保留 OOM 标志。当前可用性仍单独按存活、健康和组件探测判断。
+            warning = '曾因内存不足退出，请核对宿主机内存事件、容器限额和同期负载'
+            print(f'内存预警：{service} 副本 {identifier[:12]} {warning}。', file=sys.stderr)
+            if REPORT:
+                REPORT.component('OOMKilled', warning)
         if not state.get('Running'):
             raise DeployError(f'服务 {service} 的容器未运行：{identifier}')
         health = state.get('Health') or {}
@@ -1819,6 +1825,33 @@ def artifact_sources(release, target, plans):
     return sources
 
 
+WEB_ASSET = re.compile(r'.+-(?:[A-Za-z0-9_-]{8}|[a-f0-9]{16})\.(?:m?js|css|json|png|svg|webp|woff2?|ttf|wasm)')
+
+
+def web_asset_plan(current, source):
+    """只保留上一版带内容摘要的静态文件，重复部署同版不提前清掉旧页的懒加载资源。"""
+    def files(dist):
+        assets = dist / 'assets'
+        if not assets.is_dir():
+            return set()
+        return {entry.name for entry in assets.iterdir() if entry.is_file() and WEB_ASSET.fullmatch(entry.name)}
+
+    index = current.parent / '.web-retained-assets.json'
+    if index.is_symlink():
+        raise DeployError('前端资源保留清单不能是符号链接')
+    retained = set()
+    if index.is_file():
+        values = json.loads(index.read_text(encoding='utf-8'))
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            raise DeployError('前端资源保留清单格式无效')
+        retained = set(values)
+    existing, incoming = files(current), files(source)
+    # 从实际目录取名，清单只作筛选，不用其中的文本拼接路径。
+    previous = existing - retained
+    keep = existing - incoming if previous == incoming else previous - incoming
+    return index, sorted(keep)
+
+
 def prepare_artifacts(release, target, plans, backup, cleanup):
     sources = artifact_sources(release, target, plans)
     versioned = (target / LAYOUT_FILE).is_file()
@@ -1828,6 +1861,12 @@ def prepare_artifacts(release, target, plans, backup, cleanup):
         copies.append((backup, tree_size(current)))
     else:
         copies.extend((backup, tree_size(dest)) for dest in sources if dest.exists())
+    web = {}
+    for dest, source in sources.items():
+        if source.name == 'dist' and dest.exists():
+            index, keep = web_asset_plan(dest, source)
+            web[dest] = (index, keep)
+            copies.append((dest.parent, sum((dest / 'assets' / name).stat().st_size for name in keep)))
     es_data = target / 'docker/rule-engine-elasticsearch/data'
     if es_data.is_dir():
         copies.append((es_data, 0))
@@ -1843,6 +1882,18 @@ def prepare_artifacts(release, target, plans, backup, cleanup):
         copy(source, stage / 'new')
         if destination.exists() and not versioned:
             copy(destination, backup / (str(len(artifacts)) + '-' + source.name))
+        if destination in web:
+            index, keep = web[destination]
+            if keep:
+                assets = stage / 'new/assets'
+                assets.mkdir(exist_ok=True)
+                for name in keep:
+                    shutil.copy2(destination / 'assets' / name, assets / name)
+            # 清单放在静态站点之外，与 dist 使用同一套替换和失败回退流程。
+            if keep or index.exists():
+                marker = preflight_directory(destination.parent, '.web-index-update-', cleanup)
+                (marker / 'new').write_text(json.dumps(keep), encoding='utf-8')
+                artifacts.append({'destination': index, 'stage': marker, 'installed': False})
     return artifacts
 
 

@@ -36,7 +36,7 @@
     </template>
     <p v-else-if="selection.id && !selected" role="alert">所选版本未发布或已不可用，请重新预检或选择其他版本。</p>
     <template v-else-if="!selection.id && canBuild">
-      <p>使用目标受管包源和本地凭据构建，审批发布后才能复用。同名同内容可能复用原版本，如需独立环境请填写新名称。</p>
+      <p>在目标端按 Python {{ definition.pythonVersion }} 和全部锁定版本重建，校验通过后提交发布审批。断网时请提前登记所需 Wheel。填写新名称可创建独立版本。</p>
       <div class="actions">
         <el-input :model-value="selection.name" :disabled="disabled" maxlength="100" aria-label="新环境名称" placeholder="新环境名称"
           @update:model-value="selection = { ...selection, name: $event }" />
@@ -120,7 +120,7 @@ async function build() {
   const name = selection.value.name.trim()
   if (!name || !env.runtimeEnabled || env.baseCompatible === false) return
   try {
-    await ElMessageBox.confirm('将在' + destination.value + '构建“' + name + '”，需要从目标受管包源获取依赖。请先核对来源和清单。', '补齐 Python 依赖', { confirmButtonText: '开始构建' })
+    await ElMessageBox.confirm(`将在${destination.value}构建“${name}”，使用 Python ${env.pythonVersion} 和 ${env.dependencies.length} 项锁定依赖。目标端缺少指定版本时构建会失败。`, '补齐 Python 依赖', { confirmButtonText: '开始构建' })
   } catch { return }
   if (disposed || disabled.value || selection.value.id || env !== props.definition || !canBuild.value) return
   building.value = true

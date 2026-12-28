@@ -1,6 +1,8 @@
 package com.hengshucredit.rule.server.service.python;
 
 import com.alibaba.fastjson.JSONArray;
+import com.hengshucredit.rule.server.config.JacksonConfig;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.service.PythonRuntimeFixture;
 import com.hengshucredit.rule.server.service.RuleModelService;
@@ -30,6 +32,41 @@ public class PythonDependencyChangeTest {
     private final PythonEnvironmentRegistry registry = new PythonEnvironmentRegistry(null, access, "") {
         @Override public JSONArray observe(Long owner, JSONArray rows, boolean candidates) { return rows; }
     };
+
+    @Test public void migrationPinsSurviveHttpBindingAndGrpcAndOldWorkersCannotSilentlyIgnoreThem() throws Exception {
+        var builder = Jackson2ObjectMapperBuilder.json();
+        new JacksonConfig().localDateTimeCustomizer().customize(builder);
+        var mapper = builder.build();
+        var request = mapper.readValue("""
+                {"name":"新节点","projectId":"17","profile":"cpu","requirements":["demo>=1"],
+                 "pythonVersion":"3.12.12","lockedDependencies":["demo==1.5","dep==2.0+cpu","tianshu-model==1.0"]}
+                """, PythonEnvironmentController.Build.class);
+        try (var fixture = new PythonRuntimeFixture(folder.getRoot().toPath())) {
+            var controller = new PythonEnvironmentController(fixture.client, access, models, registry);
+            assertEquals("build1", controller.build(request).getData().getString("jobId"));
+            var actual = fixture.environmentBuild;
+            assertEquals("17", actual.getProjectId());
+            assertEquals("3.12.12", actual.getPythonVersion());
+            assertEquals(List.of("demo>=1"), actual.getRequirementsList());
+            assertEquals(List.of("demo==1.5","dep==2.0+cpu","tianshu-model==1.0"), actual.getLockedDependenciesList());
+            assertEquals(List.of("management", "model:upload/17"), checks);
+            fixture.ignoreLock = true;
+            assertThrows(IllegalStateException.class, () -> controller.build(request));
+            controller.build(new PythonEnvironmentController.Build("普通",17L,List.of("demo"),"cpu"));
+            assertEquals("", fixture.environmentBuild.getPythonVersion());
+            assertEquals(0, fixture.environmentBuild.getLockedDependenciesCount());
+            fixture.environmentBuild = null;
+            for (String invalid : List.of("demo>=1", "demo==1.*", "demo @ https://invalid.example/a.whl", "Demo==2")) {
+                var wrong = new PythonEnvironmentController.Build("错误",17L,List.of(),"cpu","3.12.12",List.of("demo==1",invalid));
+                assertThrows(IllegalArgumentException.class, () -> controller.build(wrong));
+            }
+            assertThrows(IllegalArgumentException.class, () -> controller.build(
+                    new PythonEnvironmentController.Build("无清单",17L,List.of(),"cpu","3.12.12",null)));
+            assertThrows(IllegalArgumentException.class, () -> controller.build(
+                    new PythonEnvironmentController.Build("无版本",17L,List.of(),"cpu",null,List.of("demo==1"))));
+            assertNull(fixture.environmentBuild);
+        }
+    }
 
     @Test public void checksSourceOwnershipAndPermissionsBeforeSubmittingSinglePackage() throws Exception {
         try (var fixture = new PythonRuntimeFixture(folder.getRoot().toPath())) {

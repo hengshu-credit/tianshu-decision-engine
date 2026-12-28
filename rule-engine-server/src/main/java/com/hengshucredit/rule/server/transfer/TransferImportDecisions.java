@@ -57,6 +57,8 @@ public record TransferImportDecisions(
      * @param resourceBindings 外部资源到目标主键的绑定
      * @param fieldBindings 外部字段到目标字段的绑定
      * @param versionBindings 明确核对过的固定版本绑定
+     * @param protectedEnvironment 已封装的目标连接配置
+     * @param pythonEnvironmentVersionId 在目标项目或全局目录选定的已发布 Python 环境
      */
     public record Row(
             String member,
@@ -73,7 +75,16 @@ public record TransferImportDecisions(
             Map<String, Long> resourceBindings,
             Map<String, Long> fieldBindings,
             Map<String, TransferVersionBinding> versionBindings,
-            String protectedEnvironment) {
+            String protectedEnvironment,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            String pythonEnvironmentVersionId) {
+        public Row(String member, String key, Long targetId, String targetCode, String targetName,
+                   Integer targetVersion, boolean latest, String action, String delivery, Long expectedTargetSnapshot,
+                   String expectedTargetDigest, Map<String,Long> resourceBindings, Map<String,Long> fieldBindings,
+                   Map<String,TransferVersionBinding> versionBindings, String protectedEnvironment) {
+            this(member,key,targetId,targetCode,targetName,targetVersion,latest,action,delivery,expectedTargetSnapshot,
+                    expectedTargetDigest,resourceBindings,fieldBindings,versionBindings,protectedEnvironment,null);
+        }
         public Row(String member, String key, Long targetId, String targetCode, String targetName,
                    Integer targetVersion, boolean latest, String action, String delivery, Long expectedTargetSnapshot,
                    String expectedTargetDigest, Map<String,Long> resourceBindings, Map<String,Long> fieldBindings,
@@ -98,9 +109,14 @@ public record TransferImportDecisions(
          * @param resourceBindings 外部资源到目标主键的显式绑定
          * @param fieldBindings 外部字段引用到目标字段主键的绑定
          * @param versionBindings 固定版本向目标快照或绑定的显式映射
+         * @param protectedEnvironment 已封装的目标连接配置
+         * @param pythonEnvironmentVersionId 目标端环境版本标识，兼容旧请求时为空
          */
         public Row {
-            TransferKey.parse(key);
+            var resource = TransferKey.parse(key);
+            if (pythonEnvironmentVersionId != null && (resource.type() != TransferResourceType.MODEL
+                    || "REUSE".equals(action) || !pythonEnvironmentVersionId.matches("[a-f0-9]{64}")))
+                throw new IllegalArgumentException("Python 环境版本绑定无效：" + key);
             member = member == null ? "" : member;
             if (!Set.of("NEW_VERSION", "CREATE", "REUSE", "OVERWRITE", "OVERWRITE_FIXED")
                     .contains(String.valueOf(action)))

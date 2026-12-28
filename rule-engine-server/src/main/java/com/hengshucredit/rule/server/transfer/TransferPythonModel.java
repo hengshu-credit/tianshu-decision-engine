@@ -6,6 +6,7 @@ import com.hengshucredit.rule.model.entity.RuleModel;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.model.ModelFileFormat;
 import com.hengshucredit.rule.server.service.RuleModelService;
+import com.hengshucredit.rule.server.service.python.PythonEnvironmentLock;
 import com.hengshucredit.rule.server.service.python.PythonEnvironmentRegistry;
 import com.hengshucredit.rule.server.service.python.PythonRuntimeClient;
 import org.springframework.stereotype.Component;
@@ -15,7 +16,6 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -92,30 +92,26 @@ final class TransferPythonModel {
      */
     static Map<String, Object> definition(Map<?, ?> manifest) {
         var result = new LinkedHashMap<String, Object>();
-        for (String field : List.of("name", "pythonVersion", "profile")) {
+        for (String field : List.of("name", "profile")) {
             if (!(manifest.get(field) instanceof String value) || value.isBlank() || value.length() > 100
                     || value.contains("://") || value.chars().anyMatch(Character::isISOControl)
-                    || field.equals("pythonVersion") && !value.matches("[0-9]+\\.[0-9]+\\.[0-9]+")
                     || field.equals("profile") && !value.matches("[A-Za-z0-9._+-]+"))
                 throw new IllegalArgumentException("Python 环境定义无效：" + field);
             result.put(field, value);
         }
-        for (String field : List.of("requirements", "dependencies")) {
-            if (!(manifest.get(field) instanceof List<?> values) || values.size() > (field.equals("requirements") ? 200 : 4096)
-                    || field.equals("dependencies") && values.isEmpty())
-                throw new IllegalArgumentException("Python 依赖清单无效");
-            var names = new HashSet<String>();
-            for (Object entry : values) {
-                if (!(entry instanceof String value) || value.length() > 512 || !value.matches("[A-Za-z0-9][^@:/\\\\\\r\\n]*")
-                        || value.chars().anyMatch(Character::isISOControl)
-                        || field.equals("dependencies") && !value.matches("[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?==[0-9][A-Za-z0-9.!_+-]*"))
-                    throw new IllegalArgumentException("Python 依赖只能引用受管包名和版本");
-                if (field.equals("dependencies") && !names.add(value.substring(0, value.indexOf("=="))
-                        .toLowerCase(Locale.ROOT).replaceAll("[-_.]+", "-")))
-                    throw new IllegalArgumentException("Python 锁定清单含重复包名");
-            }
-            result.put(field, List.copyOf(values));
+        if (!(manifest.get("requirements") instanceof List<?> direct) || direct.size() > 200
+                || !(manifest.get("dependencies") instanceof List<?> pins) || pins.size() > 4096
+                || !(manifest.get("pythonVersion") instanceof String python) || !pins.stream().allMatch(String.class::isInstance))
+            throw new IllegalArgumentException("Python 依赖清单无效");
+        for (Object entry : direct) {
+            if (!(entry instanceof String value) || value.length() > 512 || !value.matches("[A-Za-z0-9][^@:/\\\\\\r\\n]*")
+                    || value.chars().anyMatch(Character::isISOControl))
+                throw new IllegalArgumentException("Python 依赖只能引用受管包名和版本");
         }
+        var lock = new PythonEnvironmentLock(python, pins.stream().map(String.class::cast).toList());
+        result.put("requirements", List.copyOf(direct));
+        result.put("pythonVersion", lock.pythonVersion());
+        result.put("dependencies", lock.dependencies());
         return result;
     }
 
@@ -143,10 +139,23 @@ final class TransferPythonModel {
         return result;
     }
 
-    /** 兼容旧调用，不能仅凭调用方提供的活动 ID 判断已发布。 */
-    void detect(Map<String, Object> definition, Long owner,
-                Map<Long, List<JSONObject>> catalogs, String activeKey) {
-        resolve(definition, owner, catalogs, activeKey);
+    /** 同一预检共用已核对的目录。匹配失败仍返回候选及依赖缺口，供核对表重新选择。 */
+    void review(Map<String, Object> configuration, Long owner, Map<Long, List<JSONObject>> catalogs,
+                Map<String, Object> row, TransferImportDecisions.Row decision) {
+        var definition = inspect(configuration, owner);
+        String preferred = decision == null ? null : decision.pythonEnvironmentVersionId();
+        String selected;
+        if (definition.isEmpty()) {
+            selected = targetEnvironment(recipe(configuration), owner, preferred, false);
+        } else {
+            row.put("pythonEnvironment", definition);
+            resolve(definition, owner, catalogs, preferred);
+            if (!runtime.enabled()) throw new IllegalArgumentException("目标 Python Runtime 未启用");
+            if (!Boolean.TRUE.equals(definition.get("active")))
+                throw new IllegalArgumentException("目标项目缺少满足锁定清单的已发布 Python 环境");
+            selected = (String) definition.get("availableVersion");
+        }
+        row.put("pythonEnvironmentVersionId", selected);
     }
 
     /** 独立环境和模型迁移共用预检。仅在同一预检内按目标范围缓存已核对的运行目录。 */

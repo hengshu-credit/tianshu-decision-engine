@@ -21,6 +21,7 @@ vi.mock('@/api/model', () => ({
   compareVersions: vi.fn(),
   rollbackVersion: vi.fn(),
   analyzeModelImpact: vi.fn(),
+  publishModel: vi.fn(),
   unpublishModel: vi.fn(),
   deleteModel: vi.fn(),
   replaceModel: vi.fn()
@@ -172,6 +173,62 @@ async function mountAndWait(modelData = mockModel(), query = {}) {
   await new Promise(r => setTimeout(r, 100))
   return wrapper
 }
+
+describe('ModelDetail — 当前工作区送审', () => {
+  let wrapper
+  const draft = { id: '73', action: 'CREATE', resourceId: 1, status: 'EDITING', snapshotDigest: 'shown' }
+
+  beforeEach(async () => {
+    const saved = { ...draft, draftSnapshotJson: JSON.stringify(mockModel()) }
+    vi.spyOn(governanceApi, 'getWorkspaceDraft').mockResolvedValue({ data: saved })
+    vi.spyOn(governanceApi, 'submitGovernanceRequest').mockResolvedValue({ data: {} })
+    modelApi.publishModel.mockResolvedValue({ data: saved })
+    wrapper = await mountAndWait()
+  })
+  afterEach(() => { wrapper.unmount(); vi.restoreAllMocks() })
+
+  test('未保存的字段保留在页面，不提交旧快照，取消修改后可正常送审', async () => {
+    const vm = wrapper.vm
+    const field = vm.model.outputFields[0]
+    vm.editOutputField(field)
+    field.recordResult = true
+    await vm.publishModelDraft()
+    expect(vm.$message.warning).toHaveBeenCalledWith('请先保存当前版本的修改再发布')
+    expect(modelApi.publishModel).not.toHaveBeenCalled()
+    expect(governanceApi.submitGovernanceRequest).not.toHaveBeenCalled()
+    expect(vm.model.outputFields[0].recordResult).toBe(true)
+    expect(vm.configurationHasUnsavedChanges).toBe(true)
+    vm.cancelEditOutput(field)
+    await vm.publishModelDraft()
+    expect(modelApi.publishModel).toHaveBeenCalledWith(1, '提交模型发布审批', { id: '73', action: 'CREATE', snapshotDigest: 'shown' })
+    expect(governanceApi.submitGovernanceRequest).toHaveBeenCalledWith('73', '提交模型发布审批', 'shown', undefined)
+  })
+
+  test('读取发布申请期间本页内容变化时不得继续提交', async () => {
+    const vm = wrapper.vm
+    const pending = vm.publishModelDraft()
+    vm.model.outputFields[0].recordResult = true
+    await pending
+    expect(modelApi.publishModel).toHaveBeenCalledTimes(1)
+    expect(governanceApi.submitGovernanceRequest).not.toHaveBeenCalled()
+    expect(vm.model.outputFields[0].recordResult).toBe(true)
+    expect(vm.configurationHasUnsavedChanges).toBe(true)
+  })
+
+  test('外数接口版本读取时阻止发布，结束并取消字段编辑后不留下未保存标记', async () => {
+    const vm = wrapper.vm
+    const field = vm.model.inputFields[0]
+    vm.editInputField(field)
+    field._apiVersionLoading = true
+    await vm.publishModelDraft()
+    expect(modelApi.publishModel).not.toHaveBeenCalled()
+    expect(vm.configurationHasUnsavedChanges).toBe(false)
+    field._apiVersionLoading = false
+    vm.cancelEditInput(field)
+    expect(vm.configurationHasUnsavedChanges).toBe(false)
+    expect(governanceApi.submitGovernanceRequest).not.toHaveBeenCalled()
+  })
+})
 
 describe('ModelDetail — 指定版本测试', () => {
   let wrapper

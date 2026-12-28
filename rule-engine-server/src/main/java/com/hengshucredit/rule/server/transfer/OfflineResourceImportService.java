@@ -588,7 +588,8 @@ public class OfflineResourceImportService {
                     if (staged == null) staged = pythonModels.scan(originalModel);
                     if (!staged.digest().equals(originalModel.digest()) || staged.size() != originalModel.size())
                         throw new IllegalArgumentException("迁移模型与已扫描原件不匹配");
-                    pythonModels.stage(configuration, resourceTargetProjectId, staged.digest());
+                    pythonModels.stage(configuration, resourceTargetProjectId, staged.digest(),
+                            decision == null ? null : decision.pythonEnvironmentVersionId());
                     try {
                         String filename = (String) configuration.get("modelFileName");
                         configuration.put("modelContent", modelFiles.acceptPython(resourceTargetProjectId, filename, staged));

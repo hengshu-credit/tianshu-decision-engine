@@ -134,8 +134,7 @@ public class HttpSyncClient {
     public com.hengshucredit.rule.model.ExternalCodeMapping fetchCodeMapping() {
         if (!codeMappingAvailable) return com.hengshucredit.rule.model.ExternalCodeMapping.DEFAULT;
         try {
-            Request request = authenticate(new Request.Builder().url(serverUrl + "/api/rule/sync/system-code-mapping").get().build());
-            try (Response response = httpClient.newCall(request).execute()) {
+            try (Response response = syncGet(serverUrl + "/api/rule/sync/system-code-mapping")) {
                 if (response.code() == 404) return com.hengshucredit.rule.model.ExternalCodeMapping.DEFAULT;
                 JSONObject body = PlatformHttpResponses.read(response);
                 PlatformHttpResponses.requireSuccess(response, body);
@@ -176,11 +175,7 @@ public class HttpSyncClient {
      */
     private CachedRule fetchRulePath(String path) {
         try {
-            Request.Builder requestBuilder = new Request.Builder()
-                    .url(path)
-                    .get();
-            Request request = authenticate(requestBuilder.build());
-            try (Response response = httpClient.newCall(request).execute()) {
+            try (Response response = syncGet(path)) {
                 throwIfAuthenticationFailure(response);
                 JSONObject json = PlatformHttpResponses.read(response);
                 if (PlatformCode.RULE_NOT_FOUND.code().equals(json.getString("code"))
@@ -205,11 +200,7 @@ public class HttpSyncClient {
      */
     public List<CachedRule> fetchAll() {
         try {
-            Request.Builder requestBuilder = new Request.Builder()
-                    .url(serverUrl + "/api/rule/sync/all")
-                    .get();
-            Request request = authenticate(requestBuilder.build());
-            try (Response response = httpClient.newCall(request).execute()) {
+            try (Response response = syncGet(serverUrl + "/api/rule/sync/all")) {
                 codeMappingAvailable = response.header(com.hengshucredit.rule.model.ExternalCodeMapping.VERSION_HEADER) != null;
                 throwIfAuthenticationFailure(response);
                 if (!response.isSuccessful() || response.body() == null) {
@@ -249,11 +240,7 @@ public class HttpSyncClient {
      */
     public List<JSONObject> fetchFunctions(long projectId) {
         try {
-            Request.Builder requestBuilder = new Request.Builder()
-                    .url(serverUrl + "/api/rule/sync/functions/" + projectId)
-                    .get();
-            Request request = authenticate(requestBuilder.build());
-            try (Response response = httpClient.newCall(request).execute()) {
+            try (Response response = syncGet(serverUrl + "/api/rule/sync/functions/" + projectId)) {
                 throwIfAuthenticationFailure(response);
                 if (!response.isSuccessful() || response.body() == null) {
                     log.warn("Failed to fetch functions for project {}: HTTP {}", projectId, response.code());
@@ -291,11 +278,7 @@ public class HttpSyncClient {
      */
     public List<JSONObject> fetchFunctionsAll() {
         try {
-            Request.Builder requestBuilder = new Request.Builder()
-                    .url(serverUrl + "/api/rule/sync/functions/all")
-                    .get();
-            Request request = authenticate(requestBuilder.build());
-            try (Response response = httpClient.newCall(request).execute()) {
+            try (Response response = syncGet(serverUrl + "/api/rule/sync/functions/all")) {
                 throwIfAuthenticationFailure(response);
                 if (!response.isSuccessful() || response.body() == null) {
                     log.warn("Failed to fetch all functions: HTTP {}", response.code());
@@ -563,6 +546,25 @@ public class HttpSyncClient {
     }
 
     /**
+     * 只读同步 GET 遇到响应头到达前的断连时重新签名并重试一次。
+     * 连接池可能尚未发现服务端已关闭的空闲连接。执行、恢复及订单 POST 不经过此路径。
+     */
+    private Response syncGet(String url) throws java.io.IOException {
+        Request original = new Request.Builder().url(url).get().build();
+        try {
+            return httpClient.newCall(authenticate(original)).execute();
+        } catch (java.io.InterruptedIOException | javax.net.ssl.SSLException | java.net.ProtocolException failure) {
+            throw failure;
+        } catch (java.io.IOException disconnected) {
+            if (Thread.currentThread().isInterrupted()) throw disconnected;
+            // 不复用另一个可能已过期的空闲连接，也不影响其他并发业务请求的连接池。
+            var retry = httpClient.newBuilder()
+                    .connectionPool(new okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS)).build();
+            return retry.newCall(authenticate(original)).execute();
+        }
+    }
+
+    /**
      * 发送前应用认证方式，转换令牌交换错误时保留上游平台分类与外部码映射。
      *
      * @param request 已构造的业务请求
@@ -635,6 +637,8 @@ public class HttpSyncClient {
         rule.setCompiledScript(obj.getString("compiledScript"));
         rule.setCompiledType(obj.getString("compiledType"));
         rule.setModelJson(obj.getString("modelJson"));
+        JSONArray inputFields = obj.getJSONArray("inputFields");
+        if (inputFields != null) rule.setInputFields(inputFields.toJavaList(com.hengshucredit.rule.model.dto.SdkInputField.class));
         JSONArray outputScriptNames = obj.getJSONArray("outputScriptNames");
         if (outputScriptNames != null) {
             rule.setOutputScriptNames(outputScriptNames.toJavaList(String.class));

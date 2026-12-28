@@ -37,6 +37,8 @@ public class CachedRule {
     private String compiledScript;
     private String compiledType;
     private String modelJson;
+    /** 已选定版本的入参声明和校验项，旧服务端可为空。 */
+    private List<com.hengshucredit.rule.model.dto.SdkInputField> inputFields;
     /** 根规则提前终止时需要返回的输出字段脚本名（顺序与规则定义一致） */
     private List<String> outputScriptNames;
     private long lastUpdateTime;

@@ -47,4 +47,19 @@ public class AiNativeActionsTest {
         assertFalse(actions.next(CHANNEL, login()).hasResult());
         assertFalse(other.hasResult());
     }
+
+    @Test public void modelUploadAndImportShareAnExtendedDeadlineWithoutExtendingOrdinaryActions() {
+        var session = login();
+        for (String tool : new String[]{"prepare_model_upload", "prepare_import", "prepare_delete"}) {
+            long start = System.currentTimeMillis();
+            var response = actions.dispatch(7L, tool, "draft", EngineGuide.JSON.createObjectNode());
+            var id = (String) ((ApiResponse<?>) actions.next(CHANNEL, session).getResult()).getData();
+            var job = actions.claim(new AiNativeActions.Claim(CHANNEL, id), session).getData();
+            long timeout = tool.equals("prepare_delete") ? 120_000L : 1_800_000L;
+            assertEquals(Long.valueOf(timeout), org.springframework.test.util.ReflectionTestUtils.invokeMethod(response, "getTimeoutValue"));
+            assertTrue(job.expiresAt() >= start + timeout && job.expiresAt() <= System.currentTimeMillis() + timeout);
+            actions.complete(new AiNativeActions.Receipt(CHANNEL, id, true, EngineGuide.JSON.createObjectNode(), null), session);
+            assertTrue(response.hasResult());
+        }
+    }
 }

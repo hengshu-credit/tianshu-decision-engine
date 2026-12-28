@@ -292,6 +292,11 @@ public final class PythonRuntimeClient {
      * @return 可用来跟踪异步构建的任务记录
      */
     public JSONObject build(Long owner, String name, List<String> requirements, String profile) {
+        return build(owner, name, requirements, profile, null);
+    }
+
+    /** 保留直接依赖的原始声明，另行传入重建时必须完整匹配的版本清单。 */
+    public JSONObject build(Long owner, String name, List<String> requirements, String profile, PythonEnvironmentLock lock) {
         if ("gpu".equals(profile)) {
             JSONObject gpu = gpuProfile(profiles());
             if (gpu == null || !gpu.getBooleanValue("available")) {
@@ -299,8 +304,14 @@ public final class PythonRuntimeClient {
             }
         }
         var request = BuildRequest.newBuilder().setProjectId(project(owner)).setName(name)
-                .setProfile(profile == null ? "custom" : profile).addAllRequirements(requirements).build();
-        return json(control(first(), s -> s.buildEnvironment(request)));
+                .setProfile(profile == null ? "custom" : profile).addAllRequirements(requirements);
+        if (lock != null) request.setPythonVersion(lock.pythonVersion()).addAllLockedDependencies(lock.dependencies());
+        var job = json(control(first(), s -> s.buildEnvironment(request.build())));
+        // 旧版运行时会忽略未知的 protobuf 字段，不能将普通构建误报为已锁定。
+        if (lock != null && (!lock.pythonVersion().equals(job.get("pythonVersion"))
+                || !lock.dependencies().equals(job.get("lockedDependencies"))))
+            throw new IllegalStateException("运行时未确认迁移版本清单，请检查构建任务并更新目标 Python Runtime");
+        return job;
     }
 
     /**

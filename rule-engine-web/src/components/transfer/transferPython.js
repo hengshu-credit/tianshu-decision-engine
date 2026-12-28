@@ -25,11 +25,11 @@ export function matchesPythonBuild(definition, result) {
   if (!versionId.test(result.id) || !versionId.test(result.envDigest) || !versionId.test(definition.baseProfileDigest)
     || result.baseProfileDigest !== definition.baseProfileDigest
     || String(result.projectId ?? '') !== String(definition.projectId ?? '')) return false
-  if (result.envDigest === definition.envDigest) return true
-  // 同一组包在不同部署的构建摘要可能不同，缺少完整锁定信息时仍要求原摘要。
+  // 只有没有锁定清单的旧包可单凭原摘要核对。新包始终复核实际解释器及全部依赖。
+  if (!definition.dependencies?.length) return result.envDigest === definition.envDigest
   if (!definition.pythonVersion || result.pythonVersion !== definition.pythonVersion
     || !definition.profile || result.profile !== definition.profile
-    || !definition.dependencies?.length || !Array.isArray(result.dependencies)
+    || !Array.isArray(result.dependencies)
     || definition.dependencies.length !== result.dependencies.length) return false
   const installed = [...result.dependencies].sort()
   return [...definition.dependencies].sort().every((pin, index) => pin === installed[index])

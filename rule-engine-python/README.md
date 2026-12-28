@@ -43,7 +43,7 @@ python -m tianshu_runtime.environment_cli --installs /node/restored verify --pro
 
 环境构建会冻结受管 CPython 的可重定位文件归档、版本与 ABI、基座指纹、SDK、uv 锁文件以及目标平台实际安装的每个 Wheel。首次恢复从这些制品在最终安装前缀运行离线 `uv pip sync --require-hashes`，随后检查完整安装清单和依赖一致性。`verify` 还会逐个复核归档和 Wheel 的 SHA-256。空节点需要相容的基础系统和主管，镜像部署可用 `PYTHON_BASE_IMAGE_DIGEST` 声明固定镜像摘要。切换操作系统或原生 ABI 时应构建新的环境版本。
 
-Windows 会优先采用文件系统提供的 8.3 短路径启动 Worker，以兼容依赖中的深层原生模块和 Java 加载器。禁用 8.3 的卷应使用短的节点安装目录，例如 `D:\ts\node`，并实际加载环境中的原生依赖验收。
+Windows 会优先采用文件系统提供的 8.3 短路径启动 Worker。无法缩短路径时，解释器使用 Windows 扩展路径加载深层 Python 依赖，模型工作目录仍使用普通路径。部分第三方原生模块和 Java 加载器对扩展路径支持有限，建议采用较短的节点安装目录并实际验收原生依赖。
 
 ### 受管软件源
 

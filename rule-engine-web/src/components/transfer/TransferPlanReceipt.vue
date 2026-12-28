@@ -81,6 +81,8 @@
       <el-table-column prop="deliveryLabel" label="审批后处理" min-width="105" />
       <el-table-column prop="sourceVersion" label="来源版本" min-width="95" />
       <el-table-column prop="versionPlan" label="对照或计划版本" min-width="144" />
+      <el-table-column v-if="rows.some(row => row.pythonEnvironmentVersionId)" prop="pythonEnvironmentVersionId"
+        label="目标 Python 环境版本" min-width="180" show-overflow-tooltip />
       <el-table-column prop="switchPlan" label="生产切换" min-width="138" />
       <el-table-column prop="version" label="实际版本" min-width="95" />
       <el-table-column v-if="reviewCount" prop="reviewIssue" label="核对事项" min-width="180" />

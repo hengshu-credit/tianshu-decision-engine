@@ -56,8 +56,8 @@ public class ClientExecutionLogIngestionServiceTest {
         assertEquals("CURRENT_PROJECT", saved.getProjectCode());
         assertEquals("CLIENT", saved.getSource());
         assertNull(saved.getId());
-        assertNull(saved.getRootRuleId());
-        assertNull(saved.getExecutionProjectId());
+        assertEquals(Long.valueOf(12L), saved.getRootRuleId());
+        assertEquals(Long.valueOf(1L), saved.getExecutionProjectId());
         assertNull(saved.getHistoryFields());
         assertNull(saved.getAuthId());
         assertNull(saved.getAuthCode());

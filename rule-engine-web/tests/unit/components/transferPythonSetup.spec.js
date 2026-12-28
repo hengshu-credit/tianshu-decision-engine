@@ -48,6 +48,7 @@ test.each([
   { dependencies: undefined }, { dependencies: ['numpy==1.26.4'] }, { dependencies: [...built.dependencies, 'extra==1'] },
   { dependencies: ['numpy==1.26.4', 'helper==3'] }, { pythonVersion: '3.12.7' }, { profile: 'gpu' },
   { projectId: null, envDigest: definition.envDigest }, { baseProfileDigest: '0'.repeat(64), envDigest: definition.envDigest },
+  { pythonVersion: '3.12.9', envDigest: definition.envDigest }, { dependencies: ['numpy==1.26.4'], envDigest: definition.envDigest },
 ])('缺少一致的构建证据时不允许发布：%o', async fields => {
   const vm = open()
   buildPythonEnvironment.mockResolvedValueOnce({ data: { state: 'READY', environment: { ...built, ...fields } } })

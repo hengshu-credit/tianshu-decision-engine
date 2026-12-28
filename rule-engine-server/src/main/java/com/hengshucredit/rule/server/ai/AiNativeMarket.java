@@ -10,11 +10,12 @@ import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -35,11 +36,14 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -65,16 +69,17 @@ public final class AiNativeMarket {
             this(url, channel, 0, 0);
         }
     }
-    private record ProcessResult(int exitCode, String output) {}
+    record ProcessResult(int exitCode, String output) {}
 
     @FunctionalInterface
     interface Launcher {
-        NativeProcess launch(long user, String origin, boolean restarting);
+        NativeProcess launch(long user, String origin, boolean restarting, int port);
     }
 
     static final class NativeProcess {
         private static final String REPLY_PREFIX = "TIANSHU_RESTART ";
         final Process process;
+        final int port;
         final String url;
         final String origin;
         final String bridgeToken;
@@ -83,9 +88,10 @@ public final class AiNativeMarket {
         private final Map<String, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
         private final AtomicBoolean writing = new AtomicBoolean();
 
-        NativeProcess(Process process, String origin, String bridgeToken, UnaryOperator<String> publicUrl)
+        NativeProcess(Process process, int port, String origin, String bridgeToken, UnaryOperator<String> publicUrl)
                 throws IOException, InterruptedException {
             this.process = process;
+            this.port = port;
             this.origin = origin;
             this.bridgeToken = bridgeToken;
             var ready = new CompletableFuture<String>();
@@ -172,8 +178,37 @@ public final class AiNativeMarket {
     private final String publicOrigin;
     private final int serverPort;
     private final int nativePortBase;
+    private final String bindHost;
     private final Launcher launcher;
     private final Map<Long, NativeProcess> processes = new ConcurrentHashMap<>();
+    private final Set<Integer> starting = ConcurrentHashMap.newKeySet();
+    private final Map<Long, AccountLock> locks = new ConcurrentHashMap<>();
+    private volatile boolean closed;
+
+    private static final class AccountLock {
+        final ReentrantLock lock = new ReentrantLock();
+        int holders;
+    }
+
+    // 仅对同一账户串行化。引用计数包含尚未取得锁的请求，最后一个使用者负责回收。
+    private <T> T withAccount(long user, boolean wait, Supplier<T> operation) {
+        AccountLock account = locks.compute(user, (ignored, existing) -> {
+            var next = existing == null ? new AccountLock() : existing;
+            next.holders++;
+            return next;
+        });
+        try {
+            if (wait) account.lock.lock();
+            else if (!account.lock.tryLock()) return null;
+            try {
+                return operation.get();
+            } finally {
+                account.lock.unlock();
+            }
+        } finally {
+            locks.compute(user, (ignored, current) -> --account.holders == 0 ? null : account);
+        }
+    }
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "ai-native-market-cleanup");
         thread.setDaemon(true);
@@ -197,15 +232,20 @@ public final class AiNativeMarket {
         if (nativePortBase < 1024 || nativePortBase > 65525)
             throw new IllegalArgumentException("TIANSHU_DSH_NATIVE_PORT_BASE 超出端口范围");
         this.nativePortBase = nativePortBase;
+        this.bindHost = nativeBindHost();
         cleaner.scheduleWithFixedDelay(this::collect, 1, 1, TimeUnit.MINUTES);
     }
 
-    public synchronized Page open(long user, String session) {
+    public Page open(long user, String session) {
         return open(user, session, "");
     }
 
-    public synchronized Page open(long user, String session, String requestedOrigin) {
+    public Page open(long user, String session, String requestedOrigin) {
         if (session == null || session.isBlank()) throw new IllegalArgumentException("登录状态无效");
+        return withAccount(user, true, () -> openLocked(user, requestedOrigin));
+    }
+
+    private Page openLocked(long user, String requestedOrigin) {
         String effectiveOrigin = publicOrigin.isBlank() ? normalizeOrigin(requestedOrigin) : publicOrigin;
         NativeProcess current = processes.get(user);
         if (current != null && current.process.isAlive() && Objects.equals(current.origin, effectiveOrigin)) {
@@ -213,12 +253,46 @@ public final class AiNativeMarket {
             return new Page(current.url, current.channel);
         }
         stop(user);
-        NativeProcess started = launcher.launch(user, effectiveOrigin, false);
-        processes.put(user, started);
+        NativeProcess started = allocate(user, effectiveOrigin, false);
         return new Page(started.url, started.channel);
     }
 
-    private NativeProcess launch(long user, String effectiveOrigin, boolean restarting) {
+    // 优先复用旧书签的端口。启动期间先保留槽位，直至进程登记或启动失败。
+    private NativeProcess allocate(long user, String origin, boolean restarting) {
+        if (closed) throw new IllegalStateException("DeepSeek Harness 服务正在关闭");
+        for (int offset = 0; offset < 10; offset++) {
+            int port = nativePortBase + (Math.floorMod(user, 10) + offset) % 10;
+            if (!starting.add(port)) continue;
+            try {
+                if (processes.values().stream().anyMatch(p -> p.port == port && p.process.isAlive())) continue;
+                try (var socket = new ServerSocket()) {
+                    socket.setReuseAddress(false);
+                    socket.bind(new InetSocketAddress(bindHost, port));
+                } catch (java.net.BindException busy) {
+                    continue;
+                } catch (IOException error) {
+                    throw new IllegalStateException("请检查 DeepSeek Harness 监听地址", error);
+                }
+                NativeProcess started = launcher.launch(user, origin, restarting, port);
+                processes.put(user, started);
+                if (closed) {
+                    stop(user);
+                    throw new IllegalStateException("DeepSeek Harness 服务正在关闭");
+                }
+                return started;
+            } finally {
+                starting.remove(port);
+            }
+        }
+        throw new IllegalArgumentException("当前实例的 DeepSeek Harness 端口均已占用，请等待空闲账户释放或联系管理员扩容");
+    }
+
+    boolean ownsPort(long user, int port) {
+        NativeProcess current = processes.get(user);
+        return current != null && current.port == port && current.process.isAlive();
+    }
+
+    private NativeProcess launch(long user, String effectiveOrigin, boolean restarting, int port) {
         try {
             Path home = runtime.profileHome(user);
             secureDirectory(home);
@@ -229,7 +303,7 @@ public final class AiNativeMarket {
             ensureTianshuContextInstalled(home);
             // 新账户安装完插件才有 .modules.yaml。进入工作区后 HOME 会变化，须提前固定同一 store。
             repairPnpmStore(profile);
-            return start(home, user, effectiveOrigin, restarting);
+            return start(home, user, effectiveOrigin, restarting, port);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             throw new IllegalArgumentException("DSH Web 启动失败，请检查 Node、pnpm 和 Harness 运行时", failure);
@@ -237,8 +311,12 @@ public final class AiNativeMarket {
     }
 
     /** 与 open、stop 共用锁，旧页面或重复提交的确认不得中断已经替换的新实例。 */
-    public synchronized Page restart(long user, String session, String requestedOrigin, String expectedChannel) {
+    public Page restart(long user, String session, String requestedOrigin, String expectedChannel) {
         if (session == null || session.isBlank()) throw new IllegalArgumentException("登录状态无效");
+        return withAccount(user, true, () -> restartLocked(user, requestedOrigin, expectedChannel));
+    }
+
+    private Page restartLocked(long user, String requestedOrigin, String expectedChannel) {
         NativeProcess current = processes.get(user);
         if (current == null || !current.channel.equals(expectedChannel))
             throw new IllegalArgumentException("DeepSeek Harness 实例已变化，请重新连接");
@@ -269,9 +347,7 @@ public final class AiNativeMarket {
             throw new IllegalArgumentException("DeepSeek Harness 重启被中断，请重新连接", interrupted);
         }
         String origin = publicOrigin.isBlank() ? normalizeOrigin(requestedOrigin) : publicOrigin;
-        NativeProcess started = launcher.launch(user, origin, true);
-        // 恢复后工具可能立即调用账户桥接，必须先发布新进程和它的令牌。
-        processes.put(user, started);
+        NativeProcess started = allocate(user, origin, true);
         if (tasks == null || tasks.isEmpty()) return new Page(started.url, started.channel);
         JsonNode result = started.request("restore", tasks);
         if (result != null && result.path("resumed").isInt() && result.path("failed").isInt()) {
@@ -284,9 +360,9 @@ public final class AiNativeMarket {
         return new Page(started.url, started.channel, 0, tasks.size());
     }
 
-    public synchronized void stop(long user, String session) {
+    public void stop(long user, String session) {
         if (session == null || session.isBlank()) return;
-        stop(user);
+        withAccount(user, true, () -> { stop(user); return null; });
     }
 
     /** 仅允许当前存活的账户原生进程使用 SFTP 桥接令牌。 */
@@ -453,11 +529,10 @@ public final class AiNativeMarket {
         return true;
     }
 
-    private NativeProcess start(Path home, long user, String origin, boolean restarting) throws IOException, InterruptedException {
-        int port = nativePort(user);
+    private NativeProcess start(Path home, long user, String origin, boolean restarting, int port) throws IOException, InterruptedException {
         Path settingsPatch = ensureNativeSettingsPatch(home, restarting);
         var args = new ArrayList<String>(List.of(NATIVE_PROFILE, "--patch", settingsPatch.toString(), "--no-open", "--host",
-                nativeBindHost(), "--port", String.valueOf(port)));
+                bindHost, "--port", String.valueOf(port)));
         String advertised = publicOriginFor(port, origin);
         if (!advertised.isBlank()) {
             args.add("--public-url");
@@ -483,23 +558,40 @@ public final class AiNativeMarket {
                 "http://127.0.0.1:" + serverPort + "/api/ai/native-sftp");
         builder.environment().put("TIANSHU_AI_NATIVE_ENGINE_URL",
                 "http://127.0.0.1:" + serverPort + "/api/ai/native-engine");
-        return new NativeProcess(builder.start(), origin, bridgeToken, url -> publicUrl(url, port, advertised));
+        return new NativeProcess(builder.start(), port, origin, bridgeToken, url -> publicUrl(url, port, advertised));
     }
 
     private ProcessResult runCommand(Path home, List<String> args, Duration timeout) throws IOException, InterruptedException {
-        Process process = createCommand(home, args).start();
-        String output;
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-            StringBuilder text = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null && text.length() < 200_000) text.append(line).append('\n');
-            output = text.toString();
+        return awaitCommand(createCommand(home, args).start(), timeout);
+    }
+
+    /** 超时同时覆盖静默进程和输出管道。超过诊断上限仍须消费输出，避免子进程堵在写入。 */
+    static ProcessResult awaitCommand(Process process, Duration timeout) throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        var output = new FutureTask<>(() -> {
+            try (var reader = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
+                StringBuilder text = new StringBuilder();
+                char[] buffer = new char[8192];
+                int size;
+                while ((size = reader.read(buffer)) != -1)
+                    text.append(buffer, 0, Math.min(size, 200_000 - text.length()));
+                return text.toString();
+            }
+        });
+        Thread reader = new Thread(output, "ai-native-install-output");
+        reader.setDaemon(true);
+        reader.start();
+        try {
+            if (!process.waitFor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) throw new TimeoutException();
+            return new ProcessResult(process.exitValue(), output.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS));
+        } catch (TimeoutException failure) {
+            throw new IllegalStateException("Harness 插件安装超时", failure);
+        } catch (ExecutionException failure) {
+            throw new IOException("无法读取 Harness 插件安装结果", failure.getCause());
+        } finally {
+            if (process.isAlive()) destroy(process);
+            output.cancel(true);
         }
-        if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-            destroy(process);
-            throw new IllegalStateException("Harness 插件安装超时");
-        }
-        return new ProcessResult(process.exitValue(), output);
     }
 
     private ProcessBuilder createCommand(Path home, List<String> args) throws IOException, InterruptedException {
@@ -540,10 +632,6 @@ public final class AiNativeMarket {
         }
         builder.redirectErrorStream(true);
         return builder;
-    }
-
-    private int nativePort(long user) {
-        return nativePortBase + Math.floorMod(user, 10);
     }
 
     private static String nativeBindHost() {
@@ -764,11 +852,12 @@ public final class AiNativeMarket {
         }
     }
 
-    private synchronized void collect() {
-        long now = System.nanoTime();
-        processes.forEach((user, value) -> {
-            if (!value.process.isAlive() || now - value.lastUsed > IDLE_NANOS) stop(user);
-        });
+    private void collect() {
+        processes.forEach((user, value) -> withAccount(user, false, () -> {
+            if (processes.get(user) == value && (!value.process.isAlive() || System.nanoTime() - value.lastUsed > IDLE_NANOS))
+                stop(user);
+            return null;
+        }));
     }
 
     private void stop(long user) {
@@ -787,8 +876,9 @@ public final class AiNativeMarket {
     }
 
     @PreDestroy
-    public synchronized void close() {
+    public void close() {
+        closed = true;
         cleaner.shutdownNow();
-        processes.keySet().forEach(this::stop);
+        processes.keySet().forEach(user -> withAccount(user, true, () -> { stop(user); return null; }));
     }
 }

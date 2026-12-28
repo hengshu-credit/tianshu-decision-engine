@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hengshucredit.rule.model.dto.SdkInputField;
 import com.hengshucredit.rule.model.entity.RuleDefinitionInputField;
 import com.hengshucredit.rule.model.entity.RuleFieldValidation;
 import com.hengshucredit.rule.model.entity.RuleProject;
@@ -208,6 +209,47 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
                 || !java.util.Objects.equals(current.getProjectId(), selected.getProjectId()))
             throw new IllegalArgumentException("字段校验业务版本归属不一致");
         return selected;
+    }
+
+    /**
+     * 生成本地执行需要的最小输入契约。按字段解析版本，同一校验 ID 在不同字段中可指向不同业务版本。
+     * 不下发样例、默认值、转换脚本或校验项的管理属性。
+     */
+    public List<SdkInputField> sdkInputs(Long projectId, List<RuleDefinitionInputField> fields, String modelJson) {
+        if (!SourceStatusUsage.scan(modelJson).isEmpty())
+            throw new IllegalArgumentException("包含需服务端解析的来源状态");
+        // 独立的空列表避免与 frozenFunctions 共享对象导致旧序列化器写入 $ref。
+        if (fields == null || fields.isEmpty()) return new ArrayList<>();
+        var ids = new LinkedHashSet<Long>();
+        for (var field : fields) ids.addAll(parseIds(field.getValidationRuleIds()));
+        Map<Long, RuleFieldValidation> current = ids.isEmpty() ? Map.of() : listByIds(ids).stream()
+                .collect(Collectors.toMap(RuleFieldValidation::getId, Function.identity()));
+        var inputs = new ArrayList<SdkInputField>(fields.size());
+        for (var field : fields) {
+            var input = new SdkInputField();
+            input.setFieldName(field.getFieldName());
+            input.setScriptName(field.getScriptName());
+            input.setFieldType(field.getFieldType());
+            input.setVarId(field.getVarId());
+            input.setRefType(field.getRefType());
+            input.setStatus(field.getStatus());
+            var constraints = new ArrayList<RuleFieldValidation>();
+            for (var ref : ValidationBindings.read(field.getValidationRuleIds())) {
+                var selected = selectedRule(ref, current);
+                if (!visibleToProject(selected, projectId))
+                    throw new IllegalArgumentException("字段校验不属于当前规则的项目");
+                var constraint = new RuleFieldValidation();
+                constraint.setId(selected.getId());
+                constraint.setValidationType(selected.getValidationType());
+                constraint.setValidationValue(selected.getValidationValue());
+                constraint.setErrorMessage(selected.getErrorMessage());
+                constraint.setStatus(selected.getStatus());
+                constraints.add(constraint);
+            }
+            input.setValidations(constraints);
+            inputs.add(input);
+        }
+        return List.copyOf(inputs);
     }
 
     /**

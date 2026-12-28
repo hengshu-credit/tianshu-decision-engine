@@ -96,12 +96,17 @@ public class FieldPickerVersionController {
      * 解析指定版本中的数据对象引用。
      *
      * @param versionId 从版本目录选中的快照主键
-     * @param refId 所选对象字段引用主键
+     * @param refId 对象或对象字段主键，两个主键空间可能重号
+     * @param refType DATA_OBJECT_ROOT 为整对象，旧调用省略时仍按 DATA_OBJECT 子字段解析
      * @param versionSource 版本目录返回的快照来源，决定按哪类版本记录读取
      * @return 所选对象字段的版本定义
      */
     @GetMapping("/dataobject/picker-version/{versionId}") @RequirePermission(value="object:view",anyOf="builtin-object:view")
-    public ApiResponse<Map<String, Object>> object(@PathVariable Long versionId, @RequestParam Long refId, @RequestParam(required = false) String versionSource) { return ApiResponse.ok(versions.field("DATA_OBJECT", refId, versionId, versionSource)); }
+    public ApiResponse<Map<String, Object>> object(@PathVariable Long versionId, @RequestParam Long refId,
+            @RequestParam(defaultValue = "DATA_OBJECT") String refType, @RequestParam(required = false) String versionSource) {
+        if (!Set.of("DATA_OBJECT", "DATA_OBJECT_ROOT").contains(refType)) throw new IllegalArgumentException("字段类型不匹配");
+        return ApiResponse.ok(versions.field(refType, refId, versionId, versionSource));
+    }
     /**
      * 区分模型整体和单个模型输出，拒绝其他资源类型。需 {@code model:view} 权限。
      *
