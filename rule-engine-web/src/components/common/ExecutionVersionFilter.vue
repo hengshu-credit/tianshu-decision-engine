@@ -14,11 +14,16 @@
           class="execution-version-trigger"
           :model-value="selectionLabel"
           readonly
-          clearable
           aria-label="执行版本范围"
           placeholder="选择规则及版本"
-          @clear="clearSelection"
-        />
+        >
+          <template #suffix>
+            <button v-if="modelValue.ruleId" type="button" class="execution-version-clear" aria-label="清除规则及版本"
+              @mousedown.stop.prevent @click.stop="clearSelection" @keyup.enter.stop>
+              <el-icon><circle-close /></el-icon>
+            </button>
+          </template>
+        </el-input>
       </template>
 
       <div class="execution-version-menu">
@@ -78,9 +83,12 @@
 
 <script>
 import { listDefinitions, listVersions } from '@/api/definition'
+import { CircleClose } from '@element-plus/icons-vue'
+import { executionRuleSelection } from '@/utils/executionVersion'
 
 export default {
   name: 'ExecutionVersionFilter',
+  components: { CircleClose },
   props: { modelValue: { type: Object, required: true } },
   emits: ['update:modelValue'],
   data: () => ({
@@ -105,7 +113,7 @@ export default {
       return rule ? this.ruleOptionLabel(rule) : ''
     },
     activeVersions() {
-      return this.versionsByRule[String(this.activeRuleId)] || (String(this.activeRuleId) === String(this.modelValue.ruleId) ? this.versions : [])
+      return this.versionsByRule[String(this.activeRuleId)] || []
     },
     selectedRule() {
       return this.rules.find(rule => String(rule.id) === String(this.modelValue.ruleId)) || null
@@ -122,7 +130,8 @@ export default {
     selectedVersion() { return String(this.activeRuleId) === String(this.modelValue.ruleId) ? this.selected : null },
   },
   watch: {
-    'modelValue.ruleId'() {
+    'modelValue.ruleId'(id) {
+      if (id && String(id) === String(this.activeRuleId)) return
       this.sequence++
       this.versions = []
       this.versionsByRule = {}
@@ -143,17 +152,23 @@ export default {
       }
     },
     closeMenu() {
+      this.ruleRequestId++
+      this.sequence++
+      this.loadingRules = false
+      this.loadingRuleId = null
+      this.versionsByRule = {}
       this.activeRuleId = null
       this.query = ''
     },
     clearSelection() {
-      this.$emit('update:modelValue', { ...this.modelValue, ruleId: null, versionMode: 'ALL', ruleVersion: null })
+      this.visible = false
+      this.$emit('update:modelValue', executionRuleSelection(this.modelValue, null))
     },
     async loadRules(query = '') {
       const requestId = ++this.ruleRequestId
       this.loadingRules = true
       try {
-        const response = await listDefinitions({ pageNum: 1, pageSize: 50, ruleName: query || undefined, ruleCode: query || undefined })
+        const response = await listDefinitions({ pageNum: 1, pageSize: 50, keyword: query || undefined })
         if (requestId !== this.ruleRequestId) return
         const data = response.data || {}
         this.rules = Array.isArray(data) ? data : data.records || []
@@ -170,18 +185,11 @@ export default {
     selectRule(ruleId) {
       const rule = this.rules.find(item => String(item.id) === String(ruleId))
       if (rule) this.activateRule(rule)
-      this.$emit('update:modelValue', { ...this.modelValue, ruleId: ruleId || null, versionMode: 'ALL', ruleVersion: null })
+      this.$emit('update:modelValue', executionRuleSelection(this.modelValue, rule || { id: ruleId || null }))
     },
     selectRuleVersion(rule, value) {
       if (!rule) return
-      this.$emit('update:modelValue', {
-        ...this.modelValue,
-        ruleId: rule.id,
-        ruleCode: rule.ruleCode || this.modelValue.ruleCode || '',
-        ruleName: rule.ruleName || this.modelValue.ruleName || '',
-        versionMode: ['ALL', 'LATEST'].includes(value) ? value : 'FIXED',
-        ruleVersion: ['ALL', 'LATEST'].includes(value) ? null : Number(value),
-      })
+      this.$emit('update:modelValue', executionRuleSelection(this.modelValue, rule, value))
       this.visible = false
     },
     activateRule(rule) {
@@ -224,7 +232,8 @@ export default {
       await this.loadVersions(this.modelValue.ruleId)
     },
     selectVersion(value) {
-      this.$emit('update:modelValue', { ...this.modelValue, versionMode: ['ALL', 'LATEST'].includes(value) ? value : 'FIXED', ruleVersion: ['ALL', 'LATEST'].includes(value) ? null : Number(value) })
+      const { ruleId, ruleCode, ruleName } = this.modelValue
+      this.selectRuleVersion(this.selectedRule || { id: ruleId, ruleCode, ruleName }, value)
     },
   },
 }
@@ -233,6 +242,8 @@ export default {
 <style scoped>
 .execution-version-filter-item :deep(.el-form-item__content) { min-width: 0; }
 .execution-version-trigger { width: 320px; max-width: 100%; cursor: pointer; }
+.execution-version-clear { display: inline-flex; align-items: center; border: 0; padding: 3px; color: var(--el-text-color-placeholder); background: transparent; cursor: pointer; }
+.execution-version-clear:is(:hover, :focus-visible) { color: var(--el-text-color-regular); }
 .execution-version-trigger :deep(.el-input__inner) { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .execution-version-menu { width: 100%; min-width: 0; }
 :global(.execution-version-filter-popper.el-popper) { max-width: calc(100vw - 16px); }

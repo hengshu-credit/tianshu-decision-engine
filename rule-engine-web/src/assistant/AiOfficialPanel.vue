@@ -311,8 +311,8 @@ async function loadNative(restartChannel = '') {
   try {
     if (restartChannel) restartEvents?.postMessage({ channel: restartChannel, phase: 'restarting' })
     const { data } = restartChannel
-      ? await restartAiNativePluginMarket(restartChannel)
-      : await aiNativePluginMarket()
+      ? await restartAiNativePluginMarket(restartChannel, signal)
+      : await aiNativePluginMarket(signal)
     if (signal.aborted || owner !== assistant().key) return
     if (!data?.url) throw Error('服务端没有返回官方 Harness Web 地址')
     if (data.channel) {
@@ -328,7 +328,9 @@ async function loadNative(restartChannel = '') {
     }
   } catch (failure) {
     if (signal.aborted || owner !== assistant().key) return
-    error.value = failure?.message || (restartChannel ? 'DeepSeek Harness 重启失败，请重试连接' : '官方 Harness Web 启动失败')
+    error.value = ['ECONNABORTED', 'ETIMEDOUT'].includes(failure?.code)
+      ? '等待 DeepSeek Harness 响应超时，请重试连接。重试不会再次发起重启。'
+      : failure?.message || (restartChannel ? 'DeepSeek Harness 重启失败，请重试连接' : '官方 Harness Web 启动失败')
     if (props.fallbackOnError) emit('unavailable')
   } finally {
     if (!signal.aborted) {

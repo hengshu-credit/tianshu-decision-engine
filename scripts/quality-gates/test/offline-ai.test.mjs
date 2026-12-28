@@ -10,7 +10,7 @@ const json = file => JSON.parse(readFileSync(path.join(root, file), 'utf8'))
 
 test('AI 覆盖层仅替换 server，保留副本、健康检查、原命令和应用挂载', () => {
   const env = { ...process.env, SERVER_REPLICAS: '3', AI_SERVER_IMAGE: 'tianshu-ai-server:check',
-    TIANSHU_AI_DEEPSEEK_KEY: 'render-only' }
+    TIANSHU_AI_DEEPSEEK_KEY: 'render-only', TIANSHU_DSH_NATIVE_PORT_BASE: '19600', TIANSHU_DSH_NATIVE_PORT_COUNT: '16' }
   delete env.AI_CONFIG_FILE
   for (const file of ['docker-compose.server.yml', 'docker-compose.yml', 'docker-compose.full.yml']) {
     const render = (...files) => JSON.parse(execFileSync('docker', ['compose', '--env-file', '.env.client.example',
@@ -33,6 +33,9 @@ test('AI 覆盖层仅替换 server，保留副本、健康检查、原命令和�
       && server.environment.TIANSHU_AI_PROFILE_ROOT.startsWith(item.target + '/')))
     const { keyEnv } = json('docker/ai.config.example.json').models[0]
     assert.equal(server.environment[keyEnv], env.TIANSHU_AI_DEEPSEEK_KEY)
+    assert.equal(server.environment.TIANSHU_DSH_NATIVE_PORT_BASE, '19600')
+    assert.equal(server.environment.TIANSHU_DSH_NATIVE_PORT_COUNT, '16')
+    assert.deepEqual(server.ports, base.ports)
     assert.doesNotMatch(JSON.stringify(rest), /render-only/)
   }
 })

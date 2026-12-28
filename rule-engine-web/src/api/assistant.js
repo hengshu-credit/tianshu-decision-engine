@@ -23,10 +23,12 @@ export function readFieldSheet(file) {
 export const aiOptions = () => request.get(root + '/options')
 export const aiPlugins = (model, reasoningEffort) =>
   request.get(root + '/plugins', { params: { model, reasoningEffort }, inlineError: true, timeout: 120000 })
-export const aiNativePluginMarket = () =>
-  request.get(root + '/plugins/native', { inlineError: true, timeout: 180000 })
-export const restartAiNativePluginMarket = (channel) =>
-  request.post(root + '/plugins/native/restart', { channel }, { inlineError: true, timeout: 180000 })
+// 服务端单次启动或重启总预算 15 分钟，另留 1 分钟用于传输和超时回执。
+const nativeConnectionTimeout = 16 * 60 * 1000
+export const aiNativePluginMarket = signal =>
+  request.get(root + '/plugins/native', { inlineError: true, timeout: nativeConnectionTimeout, signal })
+export const restartAiNativePluginMarket = (channel, signal) =>
+  request.post(root + '/plugins/native/restart', { channel }, { inlineError: true, timeout: nativeConnectionTimeout, signal })
 export const stopAiNativePluginMarket = () =>
   request.post(root + '/plugins/native/stop', null, { inlineError: true, timeout: 30000 })
 export const aiPluginAction = (data) =>

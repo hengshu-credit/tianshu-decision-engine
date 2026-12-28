@@ -41,7 +41,47 @@ public class ClientFunctionRegistrar {
     private final Object functionLock = new Object();
     private final Map<String, CustomFunction> manualFunctions = new ConcurrentHashMap<>();
     private final Map<String, CustomFunction> dispatchFunctions = new ConcurrentHashMap<>();
-    private volatile Map<RemoteFunctionKey, CustomFunction> remoteFunctions = new ConcurrentHashMap<>();
+    // 所有写入均替换整个目录。即使删除的是尚未入缓存的函数，也要保留新的身份以拒绝迟到的全量响应。
+    private volatile RemoteSnapshot current = new RemoteSnapshot(Map.of());
+    private final ThreadLocal<RemoteSnapshot> executing = new ThreadLocal<>();
+
+    /** 未冻结的旧脚本按选择规则时的目录分发。嵌套调用结束后恢复外层目录。 */
+    public final class RemoteSnapshot {
+        private final Map<RemoteFunctionKey, CustomFunction> functions;
+
+        private RemoteSnapshot(Map<RemoteFunctionKey, CustomFunction> functions) {
+            this.functions = functions;
+        }
+
+        public Binding bind() {
+            var previous = executing.get();
+            executing.set(this);
+            return () -> {
+                if (previous == null) executing.remove();
+                else executing.set(previous);
+            };
+        }
+    }
+
+    @FunctionalInterface
+    public interface Binding extends AutoCloseable {
+        @Override void close();
+    }
+
+    /** 与规则快照发布使用同一把短锁，不在锁内回源或执行脚本。 */
+    public RemoteSnapshot remoteSnapshot() {
+        synchronized (functionLock) { return current; }
+    }
+
+    /** 仅在没有新函数推送时发布两份已准备完成的快照。调用者已持有规则缓存写锁。 */
+    public boolean publishIfCurrent(RemoteSnapshot expected, RemoteSnapshot prepared, Runnable publishRules) {
+        synchronized (functionLock) {
+            if (current != expected) return false;
+            publishRules.run();
+            current = prepared;
+            return true;
+        }
+    }
     private static final int MAX_FROZEN_TARGETS = 1024;
     private final Map<FrozenFunctionKey, CustomFunction> frozenTargets = new LinkedHashMap<>(16, 0.75f, true);
 
@@ -201,30 +241,28 @@ public class ClientFunctionRegistrar {
      * @throws IllegalStateException 函数准备失败或与已有本机注册冲突
      */
     public void replaceRemoteSnapshot(List<JSONObject> functions) {
+        var prepared = prepareRemoteSnapshot(functions);
+        synchronized (functionLock) { current = prepared; }
+    }
+
+    /** 预先验证实现并安装稳定的函数分发入口，此时不会改变正在使用的目标目录。 */
+    public RemoteSnapshot prepareRemoteSnapshot(List<JSONObject> functions) {
         if (functions == null) {
             throw new IllegalArgumentException("Remote function snapshot must not be null");
         }
         Map<RemoteFunctionKey, CustomFunction> snapshot = new ConcurrentHashMap<>();
         Set<RemoteFunctionKey> platformBuiltins = new HashSet<>();
         for (JSONObject function : functions) {
-            if (function == null) {
-                continue;
-            }
-            String funcCode = trimToNull(function.getString("funcCode"));
-            if (funcCode == null) {
-                continue;
-            }
+            String funcCode = function == null ? null : trimToNull(function.getString("funcCode"));
+            if (funcCode == null) throw new IllegalStateException("全量函数快照缺少编码");
             RemoteFunctionKey key = remoteKey(function.getString("scope"),
                     function.getString("projectCode"), funcCode, true);
-            if (key == null) {
-                continue;
-            }
+            if (key == null) throw new IllegalStateException("全量函数快照缺少有效归属: " + funcCode);
             try {
                 CustomFunction target = buildRemoteFunction(function);
-                if (target != null) {
-                    snapshot.put(key, target);
-                    if (isPlatformBuiltin(function)) platformBuiltins.add(key); else platformBuiltins.remove(key);
-                }
+                if (target == null) throw new IllegalStateException("全量函数快照缺少实现: " + funcCode);
+                snapshot.put(key, target);
+                if (isPlatformBuiltin(function)) platformBuiltins.add(key); else platformBuiltins.remove(key);
             } catch (Exception e) {
                 throw new IllegalStateException("Failed to prepare remote function " + funcCode, e);
             }
@@ -236,9 +274,9 @@ public class ClientFunctionRegistrar {
                             + key.funcCode);
                 }
             }
-            remoteFunctions = snapshot;
         }
         AggregateBuiltinFunctionRegistry.register(engine.getRunner());
+        return new RemoteSnapshot(snapshot);
     }
 
     /**
@@ -339,9 +377,9 @@ public class ClientFunctionRegistrar {
                     log.warn("[ClientFuncReg] 函数 {} 与非客户端注册冲突，忽略远端更新", key.funcCode);
                     return false;
                 }
-                Map<RemoteFunctionKey, CustomFunction> next = new ConcurrentHashMap<>(remoteFunctions);
+                Map<RemoteFunctionKey, CustomFunction> next = new ConcurrentHashMap<>(current.functions);
                 next.put(key, target);
-                remoteFunctions = next;
+                current = new RemoteSnapshot(next);
             }
             AggregateBuiltinFunctionRegistry.register(engine.getRunner());
             log.info("[ClientFuncReg] 注册/更新远端 {} 函数: {}", key.scope, key.funcCode);
@@ -443,12 +481,13 @@ public class ClientFunctionRegistrar {
             return false;
         }
         synchronized (functionLock) {
-            if (!remoteFunctions.containsKey(key)) {
+            if (!current.functions.containsKey(key)) {
+                current = new RemoteSnapshot(current.functions);
                 return true;
             }
-            Map<RemoteFunctionKey, CustomFunction> next = new ConcurrentHashMap<>(remoteFunctions);
+            Map<RemoteFunctionKey, CustomFunction> next = new ConcurrentHashMap<>(current.functions);
             next.remove(key);
-            remoteFunctions = next;
+            current = new RemoteSnapshot(next);
         }
         log.info("[ClientFuncReg] 已移除远端 {} 函数: {}", key.scope, key.funcCode);
         return true;
@@ -473,7 +512,7 @@ public class ClientFunctionRegistrar {
      */
     public boolean hasRemoteFunction(String scope, String projectCode, String funcCode) {
         RemoteFunctionKey key = remoteKey(scope, projectCode, funcCode, false);
-        return key != null && remoteFunctions.containsKey(key);
+        return key != null && current.functions.containsKey(key);
     }
 
     /**
@@ -531,7 +570,8 @@ public class ClientFunctionRegistrar {
             if (frozen == null) throw new IllegalStateException("调用函数不在当前规则的冻结快照中: " + funcCode);
             return frozen;
         }
-        Map<RemoteFunctionKey, CustomFunction> remoteSnapshot = remoteFunctions;
+        RemoteSnapshot pinned = executing.get();
+        Map<RemoteFunctionKey, CustomFunction> remoteSnapshot = (pinned == null ? current : pinned).functions;
         String effectiveProjectCode = configuredProjectCode;
         if (effectiveProjectCode == null) {
             Map<String, Object> currentRule = RuntimeContextBridge.currentRule();

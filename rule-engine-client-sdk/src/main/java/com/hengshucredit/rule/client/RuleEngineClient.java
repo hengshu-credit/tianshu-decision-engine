@@ -95,7 +95,7 @@ public class RuleEngineClient {
                 : new RedisSubscriber(l1Cache, connectionFactory, resolvePushSubscriptionKey(config),
                 httpSyncClient::fetchRule);
         this.runtimeRuleInvoker = new ClientRuleRuntimeInvoker(l1Cache, httpSyncClient, engine, config,
-                this::getOrLoadRule);
+                this::getOrLoadRule, functionRegistrar);
         this.runtimeRuleInvoker.register(engine.getRunner());
 
         if (config.isServerSideExecution() || !config.isLogReportEnabled()) {
@@ -310,7 +310,8 @@ public class RuleEngineClient {
         }
         long start = System.currentTimeMillis();
 
-        CachedRule cached = getOrLoadRule(ruleCode);
+        var selected = runtimeRuleInvoker.select(() -> getOrLoadRule(ruleCode));
+        CachedRule cached = selected.rule();
         if (cached == null) {
             RuleResult r = new RuleResult();
             r.setSuccess(false);
@@ -324,7 +325,7 @@ public class RuleEngineClient {
         Object bound = runtimeRuleInvoker.bindRootInputs(cached, params);
         runtimeRuleInvoker.enter(cached, bound, collectTrace);
         RuleResult result = new RuleResult();
-        try {
+        try (var ignored = selected.bind()) {
             result = engine.execute(cached.getPreparedScript(), bound, collectTrace,
                     runtimeRuleInvoker.requestContext());
         } catch (RuleTerminationSignal e) {
@@ -545,28 +546,14 @@ public class RuleEngineClient {
         return functionRegistrar;
     }
 
-    /**
-     * 按客户端身份同步函数，成功取得完整列表后才替换快照。仅有项目编码但没有正数项目 ID 时跳过。
-     *
-     * @throws ProjectClientAuthenticationException 上游拒绝本次同步身份
-     */
-    private boolean syncFunctions() {
+    /** 准备候选目录，不提前启用。只配置项目编码的旧客户端保留原目录。 */
+    private ClientFunctionRegistrar.RemoteSnapshot syncFunctions() {
         boolean global = config.getProjectId() <= 0
                 && (config.getProjectCode() == null || config.getProjectCode().isBlank());
-        if (!global && config.getProjectId() <= 0) return true;
-        try {
-            List<JSONObject> functions = global ? httpSyncClient.fetchFunctionsAll()
-                    : httpSyncClient.fetchFunctions(config.getProjectId());
-            if (functions == null) return false;
-            functionRegistrar.replaceRemoteSnapshot(functions);
-            log.info("Function sync completed, {} functions registered", functions.size());
-            return true;
-        } catch (ProjectClientAuthenticationException e) {
-            throw e;
-        } catch (Exception e) {
-            log.warn("Function sync failed: {}", e.getMessage());
-            return false;
-        }
+        if (!global && config.getProjectId() <= 0) return functionRegistrar.remoteSnapshot();
+        List<JSONObject> functions = global ? httpSyncClient.fetchFunctionsAll()
+                : httpSyncClient.fetchFunctions(config.getProjectId());
+        return functions == null ? null : functionRegistrar.prepareRemoteSnapshot(functions);
     }
 
     /** 首次未就绪时缩短等待，不在完整同步后新增常驻轮询任务。 */
@@ -590,21 +577,23 @@ public class RuleEngineClient {
     }
 
     /**
-     * 先同步函数，记录缓存修订号后再发起规则请求。合并期间保留其间生效的推送，
-     * 只有接受了规则快照才拉取新的结果码映射。
+     * 全量同步同时发布规则和函数，两者任一拉取或准备失败时保留原快照。
+     * 规则推送由缓存按修订号合并，函数推送已更新时放弃本轮候选，避免用旧响应覆盖新目录。
      */
     private synchronized void fullSync() {
-        boolean functionsLoaded = syncFunctions();
         try {
+            var previous = functionRegistrar.remoteSnapshot();
             long start = l1Cache.revision();
+            var prepared = syncFunctions();
+            if (prepared == null) return;
             List<CachedRule> rules = httpSyncClient.fetchAll();
             if (rules == null) return;
-            if (!l1Cache.replaceSnapshot(rules, start)) {
-                log.warn("规则全量请求期间的变更超过缓存记录范围，保留当前缓存并等待下一次同步");
+            if (!l1Cache.replaceSnapshot(rules, start,
+                    publish -> functionRegistrar.publishIfCurrent(previous, prepared, publish))) {
+                log.warn("全量同步期间规则或函数目录发生无法合并的变更，保留现有快照");
                 return;
             }
-            // 空目录是有效快照，不以缓存条数推断同步是否成功。短暂断网时沿用最后一次成功状态。
-            if (functionsLoaded) lastSuccessfulSyncMs = System.currentTimeMillis();
+            lastSuccessfulSyncMs = System.currentTimeMillis();
             try { codeMapping = httpSyncClient.fetchCodeMapping(); }
             catch (RuntimeException error) { log.warn("结果码映射同步失败，保留上一生效版本: {}", error.getMessage()); }
             log.debug("Full sync completed, {} rules", rules.size());

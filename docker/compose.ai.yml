@@ -8,6 +8,8 @@ services:
       TIANSHU_AI_NODE: /opt/tianshu/rule-engine-ai/offline/node.sh
       TIANSHU_AI_WORKER: /opt/tianshu/rule-engine-ai/src/worker.ts
       TIANSHU_AI_PROFILE_ROOT: /data/ai/ai-profiles
+      TIANSHU_DSH_NATIVE_PORT_BASE: "${TIANSHU_DSH_NATIVE_PORT_BASE:-18760}"
+      TIANSHU_DSH_NATIVE_PORT_COUNT: "${TIANSHU_DSH_NATIVE_PORT_COUNT:-10}"
       TIANSHU_AI_DEEPSEEK_KEY: "${TIANSHU_AI_DEEPSEEK_KEY:-}"
     volumes:
       - type: bind

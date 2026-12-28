@@ -68,6 +68,11 @@ class ClusterTest(unittest.TestCase):
         self.assertIn('limit_except GET { deny all; }', assets)
         self.assertIn('proxy_next_upstream error timeout http_404;', assets)
         self.assertEqual(nginx.count('proxy_next_upstream off;'), 2)
+        self.assertEqual(nginx.count('proxy_read_timeout 1800s;'), 2)
+        self.assertIn('hash "$cookie_SESSION:$cookie_JSESSIONID" consistent;', nginx)
+        ai = nginx.split('location ~ ^/(api/rule/ai/|dsh-native/|oauth/callback) {', 1)[1].split('}', 1)[0]
+        self.assertIn('proxy_pass http://ts_edge_ai;', ai)
+        self.assertNotIn('proxy_next_upstream error', ai)
         self.assertIn('set_real_ip_from 10.20.1.9;', nginx)
         self.assertNotIn(' down;', nginx)
         plan = json.loads((self.output / 'plan.json').read_text(encoding='utf-8'))

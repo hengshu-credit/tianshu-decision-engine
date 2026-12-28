@@ -28,8 +28,11 @@ describe('AiOfficialPanel', () => {
     await flushPromises()
 
     expect(wrapper.find('iframe[title="DeepSeek Harness Web"]').exists()).toBe(true)
+    const [signal] = api.aiNativePluginMarket.mock.calls[0]
+    expect(signal.aborted).toBe(false)
     wrapper.unmount()
 
+    expect(signal.aborted).toBe(true)
     expect(api.stopAiNativePluginMarket).not.toHaveBeenCalled()
     expect(api.restartAiNativePluginMarket).not.toHaveBeenCalled()
   })
@@ -82,7 +85,7 @@ describe('AiOfficialPanel', () => {
       dialog.resolve('confirm')
       await flushPromises()
       expect(api.restartAiNativePluginMarket).toHaveBeenCalledTimes(1)
-      expect(api.restartAiNativePluginMarket).toHaveBeenCalledWith('original')
+      expect(api.restartAiNativePluginMarket).toHaveBeenCalledWith('original', expect.any(AbortSignal))
       expect(api.receiveNativeActions.mock.calls[0][1].aborted).toBe(true)
       expect(wrapper.find('iframe').exists()).toBe(false)
       expect(wrapper.get('[role=status]').text()).toContain('正在重启')
@@ -144,6 +147,31 @@ describe('AiOfficialPanel', () => {
       expect(api.aiNativePluginMarket).toHaveBeenCalledTimes(2)
       expect(wrapper.get('iframe').attributes('src')).toBe('https://harness.example.test/?token=fixture')
     } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('慢重启超出原三分钟仍等待一次回执，连接超时后由用户重新连接', async () => {
+    const { wrapper, request } = await openRestartMenu()
+    const pending = Promise.withResolvers()
+    api.restartAiNativePluginMarket.mockReturnValueOnce(pending.promise)
+    vi.useFakeTimers()
+    try {
+      request()
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(181000)
+      expect(wrapper.get('[role=status]').text()).toContain('正在重启')
+      expect(api.restartAiNativePluginMarket).toHaveBeenCalledOnce()
+      pending.reject(Object.assign(Error('timeout'), { code: 'ECONNABORTED' }))
+      await flushPromises()
+      expect(wrapper.get('[role=alert]').text()).toContain('重试不会再次发起重启')
+      await wrapper.get('.ts-official-ai-actions button').trigger('click')
+      await flushPromises()
+      expect(api.restartAiNativePluginMarket).toHaveBeenCalledOnce()
+      expect(api.aiNativePluginMarket).toHaveBeenCalledTimes(2)
+      expect(wrapper.find('iframe').exists()).toBe(true)
+    } finally {
+      vi.useRealTimers()
       wrapper.unmount()
     }
   })

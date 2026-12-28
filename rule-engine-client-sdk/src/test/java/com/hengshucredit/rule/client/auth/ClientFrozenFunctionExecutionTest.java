@@ -34,6 +34,8 @@ public class ClientFrozenFunctionExecutionTest {
             serverOnly.put("requiresServerExecution", true); serverOnly.put("serverExecutionReason", "包含模型执行");
             byte[] body = JSON.toJSONString(Map.of("code", "000000", "message", "成功", "success", true, "data", List.of(updated, serverOnly))).getBytes(StandardCharsets.UTF_8);
             fixture.server.createContext("/api/rule/sync/all", exchange -> fixture.send(exchange, body));
+            fixture.server.createContext("/api/rule/sync/functions/1", exchange -> fixture.send(exchange,
+                    JSON.toJSONBytes(com.hengshucredit.rule.model.ApiResponse.ok(List.of(unavailable)))));
             fixture.client.refreshAll();
             assertValue(2, fixture.client.execute("PURE", new LinkedHashMap<>()));
             assertTrue(fixture.client.getRuleInfo("SERVER_ONLY").isRequiresServerExecution());

@@ -68,6 +68,8 @@ docker compose --env-file .env.server -f docker/docker-compose.server.yml -f doc
 
 **已有部署需单独更新 Web 网关。** 日常安装会保留原 Nginx 配置。先更新同版 AI 镜像及所有 server 副本，确认健康后，备份生效的 Web 网关模板，从本包 `docker/nginx/default.conf` 合并 `tianshu_ai`、`$dsh_target` 映射、内部 `/api/rule/ai/plugins/native/route` 和两条 `/dsh-native/` 转发规则。保留原有代理来源和端口设置，使用具备 `http_auth_request_module` 的 Nginx。核对渲染后的配置，执行 `nginx -t`，通过后再平滑重载。回退到旧版 server 前应先恢复对应网关模板。原网关尚未同步时，多副本仍可能出现连接失败。
 
-多主机入口须将同一会话的 AI 请求、原生页面和回调转给同一台 Web 主机。以两个 ID 末位相同的授权账户分别打开工作台，确认同实例可并发连接、各自的 WebSocket 完成 101 升级，登录回调仍返回原窗口。确认切换账户后不能访问前一账户的原生进程。
+多主机入口须将同一会话的 AI 请求、原生页面和回调转给同一台 Web 主机。打开与重启的服务端总时限为 15 分钟，浏览器为 16 分钟，随包两层代理为 30 分钟。自定义代理须预留完整等待时间，禁止重放重启请求。以两个 ID 末位相同的授权账户分别打开工作台，确认同实例可并发连接、各自的 WebSocket 完成 101 升级，登录回调仍返回原窗口。确认切换账户后不能访问前一账户的原生进程。
+
+增加并发账户前，请先合并同版 `docker/compose.ai.yml` 的两项端口环境映射和上述网关规则，再按[工作台端口配置](ai-native-web.md#本地-docker)调整 `TIANSHU_DSH_NATIVE_PORT_BASE` 和 `TIANSHU_DSH_NATIVE_PORT_COUNT`。保持默认值即可沿用原来的十个内部端口。自定义范围生效后按实际分配的端口验证资源、WebSocket 与回调，不向公网发布内部端口。
 
 升级前备份 `ai-config/`、受控环境文件、Redis、SFTP 数据及主机密钥和 `ai-profiles` 命名卷。该卷下的 `ai-profiles/user-<ID>` 保存账户配置与会话，`ai-workspaces/` 是工作区占位目录，个人文件保存在 SFTP 的 `/ai`。恢复时保留卷中符号链接。先导入新包同版镜像，核对生效配置中的 `AI_SERVER_IMAGE` 后按安装清单更新应用。更换模型配置或密钥后重建 server 容器并重新验收。回退时同时恢复匹配的镜像标签、配置和应用版本。

@@ -224,8 +224,12 @@ public class RuleEngineClientTest {
             @Override public List<CachedRule> fetchAll() {
                 int attempt = attempts.incrementAndGet();
                 if (attempt == 2) throw new ProjectClientAuthenticationException("temporary denial");
-                if (attempt > 2) recovered.countDown();
                 return Collections.emptyList();
+            }
+            @Override public com.hengshucredit.rule.model.ExternalCodeMapping fetchCodeMapping() {
+                // 只有规则及函数均已切换后才能观察恢复结果。
+                if (attempts.get() > 2) recovered.countDown();
+                return com.hengshucredit.rule.model.ExternalCodeMapping.DEFAULT;
             }
         });
         var function = new com.alibaba.fastjson.JSONObject();
@@ -515,6 +519,8 @@ public class RuleEngineClientTest {
             super("http://localhost", 1000);
             this.rules = rules;
         }
+
+        @Override public List<com.alibaba.fastjson.JSONObject> fetchFunctionsAll() { return List.of(); }
 
         @Override
         public List<CachedRule> fetchAll() {

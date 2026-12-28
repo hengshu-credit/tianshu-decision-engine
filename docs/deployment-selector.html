@@ -553,6 +553,7 @@ function environmentFiles(local, enabled, unified, project, externalNetwork, pro
     'ENGINE_NETWORK_EXTERNAL=' + externalNetwork, 'RUNTIME_DIR=./runtime', 'SERVER_REPLICAS=' + (local('ai') ? '1' : '2'),
     'APP_BIND_ADDRESS=127.0.0.1', 'FRONTEND_PORT=9090', 'SERVER_PUBLIC_BIND_ADDRESS=127.0.0.1', 'SERVER_PUBLIC_PORT=8080',
     'WEB_TRUSTED_PROXY=', 'RULE_AUTH_TRUSTED_PROXY_CIDRS=', 'WEB_REAL_IP_HEADER=X-Real-IP')
+  if (local('ai')) optional('AI 工作台 · 每实例内部端口', 'TIANSHU_DSH_NATIVE_PORT_BASE=18760', 'TIANSHU_DSH_NATIVE_PORT_COUNT=10')
   optional('镜像与资源', 'JAVA_IMAGE=eclipse-temurin:17-jre-jammy', 'NGINX_IMAGE=nginx:1.29.1-alpine',
     'SERVER_CPU_LIMIT=2', 'SERVER_MEMORY_LIMIT=' + (local('ai') ? '4g' : '3g'), 'WEB_CPU_LIMIT=0.5', 'WEB_MEMORY_LIMIT=512m',
     'SERVER_JAVA_TOOL_OPTIONS=-Xms256m -Xmx1536m -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=256m -XX:+ExitOnOutOfMemoryError',
@@ -1185,6 +1186,7 @@ for (const button of document.querySelectorAll('[data-mode]')) {
 }
 const fieldNames = {
   AI_SERVER_IMAGE:'AI 服务镜像名称及标签', KIBANA_ES_CA_FILE:'CA 文件绝对路径', CLAMAV_NO_FRESHCLAMD:'停用在线病毒库更新',
+  TIANSHU_DSH_NATIVE_PORT_BASE:'工作台起始端口', TIANSHU_DSH_NATIVE_PORT_COUNT:'工作台连续端口数量',
   TIANSHU_SERVICE_BIND_IP:'Kibana 内网监听地址', NPM_NETWORK:'已有 NPM 网络名称',
   KIBANA_HOST_PORT:'Kibana 宿主端口', PYTHON_RUNTIME_IMAGE:'Python 镜像名称及标签',
   RULE_AUTH_MASTER_KEY:'项目加密主密钥', CORS_ALLOWED_ORIGIN_PATTERNS:'控制台允许来源',
@@ -1479,6 +1481,7 @@ function checkSignature() {
   })
 }
 const ranges = {
+  TIANSHU_DSH_NATIVE_PORT_COUNT:128,
   DELIVERY_HTTP_TIMEOUT_MS:10000, DELIVERY_MAX_AGE_SECONDS:604800, RULE_GLOBAL_ACCESS_TIME_WINDOW_SECONDS:86400,
   RULE_HTTP_TIMEOUT_MS:2147483647, SDK_CACHE_MAX_SIZE:2147483647,
 }
@@ -1494,6 +1497,9 @@ function validateFields(file) {
       if (requiredField(field) && value.startsWith('replace-with-')) message = '请填写真实值'
       if (choicesByKey[key] && !choicesByKey[key].includes(value)) message = '请选择有效的配置'
       if (value && ranges[key] && (!/^\d+$/.test(value) || +value < 1 || +value > ranges[key])) message = '请输入 1 至 ' + ranges[key] + ' 的整数'
+      if (key === 'TIANSHU_DSH_NATIVE_PORT_BASE' && value &&
+          (!/^\d+$/.test(value) || +value < 1024 || +value + Number(env.TIANSHU_DSH_NATIVE_PORT_COUNT || 10) > 65536))
+        message = '工作台端口池须在 1024 至 65535 以内'
       if (value && ['RUNTIME_RULE_SERVER_URL','RULE_SEARCH_URL','KIBANA_ELASTICSEARCH_URL'].includes(key) && !validHttpUrl(value)) {
         message = '请填写有效的 HTTP(S) 地址，去掉凭据、查询参数和片段'
       }

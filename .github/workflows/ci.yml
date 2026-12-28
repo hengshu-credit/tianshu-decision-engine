@@ -184,15 +184,50 @@ jobs:
         run: npm run lint
       - name: Build production bundle
         run: npm run build
+      - name: Share the tested build with both browser shards
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: rule-engine-web/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  frontend-browser:
+    name: Chromium (${{ matrix.shard }}/2)
+    needs: frontend
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      options: --shm-size=1g
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rule-engine-web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: rule-engine-web/package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v5
+        with:
+          name: frontend-dist
+          path: rule-engine-web/dist
       - name: Verify bundled Chromium
         run: node -e "const fs = require('node:fs'); fs.accessSync(require('playwright').chromium.executablePath(), fs.constants.X_OK)"
       - name: Run dist E2E
-        run: npm run test:e2e:dist
+        run: npm run test:e2e:dist -- --shard=${{ matrix.shard }}/2
       - name: Upload navigation timings and errors
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: navigation-audit
+          name: navigation-audit-${{ matrix.shard }}
           path: rule-engine-web/test-results/**/navigation-audit.json
           if-no-files-found: ignore
           retention-days: 7
@@ -200,7 +235,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: frontend-browser-failures
+          name: frontend-browser-failures-${{ matrix.shard }}
           path: rule-engine-web/test-results
           if-no-files-found: ignore
           retention-days: 7

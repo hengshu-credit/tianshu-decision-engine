@@ -916,6 +916,106 @@ test('分流实验验证执行加载 Schema 表单并提交嵌套参数，生产
   assertClean()
 })
 
+function executionFilterData() {
+  const apiData = createOperationsApiData()
+  const rules = [
+    { id: 101, ruleCode: 'age_rule', ruleName: '年龄判断规则', modelType: 'TABLE' },
+    { id: 102, ruleCode: 'amount_rule', ruleName: '金额规则集', modelType: 'RULE_SET' },
+  ]
+  apiData.set('/api/rule/definition/list', ({ url }) => {
+    const type = url.searchParams.get('modelType')
+    // 保留两个候选，覆盖没有先输入字符、直接点另一条建议的路径。
+    const records = rules.filter(row => !type || type === row.modelType)
+    return { records, total: records.length }
+  })
+  apiData.set('/api/rule/definition/versions/101', [{ businessVersion: 3, version: 18 }])
+  apiData.set('/api/rule/definition/versions/102', [{ businessVersion: 5, version: 20 }])
+  return apiData
+}
+
+async function chooseExecutionVersion(page, scope, code, version) {
+  await scope.getByLabel('执行版本范围').click()
+  const menu = page.locator('.execution-version-menu:visible')
+  await menu.locator('.execution-rule-option').filter({ hasText: code }).hover()
+  await menu.locator('.execution-version-option').filter({ hasText: version }).click()
+  await expect(menu).toBeHidden()
+}
+
+test('执行日志在规则、规则集和版本之间切换后查询与缓存都不带原规则条件', async ({ page }) => {
+  const apiData = executionFilterData()
+  const { assertClean } = await installDistRoutes(page, { apiData })
+  await page.goto('http://tianshu.local/index.html#/log')
+  const input = page.getByPlaceholder('全部规则', { exact: true })
+  const version = page.getByLabel('执行版本范围')
+  const query = async (expected, trigger = () => page.getByRole('button', { name: '查询', exact: true }).click()) => {
+    const outgoing = page.waitForRequest('**/api/rule/log/list?*')
+    await trigger()
+    const params = Object.fromEntries(new URL((await outgoing).url()).searchParams)
+    expect(params).toMatchObject(expected)
+    expect(params).not.toHaveProperty('ruleName')
+    if (!expected.ruleId) expect(params).not.toHaveProperty('ruleId')
+    if (!expected.ruleVersion) expect(params).not.toHaveProperty('ruleVersion')
+  }
+  const amount = { ruleCode: 'amount_rule', versionMode: 'ALL' }
+  const age = { ruleId: '101', ruleCode: 'age_rule', versionMode: 'FIXED', ruleVersion: '3' }
+  await chooseExecutionVersion(page, page, 'age_rule', 'v3')
+  await expect(input).toHaveValue('age_rule')
+  await query(age)
+  await query(age, () => page.reload())
+  await expect(version).toHaveValue('年龄判断规则 · v3')
+  await input.click()
+  await page.getByRole('option', { name: '金额规则集', exact: true }).click()
+  await expect(input).toHaveValue('amount_rule')
+  await expect(version).toHaveValue('选择规则及版本')
+  await query(amount)
+  await query(amount, () => page.reload())
+  await expect(version).toHaveValue('选择规则及版本')
+  await chooseExecutionVersion(page, page, 'age_rule', 'v3')
+  await input.fill('custom_input')
+  await query({ ruleCode: 'custom_input', versionMode: 'ALL' }, () => input.press('Enter'))
+  await chooseExecutionVersion(page, page, 'age_rule', 'v3')
+  await chooseExecutionVersion(page, page, 'amount_rule', '最新版')
+  await expect(input).toHaveValue('amount_rule')
+  await expect(version).toHaveValue('金额规则集 · 最新版')
+  await query({ ruleCode: 'amount_rule', ruleId: '102', versionMode: 'LATEST' })
+  await input.hover()
+  await page.locator('.remote-filter-input:has(input[placeholder="全部规则"]) .el-input__clear').click()
+  await expect(version).toHaveValue('选择规则及版本')
+  await query({ ruleCode: '', versionMode: 'ALL' })
+  await chooseExecutionVersion(page, page, 'age_rule', 'v3')
+  await page.getByRole('tab', { name: '规则集命中统计' }).click()
+  await page.getByPlaceholder('全部规则集').fill('amount')
+  await page.getByRole('option', { name: '金额规则集', exact: true }).click()
+  await page.getByRole('tab', { name: '执行明细' }).click()
+  await query(amount)
+  await chooseExecutionVersion(page, page, 'amount_rule', 'v5')
+  await page.getByRole('button', { name: '清除规则及版本' }).click()
+  await expect(input).toHaveValue('')
+  await query({ ruleCode: '', versionMode: 'ALL' })
+  assertClean()
+})
+
+test('计费明细和汇总共用版本筛选，清除后不再携带规则限制', async ({ page }) => {
+  const { assertClean } = await installDistRoutes(page, { apiData: executionFilterData() })
+  await page.goto('http://tianshu.local/index.html#/billing')
+  for (const [tab, path] of [['计费明细', 'record'], ['计费汇总', 'summary']]) {
+    const scope = await activateTab(page, tab)
+    if (path === 'summary') await selectLegacySummary(page)
+    await chooseExecutionVersion(page, scope, 'age_rule', 'v3')
+    const query = async () => {
+      const request = page.waitForRequest('**/api/rule/billing/' + path + '/list?*')
+      await scope.getByRole('button', { name: '查询', exact: true }).click()
+      return Object.fromEntries(new URL((await request).url()).searchParams)
+    }
+    expect(await query()).toMatchObject({ ruleId: '101', ruleVersion: '3', versionMode: 'FIXED' })
+    await scope.getByRole('button', { name: '清除规则及版本' }).click()
+    const cleared = await query()
+    expect(cleared.versionMode).toBe('ALL')
+    for (const field of ['ruleId', 'ruleCode', 'ruleName', 'ruleVersion']) expect(cleared).not.toHaveProperty(field)
+  }
+  assertClean()
+})
+
 test('执行日志详情和规则集命中统计可用', async ({ page }) => {
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(error.message))

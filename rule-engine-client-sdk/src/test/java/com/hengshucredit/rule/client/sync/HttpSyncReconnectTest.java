@@ -15,6 +15,39 @@ import static org.junit.Assert.assertEquals;
 
 public class HttpSyncReconnectTest {
 
+    @Test(timeout = 20000)
+    public void reusesConnectionWithinSyncButReleasesItBeforeNextHeartbeat() throws Exception {
+        var worker = Executors.newSingleThreadExecutor();
+        try (var listener = new ServerSocket(0, 3, InetAddress.getByName("127.0.0.1"))) {
+            listener.setSoTimeout(4000);
+            var exchange = worker.submit(() -> {
+                try (var socket = listener.accept()) {
+                    socket.setSoTimeout(10000);
+                    var input = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                    for (String path : java.util.List.of("functions/all", "all")) {
+                        assertEquals("GET /api/rule/sync/" + path + " HTTP/1.1", input.readLine());
+                        String header;
+                        while ((header = input.readLine()) != null && !header.isEmpty()) { /* read headers */ }
+                        byte[] body = JSON.toJSONBytes(com.hengshucredit.rule.model.ApiResponse.ok(java.util.List.of()));
+                        var output = socket.getOutputStream();
+                        output.write(("HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: "
+                                + body.length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                        output.write(body);
+                        output.flush();
+                    }
+                    // 服务端不主动断开，确认客户端主动回收，避免连接寿命与五分钟心跳竞争。
+                    return input.read();
+                }
+            });
+            var client = new HttpSyncClient("http://127.0.0.1:" + listener.getLocalPort(), 3000);
+            assertEquals(java.util.List.of(), client.fetchFunctionsAll());
+            assertEquals(java.util.List.of(), client.fetchAll());
+            assertEquals(Integer.valueOf(-1), exchange.get(12, TimeUnit.SECONDS));
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
     @Test(timeout = 10000)
     public void retriesDisconnectedFunctionGetOnceWithFreshAuthentication() throws Exception {
         var worker = Executors.newSingleThreadExecutor();

@@ -111,6 +111,99 @@ public class AiNativeMarketTest {
         market.close();
     }
 
+    @Test public void callbackDoesNotStartOrReplaceAProcess() {
+        request.getSession();
+        request.setParameter("existingOnly", "true");
+        var owner = controller(7L, Set.of(AiController.USE));
+        assertThrows(IllegalArgumentException.class, () -> owner.nativePluginMarket(request));
+        assertTrue(processes.isEmpty());
+        var original = market.open(7L, "owner", "https://example.test");
+        assertEquals(original, owner.nativePluginMarket(request).getData());
+        market.stop(7L, "owner");
+        assertThrows(IllegalArgumentException.class, () -> owner.nativePluginMarket(request));
+    }
+
+    @Test public void extendedPoolHonorsTheConfiguredBoundaryAndOnlyRegistersAnActiveOwnersPort() throws Exception {
+        for (int[] invalid : new int[][]{{1023, 12}, {65535, 2}, {18760, 0}, {18760, 129}}) {
+            assertThrows(IllegalArgumentException.class, () -> new AiNativeMarket(null, "", 8080, invalid[0], invalid[1]));
+        }
+        int available;
+        try (var probe = new java.net.ServerSocket(0)) { available = probe.getLocalPort(); }
+        var service = new AiNativeMarket(null, "", 8080, available - 11, 12, Duration.ofSeconds(8), this::launch);
+        try {
+            service.open(11, "owner");
+            assertEquals(available, ports.get(11L).intValue());
+            assertTrue(service.ownsPort(11, available));
+            assertFalse(service.ownsPort(12, available));
+            assertFalse(service.ownsPort(11, available + 1));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test(timeout = 12000) public void totalDeadlineInterruptsASlowInstallerAndReleasesTheSingleSlot() throws Exception {
+        var child = new java.util.concurrent.atomic.AtomicReference<Process>();
+        var service = new AiNativeMarket(null, "", 8080, 18769, 1, Duration.ofSeconds(2),
+                (user, origin, restarting, port) -> {
+                    if (user != 7) return launch(user, origin, restarting, port);
+                    try {
+                        child.set(installer("silent"));
+                        AiNativeMarket.awaitCommand(child.get(), Duration.ofSeconds(30));
+                        throw new AssertionError("静默进程不应正常结束");
+                    } catch (InterruptedException cancelled) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(cancelled);
+                    } catch (Exception failure) {
+                        throw new AssertionError(failure);
+                    }
+                });
+        try {
+            var failure = assertThrows(IllegalArgumentException.class, () -> service.open(7, "owner"));
+            assertTrue(failure.getMessage().contains("超时"));
+            assertTrue(child.get().waitFor(3, TimeUnit.SECONDS));
+            service.stop(7L, "owner");
+            service.open(17L, "other");
+            assertTrue(service.ownsPort(17, 18769));
+            assertFalse(service.ownsPort(7, 18769));
+        } finally {
+            service.close();
+            if (child.get() != null) child.get().destroyForcibly();
+        }
+    }
+
+    @Test(timeout = 9000) public void expiredSameAccountWaiterNeverStartsALateOperation() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var launchCount = new java.util.concurrent.atomic.AtomicInteger();
+        var service = new AiNativeMarket(null, "", 8080, 18760, 10, Duration.ofMillis(800),
+                (user, origin, restarting, port) -> {
+                    launchCount.incrementAndGet();
+                    entered.countDown();
+                    // 模拟退出前必须完成的清理，等待者在持锁方释放前已经超时。
+                    try {
+                        release.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException interrupted) {
+                        try { release.await(5, TimeUnit.SECONDS); }
+                        catch (InterruptedException again) { Thread.currentThread().interrupt(); }
+                    }
+                    throw new IllegalStateException("已退出");
+                });
+        try {
+            var first = CompletableFuture.supplyAsync(() ->
+                    assertThrows(IllegalArgumentException.class, () -> service.open(7, "first")));
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> service.open(7, "second"))
+                    .getMessage().contains("超时"));
+            assertTrue(first.get(2, TimeUnit.SECONDS).getMessage().contains("超时"));
+            release.countDown();
+            service.stop(7L, "owner");
+            assertEquals(1, launchCount.get());
+        } finally {
+            release.countDown();
+            service.close();
+        }
+    }
+
     @Test public void sameSuffixAccountsGetSeparatePortsAndRouteOnlyToTheirOwnProcess() {
         request.getSession();
         var owner = controller(7L, Set.of(AiController.USE));

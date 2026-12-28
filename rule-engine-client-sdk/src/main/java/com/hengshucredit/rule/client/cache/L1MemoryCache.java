@@ -402,6 +402,12 @@ public class L1MemoryCache {
      * @return false 表示期间的变更已无法可靠合并或有更新快照，本次结果被放弃
      */
     public boolean replaceSnapshot(List<CachedRule> rules, long start) {
+        return replaceSnapshot(rules, start, publish -> { publish.run(); return true; });
+    }
+
+    /** 最后一步由调用方同时核对函数目录。拒绝时不运行发布动作，旧规则和反向索引均不变。 */
+    public boolean replaceSnapshot(List<CachedRule> rules, long start,
+                                   java.util.function.Predicate<Runnable> commit) {
         if (rules == null) {
             throw new IllegalArgumentException("Rule snapshot must not be null");
         }
@@ -457,7 +463,7 @@ public class L1MemoryCache {
                 entry.getValue().preparedFor = preparedFor;
                 snapshot.put(entry.getKey(), entry.getValue());
             }
-            cache = snapshot;
+            if (!commit.test(() -> cache = snapshot)) return false;
             latestById.clear();
             snapshot.forEach((key, value) -> { if (!value.rule.isFixedVersion() && value.rule.getDefinitionId() != null) latestById.put(value.rule.getDefinitionId(), key); });
             // 此快照请求开始前就在途的单规则刷新必须服从较新的完整快照。

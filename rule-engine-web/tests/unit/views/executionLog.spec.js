@@ -478,6 +478,38 @@ describe('ExecutionLog — 筛选与分页', () => {
     })
   })
 
+  test.each(['amount_rule', 'custom_input', ''])('规则编码更新为“%s”即解除旧版本，发送与回显一致', async code => {
+    const vm = wrapper.vm
+    Object.assign(vm.qp, { ruleId: 101, ruleCode: 'age_rule', ruleName: '年龄规则', versionMode: 'FIXED',
+      ruleVersion: 3, revisionId: 7, traceId: 'trace' })
+    vm.updateRuleCode(code)
+    expect(vm.qp).toMatchObject({ ruleCode: code, ruleName: '', ruleId: null, versionMode: 'ALL', ruleVersion: null, revisionId: null, traceId: 'trace' })
+    requestApi.mockResolvedValueOnce({ data: { records: [], total: 0 } })
+    await vm.load()
+    const params = requestApi.mock.calls.at(-1)[0].params
+    expect(params).toMatchObject({ ruleCode: code, ruleId: null, versionMode: 'ALL', ruleVersion: null, traceId: 'trace' })
+    expect(params).not.toHaveProperty('ruleName')
+    window.sessionStorage.removeItem('qlexpress.pageState.ExecutionLog:project:all')
+  })
+
+  test('按同一绑定恢复已确认版本，历史混合缓存仅保留手输条件，重置清除名称', () => {
+    const vm = wrapper.vm
+    const key = 'qlexpress.pageState.ExecutionLog:project:all'
+    const chosen = { ruleId: '9007199254740993', ruleCode: 'age_rule', ruleName: '年龄规则', versionMode: 'FIXED', ruleVersion: 3 }
+    Object.assign(vm.qp, chosen)
+    vm.saveCachedState()
+    vm.updateRuleCode('other')
+    vm.restoreCachedState()
+    expect(vm.qp).toMatchObject(chosen)
+    window.sessionStorage.setItem(key, JSON.stringify({ qp: { ...chosen, ruleCode: 'another', traceId: 'trace-2' } }))
+    vm.restoreCachedState()
+    expect(vm.qp).toMatchObject({ ruleCode: 'another', ruleId: null, ruleName: '', versionMode: 'ALL', ruleVersion: null, traceId: 'trace-2' })
+    Object.assign(vm.qp, chosen)
+    vm.resetQuery()
+    expect(vm.qp).toMatchObject({ ruleCode: '', ruleId: null, ruleName: '', versionMode: 'ALL', ruleVersion: null })
+    window.sessionStorage.removeItem(key)
+  })
+
   test('规则集统计重置后刷新统计，查询前保留条件', async () => {
     wrapper.vm.activeView = 'ruleSetStats'
     wrapper.vm.qp.ruleCode = 'risk'

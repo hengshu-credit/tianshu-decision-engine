@@ -445,8 +445,15 @@ test('环境文件按部署位置和用途选择参数，覆盖两个示例的�
   const split = plan(allLocal)
   const remote = unified({ python: 'external', es: 'external', kibana: 'local', sdk: 'local' })
   const local = unified(allLocal)
+  const withAi = [plan({ ai: 'local' }), unified({ ai: 'local' })]
+  for (const selected of withAi) {
+    assert.match(selected.env, /^(?:# *)?TIANSHU_DSH_NATIVE_PORT_BASE=18760$/m)
+    assert.match(selected.env, /^(?:# *)?TIANSHU_DSH_NATIVE_PORT_COUNT=10$/m)
+  }
+  for (const selected of [split, local, remote]) assert.doesNotMatch(selected.env, /TIANSHU_DSH_NATIVE_PORT_/)
   for (const [file, texts] of [
-    ['server', [split.env, local.env, remote.env]], ['client', [split.sdkEnv, local.sdkEnv]]
+    ['server', [split.env, local.env, remote.env, ...withAi.map(selected => selected.env)]],
+    ['client', [split.sdkEnv, local.sdkEnv]]
   ]) {
     const template = readFileSync(join(root, '.env.' + file + '.example'), 'utf8')
     const keys = text => [...text.matchAll(/^(?:# *)?([A-Z][A-Z_0-9]+)=/gm)].map(match => match[1])

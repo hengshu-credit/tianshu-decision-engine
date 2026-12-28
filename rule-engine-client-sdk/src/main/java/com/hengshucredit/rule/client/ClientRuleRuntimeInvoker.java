@@ -5,6 +5,7 @@ import com.alibaba.qlexpress4.Express4Runner;
 import com.hengshucredit.rule.client.cache.CachedRule;
 import com.hengshucredit.rule.client.cache.L1MemoryCache;
 import com.hengshucredit.rule.client.sync.HttpSyncClient;
+import com.hengshucredit.rule.client.function.ClientFunctionRegistrar;
 import com.hengshucredit.rule.core.engine.InputFieldValidator;
 import com.hengshucredit.rule.core.engine.InputParameterBinder;
 import com.hengshucredit.rule.core.engine.QLExpressEngine;
@@ -44,6 +45,7 @@ class ClientRuleRuntimeInvoker {
     private final QLExpressEngine engine;
     private final RuleEngineClientConfig config;
     private final Function<String, CachedRule> codeRuleLoader;
+    private final ClientFunctionRegistrar functionRegistrar;
     private final AtomicBoolean registered = new AtomicBoolean(false);
     private final ThreadLocal<ExecutionFrame> currentFrame = new ThreadLocal<>();
 
@@ -57,7 +59,7 @@ class ClientRuleRuntimeInvoker {
      */
     ClientRuleRuntimeInvoker(L1MemoryCache l1Cache, HttpSyncClient httpSyncClient,
                              QLExpressEngine engine, RuleEngineClientConfig config) {
-        this(l1Cache, httpSyncClient, engine, config, null);
+        this(l1Cache, httpSyncClient, engine, config, null, null);
     }
 
     /**
@@ -68,15 +70,34 @@ class ClientRuleRuntimeInvoker {
      * @param engine 执行子规则的引擎
      * @param config 项目身份和追踪默认值
      * @param codeRuleLoader 可选加载函数，传 null 时自行查缓存和回源
+     * @param functionRegistrar 按执行固定远端函数，独立调用器可不配置
      */
     ClientRuleRuntimeInvoker(L1MemoryCache l1Cache, HttpSyncClient httpSyncClient,
                              QLExpressEngine engine, RuleEngineClientConfig config,
-                             Function<String, CachedRule> codeRuleLoader) {
+                             Function<String, CachedRule> codeRuleLoader, ClientFunctionRegistrar functionRegistrar) {
         this.l1Cache = l1Cache;
         this.httpSyncClient = httpSyncClient;
         this.engine = engine;
         this.config = config;
         this.codeRuleLoader = codeRuleLoader;
+        this.functionRegistrar = functionRegistrar;
+    }
+
+    record Selection(CachedRule rule, ClientFunctionRegistrar.RemoteSnapshot functions) {
+        ClientFunctionRegistrar.Binding bind() {
+            return functions == null ? null : functions.bind();
+        }
+    }
+
+    /** 在回源前后核对同一目录。若跨过发布点，只重选规则，不重放已经开始的执行。 */
+    Selection select(java.util.function.Supplier<CachedRule> load) {
+        if (functionRegistrar == null) return new Selection(load.get(), null);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            var before = functionRegistrar.remoteSnapshot();
+            var rule = load.get();
+            if (before == functionRegistrar.remoteSnapshot()) return new Selection(rule, before);
+        }
+        throw new IllegalStateException("规则加载期间函数目录持续变更，请重试");
     }
 
     /**
@@ -299,17 +320,15 @@ class ClientRuleRuntimeInvoker {
             }
         }
         String key = id + ":" + (binding == null ? "LATEST" : binding);
-        CachedRule rule = frame.resolvedRules.get(key);
-        if (rule == null) {
-            rule = l1Cache.getById(id, binding);
-            if (rule == null) {
-                rule = l1Cache.loadById(id, binding, httpSyncClient::fetchRuleById);
-                if (rule == null)
-                    throw new IllegalArgumentException("指定规则版本不存在或不可访问: " + key);
-            }
-            frame.resolvedRules.put(key, rule);
-        }
-        return doExecuteRule(rule.getRuleCode(), rule);
+        Long definitionId = id, bindingId = binding;
+        Selection selected = frame.resolvedRules.computeIfAbsent(key, ignored -> select(() -> {
+            var cached = l1Cache.getById(definitionId, bindingId);
+            if (cached != null) return cached;
+            var loaded = l1Cache.loadById(definitionId, bindingId, httpSyncClient::fetchRuleById);
+            if (loaded == null) throw new IllegalArgumentException("指定规则版本不存在或不可访问: " + key);
+            return loaded;
+        }));
+        return doExecuteRule(selected.rule().getRuleCode(), selected);
     }
     /**
      * 校验脚本传来的资源标识，拒绝零、符号和前导零。
@@ -400,7 +419,7 @@ class ClientRuleRuntimeInvoker {
      * @throws IllegalStateException 缺少执行帧、发生循环、依赖服务端或子规则执行失败
      * @throws RuleTerminationSignal 子规则要求终止整条调用链
      */
-    private Object doExecuteRule(String ruleCode, CachedRule selected) {
+    private Object doExecuteRule(String ruleCode, Selection selected) {
         if (!hasText(ruleCode)) {
             throw new IllegalArgumentException("调用规则编码不能为空");
         }
@@ -411,7 +430,8 @@ class ClientRuleRuntimeInvoker {
         if (frame.stack.contains(ruleCode)) {
             throw new IllegalStateException("规则调用存在循环: " + buildCyclePath(frame.stack, ruleCode));
         }
-        CachedRule cached = selected == null ? getCachedRule(ruleCode) : selected;
+        if (selected == null) selected = select(() -> getCachedRule(ruleCode));
+        CachedRule cached = selected.rule();
         if (cached == null) {
             throw new IllegalArgumentException("调用规则不存在或未同步: " + ruleCode);
         }
@@ -428,7 +448,8 @@ class ClientRuleRuntimeInvoker {
         frame.stack.addLast(ruleCode);
         long childStart = System.currentTimeMillis();
         CachedRule caller = frame.currentRule;
-        try (var ignored = frame.requestContext.bindFunctions(cached.getPreparedFunctions())) {
+        try (var remote = selected.bind();
+             var ignored = frame.requestContext.bindFunctions(cached.getPreparedFunctions())) {
             frame.currentRule = cached;
             setRuleContext(cached, childTrace.getTraceId());
             // 对齐服务端子规则，仅重绑声明类型，父规则已处理继承及显式覆盖的校验项。
@@ -602,7 +623,7 @@ class ClientRuleRuntimeInvoker {
         private RuntimeContextBridge.ContextScope contextScope;
         private com.hengshucredit.rule.core.engine.RequestContext.FunctionScope functionScope;
         private CachedRule currentRule;
-        private final Map<String, CachedRule> resolvedRules = new LinkedHashMap<>();
+        private final Map<String, Selection> resolvedRules = new LinkedHashMap<>();
         private Object context;
         private final Deque<String> stack = new ArrayDeque<>();
         private final Deque<RuleTraceFrame> traceStack = new ArrayDeque<>();

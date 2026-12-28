@@ -35,6 +35,24 @@ function serveDshEntry(server, prefixes) {
   })
 }
 
+// 本机代理仅支持配置范围内的端口。HTTP 和 WebSocket 均先通过同一登录会话
+// 确认当前进程的端口归属；失败时 Vite 的 bypass=false 直接结束请求，不访问本机端口。
+function nativePortGuard(apiTarget, prefix, port) {
+  const verify = new URL('/api/rule/ai/plugins/native/route', apiTarget)
+  return async request => {
+    if (!request.url?.startsWith(prefix + '/') || !request.headers.cookie) return false
+    try {
+      const response = await fetch(verify, {
+        headers: { Cookie: request.headers.cookie, 'X-Tianshu-Dsh-Port': String(port) },
+        redirect: 'error', signal: AbortSignal.timeout(10000),
+      })
+      await response.body?.cancel()
+      if (response.status === 204 && response.headers.get('x-tianshu-dsh-port') === String(port)) return
+    } catch { /* 未取得当前账户的确认，禁止转发。 */ }
+    return false
+  }
+}
+
 // 使用现有 /assets/ 长缓存与 JSON gzip。原 public 路径仍供旧版页面使用。
 const publicDir = path.join(projectRoot, 'public')
 function versionedPublicAssets() {
@@ -56,8 +74,11 @@ export default defineConfig(({ mode, command }) => {
   const env = loadSourceEnvironment(path.resolve(projectRoot, '..'), 'server')
   const apiTarget = env.VITE_DEV_PROXY || `http://localhost:${env.SERVER_PORT || 8080}`
   const ProxyAgent = apiTarget.startsWith('https:') ? HttpsAgent : HttpAgent
-  const nativePortBase = Number(env.VITE_DSH_NATIVE_PORT_BASE || 18760)
-  const nativePrefixes = Array.from({ length: 10 }, (_, index) => `/dsh-native/${nativePortBase + index}`)
+  const nativePortBase = Number(env.VITE_DSH_NATIVE_PORT_BASE || env.TIANSHU_DSH_NATIVE_PORT_BASE || 18760)
+  const nativePortCount = Number(env.TIANSHU_DSH_NATIVE_PORT_COUNT || 10)
+  if (!Number.isInteger(nativePortBase) || !Number.isInteger(nativePortCount) || nativePortCount < 1 || nativePortCount > 128
+      || nativePortBase < 1024 || nativePortBase + nativePortCount > 65536) throw Error('Harness 内部端口池仅支持 1024 至 65535 范围内的 1 至 128 个端口')
+  const nativePrefixes = Array.from({ length: nativePortCount }, (_, index) => `/dsh-native/${nativePortBase + index}`)
 
   return {
     envDir: false,
@@ -169,6 +190,7 @@ export default defineConfig(({ mode, command }) => {
           const port = nativePortBase + index
           return [prefix, {
             target: `http://127.0.0.1:${port}`,
+            bypass: nativePortGuard(apiTarget, prefix, port),
             changeOrigin: false,
             ws: true,
             rewrite: path => path.startsWith(prefix) ? path.slice(prefix.length) || '/' : path,

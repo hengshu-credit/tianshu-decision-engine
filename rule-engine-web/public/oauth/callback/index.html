@@ -31,7 +31,7 @@
 
       // 与工作台共用登录会话。只取当前账户的同源代理路径，不转发实例令牌或回调附带的其他参数。
       const options = { mode: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(45000) }
-      const response = await fetch('/api/rule/ai/plugins/native', options)
+      const response = await fetch('/api/rule/ai/plugins/native?existingOnly=true', options)
       if (!response.ok) return false
       const result = await response.json()
       if (!result.success || !result.data?.url) return false

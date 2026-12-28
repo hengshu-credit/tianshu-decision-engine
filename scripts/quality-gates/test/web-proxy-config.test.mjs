@@ -50,7 +50,7 @@ test('DSH 登录回调直接返回独立页面，授权码转发保留 Host 和�
   const routes = nginx.split('location ~ ^/dsh-native/')
   // Nginx 按顺序选中第一个匹配的正则 location，通用转发不能抢先匹配授权回调。
   const callback = routes[1]?.split('}')[0] ?? ''
-  assert.ok(callback.startsWith('(?<dsh_port>1876[0-9])/oauth/callback$'))
+  assert.ok(callback.startsWith('(?<dsh_port>[1-9][0-9][0-9][0-9][0-9]?)/oauth/callback$'))
   assert.match(callback, /access_log off;/)
   assert.match(callback, /proxy_set_header Host \$http_host;/)
   assert.match(callback, /proxy_pass http:\/\/\$dsh_target\/oauth\/callback\$is_args\$args;/)
@@ -66,7 +66,8 @@ test('Harness 回调、普通资源和 WebSocket 先通过 AI 的同一会话上
   assert.match(nginx, /upstream tianshu_ai \{[^}]+hash "\$cookie_SESSION:\$cookie_JSESSIONID";/)
   assert.match(nginx, /location \/api\/rule\/ai\/ \{[^}]+proxy_pass http:\/\/tianshu_ai;/)
   assert.ok(nginx.includes('map "$dsh_instance:$dsh_owned_port" $dsh_target'))
-  assert.ok(nginx.includes('~^([0-9.]+):8080:(1876[0-9])$ $1:$2;'))
+  assert.ok(nginx.includes('~^([0-9.]+):8080:([1-9][0-9][0-9][0-9][0-9]?)$ $1:$2;'))
+  assert.ok(nginx.includes('rewrite ^/dsh-native/[1-9][0-9][0-9][0-9][0-9]?/(.*)$ /$1 break;'))
   const routes = nginx.split('location ~ ^/dsh-native/').slice(1)
   assert.equal(routes.length, 2)
   for (const location of routes) {
@@ -79,4 +80,17 @@ test('Harness 回调、普通资源和 WebSocket 先通过 AI 的同一会话上
   }
   assert.doesNotMatch(nginx, /proxy_pass http:\/\/server:\$dsh_port/)
   assert.match(routes[1], /proxy_set_header Upgrade \$http_upgrade;/)
+})
+
+test('同源和内网 AI 请求均可等待冷启动全程，网关不重放重启', () => {
+  const nginx = readFileSync(new URL('../../../docker/nginx/default.conf', import.meta.url), 'utf8')
+  const locations = nginx.split('location /api/rule/ai/ {').slice(1)
+  assert.equal(locations.length, 2)
+  for (const location of locations) {
+    const block = location.split('}')[0]
+    assert.match(block, /proxy_pass http:\/\/tianshu_ai;/)
+    assert.match(block, /proxy_read_timeout 1800s;/)
+    assert.match(block, /proxy_send_timeout 1800s;/)
+    assert.match(block, /proxy_next_upstream off;/)
+  }
 })

@@ -34,7 +34,7 @@ public class ClientRuleLoadRaceTest {
         CountDownLatch captured = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         set(client, "httpSyncClient", new HttpSyncClient("http://localhost", 1000) {
-            @Override public java.util.List<com.alibaba.fastjson.JSONObject> fetchFunctions(long id) { return null; }
+            @Override public java.util.List<com.alibaba.fastjson.JSONObject> fetchFunctions(long id) { return java.util.List.of(); }
             @Override public com.hengshucredit.rule.model.ExternalCodeMapping fetchCodeMapping() {
                 return com.hengshucredit.rule.model.ExternalCodeMapping.DEFAULT;
             }

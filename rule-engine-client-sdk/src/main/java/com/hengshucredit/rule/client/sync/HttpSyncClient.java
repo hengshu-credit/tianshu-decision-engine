@@ -36,6 +36,7 @@ public class HttpSyncClient {
     private static final Logger log = LoggerFactory.getLogger(HttpSyncClient.class);
     private static final MediaType JSON_MEDIA_TYPE = MediaType.parse("application/json; charset=utf-8");
     private final OkHttpClient httpClient;
+    private final OkHttpClient syncClient;
     private final String serverUrl;
     private final HttpUrl baseUrl;
     private final ClientRequestAuthenticator authenticator;
@@ -83,7 +84,7 @@ public class HttpSyncClient {
     }
 
     /**
-     * 建立同步与执行共用的 HTTP 客户端，禁用自动重试和重定向以防业务请求被重放。
+     * 同步与执行共用请求配置，分开管理连接池，禁用自动重试和重定向以防业务请求被重放。
      *
      * @param serverUrl 不含凭据、查询串或片段的 HTTP(S) 根地址
      * @param timeoutMs 连接、读取及总调用超时毫秒数
@@ -111,6 +112,11 @@ public class HttpSyncClient {
                 .retryOnConnectionFailure(false)
                 .followRedirects(false)
                 .followSslRedirects(false)
+                .build();
+        // 默认五分钟的空闲寿命与全量心跳周期相同，下一轮可能借到上游已关闭的连接。
+        // 只读同步在本轮内复用连接，提前回收空闲连接，不改变执行和投递通道的连接策略。
+        this.syncClient = httpClient.newBuilder()
+                .connectionPool(new okhttp3.ConnectionPool(5, 5, TimeUnit.SECONDS))
                 .build();
     }
 
@@ -220,7 +226,9 @@ public class HttpSyncClient {
                 List<CachedRule> rules = new ArrayList<>();
                 for (int i = 0; i < arr.size(); i++) {
                     CachedRule r = toCachedRule(arr.getJSONObject(i));
-                    if (r != null) rules.add(r);
+                    if (r == null || r.getRuleCode() == null || r.getRuleCode().isBlank())
+                        throw new IllegalStateException("全量规则快照缺少规则编码");
+                    rules.add(r);
                 }
                 return rules;
             }
@@ -552,13 +560,13 @@ public class HttpSyncClient {
     private Response syncGet(String url) throws java.io.IOException {
         Request original = new Request.Builder().url(url).get().build();
         try {
-            return httpClient.newCall(authenticate(original)).execute();
+            return syncClient.newCall(authenticate(original)).execute();
         } catch (java.io.InterruptedIOException | javax.net.ssl.SSLException | java.net.ProtocolException failure) {
             throw failure;
         } catch (java.io.IOException disconnected) {
             if (Thread.currentThread().isInterrupted()) throw disconnected;
             // 不复用另一个可能已过期的空闲连接，也不影响其他并发业务请求的连接池。
-            var retry = httpClient.newBuilder()
+            var retry = syncClient.newBuilder()
                     .connectionPool(new okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS)).build();
             return retry.newCall(authenticate(original)).execute();
         }

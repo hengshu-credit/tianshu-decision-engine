@@ -52,7 +52,8 @@
           </el-form-item>
           <el-form-item label="规则">
             <remote-filter-select
-              v-model:value="qp.ruleCode"
+              :value="qp.ruleCode"
+              @update:value="updateRuleCode"
               :fetch-options="fetchRuleOptions"
               option-label-key="ruleName"
               option-value-key="ruleCode"
@@ -313,7 +314,8 @@
           </el-form-item>
           <el-form-item label="规则集">
             <remote-filter-select
-              v-model:value="qp.ruleCode"
+              :value="qp.ruleCode"
+              @update:value="updateRuleCode"
               :fetch-options="fetchRuleSetOptions"
               option-label-key="ruleName"
               option-value-key="ruleCode"
@@ -632,6 +634,7 @@ import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ExecutionVersionFilter from '@/components/common/ExecutionVersionFilter.vue'
+import { executionRuleSelection } from '@/utils/executionVersion'
 import ExecutionRelations from '@/components/ExecutionRelations.vue'
 import ExecutionDiagnosisPanel from '@/components/common/ExecutionDiagnosisPanel.vue'
 import { View as ElIconView, Connection as ElIconConnection } from '@element-plus/icons-vue'
@@ -978,7 +981,14 @@ return (isFinite(cost) ? cost.toFixed(2) : '0.00') + ' ms'
 },
 restoreCachedState: function () {
 var state = restorePageState(projectPageStateKey('ExecutionLog', this.contextProjectId))
-if (state.qp) this.qp = Object.assign({}, this.qp, state.qp)
+if (state.qp) {
+  const query = { ...this.qp, ...state.qp }
+  // 旧缓存可能混有另一条规则的 ID 与版本，只保留能独立使用的编码和其他条件。
+  const bound = state.ruleBinding
+  const matches = query.ruleId && bound?.id === query.ruleId && bound.ruleCode === query.ruleCode
+  const rule = matches ? { id: query.ruleId, ruleCode: query.ruleCode, ruleName: query.ruleName } : { ruleCode: query.ruleCode }
+  this.qp = executionRuleSelection(query, rule, query.versionMode === 'FIXED' ? query.ruleVersion : query.versionMode)
+}
 if (state.timeRange) this.timeRange = state.timeRange
 this.normalizePagination()
 },
@@ -993,6 +1003,7 @@ saveCachedState: function () {
 if (this.focusedTrace) return
 savePageState(projectPageStateKey('ExecutionLog', this.contextProjectId), {
   qp: this.qp,
+  ruleBinding: this.qp.ruleId ? { id: this.qp.ruleId, ruleCode: this.qp.ruleCode } : null,
   timeRange: this.timeRange,
 })
 },
@@ -1005,6 +1016,7 @@ try {
   this.normalizePagination()
   this.saveCachedState()
   var params = Object.assign({}, this.qp, { summaryOnly: true })
+  delete params.ruleName // 规则名称仅用于版本菜单回显
   if (this.contextProjectId) {
     params.projectId = this.contextProjectId
     if (this.focusedTrace && params.projectCode === this.contextProjectCode) delete params.projectCode
@@ -1043,6 +1055,10 @@ try {
 } finally {
   this.projectOptionsLoading = false
 }
+},
+updateRuleCode(value) {
+  const ruleCode = value ?? ''
+  if (ruleCode !== this.qp.ruleCode) this.qp = executionRuleSelection(this.qp, { ruleCode })
 },
 fetchRuleOptions: function ({ query, pageNum, pageSize, modelType }) {
 return listRules({
@@ -1385,13 +1401,10 @@ this.qp.pageNum = 1
 this.load()
 },
 resetQuery: function () {
-this.qp.ruleId = null
-this.qp.versionMode = 'ALL'
-this.qp.ruleVersion = null
+this.qp = executionRuleSelection(this.qp, null)
 this.qp.source = ''
 this.qp.projectCode = this.contextProjectCode || ''
 this.qp.projectName = ''
-this.qp.ruleCode = ''
 this.qp.modelType = ''
 this.qp.authType = ''
 this.qp.authCode = ''

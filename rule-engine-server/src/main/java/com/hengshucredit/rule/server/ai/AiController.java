@@ -83,6 +83,7 @@ public class AiController {
     public ApiResponse<AiNativeMarket.Page> nativePluginMarket(HttpServletRequest request) {
         var session = request.getSession(false);
         if (session == null) throw new ConsoleAccessDeniedException("登录状态无效");
+        if ("true".equals(request.getParameter("existingOnly"))) return ApiResponse.ok(nativeMarket.currentPage(files.owner()));
         return ApiResponse.ok(nativeMarket.open(files.owner(), session.getId(), nativeOrigin(request)));
     }
 
