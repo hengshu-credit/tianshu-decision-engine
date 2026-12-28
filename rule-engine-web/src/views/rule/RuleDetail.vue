@@ -177,7 +177,7 @@
     </el-card>
     <el-card v-if="selectedScript" shadow="never" class="governance-section">
       <template #header><strong>QL 脚本</strong></template>
-      <pre class="version-script">{{ selectedScript }}</pre>
+      <preview-code-editor class="version-script" :value="selectedScript" language="ql" label="版本 QL 脚本" :min-lines="4" />
     </el-card>
     <regression-report-drawer v-if="releaseReportsVisible && rule.id" :key="rule.id" :definition-id="rule.id" :revision-id="lifecycleRevision.id" @close="releaseReportsVisible = false" />
     <el-card
@@ -987,7 +987,7 @@
             ><el-icon><el-icon-document-checked /></el-icon> API 测试用例</span
           >
         </template>
-        <api-scenario-panel v-if="rule.id" :read-only="!!detailVersion && !canEditDraft" :rule="rule" :execution-source="selectedTestExecutionSource" :execution-source-name="lifecycleRevision.id ? revisionOptionLabel(lifecycleRevision) : ''" />
+        <api-scenario-panel v-if="rule.id" :read-only="!canEditScenarios" :rule="rule" :execution-source="selectedTestExecutionSource" :execution-source-name="lifecycleRevision.id ? revisionOptionLabel(lifecycleRevision) : ''" />
       </el-tab-pane>
     </el-tabs>
 
@@ -1006,11 +1006,11 @@
       <el-row :gutter="16" class="open-api-preview-grid">
         <el-col :md="12" :sm="24">
           <div class="open-api-preview-title">正常响应（HTTP 200）</div>
-          <pre>{{ formatOpenJson(openApiSuccessPreview) }}</pre>
+          <preview-code-editor :value="formatOpenJson(openApiSuccessPreview)" label="成功响应预览" />
         </el-col>
         <el-col :md="12" :sm="24">
           <div class="open-api-preview-title">异常响应（HTTP 400）</div>
-          <pre>{{ formatOpenJson(openApiErrorPreview) }}</pre>
+          <preview-code-editor :value="formatOpenJson(openApiErrorPreview)" label="失败响应预览" />
         </el-col>
       </el-row>
       <template v-slot:footer>
@@ -1299,6 +1299,7 @@ import {
 } from '@/utils/testSchema'
 import SaveRuleTestInput from '@/components/test/SaveRuleTestInput.vue'
 import ApiScenarioPanel from '@/components/rule/ApiScenarioPanel'
+import PreviewCodeEditor from '@/components/common/PreviewCodeEditor.vue'
 import RuleLifecyclePanel from '@/components/rule/RuleLifecyclePanel.vue'
 import DetailVersionSelect from '@/components/common/DetailVersionSelect.vue'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
@@ -1520,7 +1521,7 @@ export default {
   },
   components: { DismissibleGuidance, SourceVersionFields,
     DetailVersionSelect,
-    SaveRuleTestInput, ApiScenarioPanel,
+    SaveRuleTestInput, ApiScenarioPanel, PreviewCodeEditor,
     RuleLifecyclePanel,
     RegressionReportDrawer,
     RuleValidationReport,
@@ -1626,6 +1627,9 @@ export default {
     },
     hasEditableWorkspace() {
       return !this.loading && !this.loadError && Boolean(this.activeRevision.id && this.activeRevision.state === 'DRAFT')
+    },
+    canEditScenarios() {
+      return hasPermission('rule:edit', this.rule) && (!this.detailVersion || this.canEditDraft)
     },
     canEditDraft() {
       if (this.detailVersion) return !this.loading && !this.loadError && hasPermission('rule:edit', this.rule)
@@ -3639,7 +3643,6 @@ export default {
 </script>
 
 <style scoped>
-.version-script { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tianshu-text-primary); }
 .rule-detail-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .rule-detail-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .field-workspace-notice { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; color: var(--tianshu-text-secondary); line-height: 1.6; }

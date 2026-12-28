@@ -132,7 +132,7 @@
           <span v-if="preset === 'hscredit' && !pinnedHscredit && profile === 'cpu' && builtinHint" class="build-hint">{{ builtinHint }}</span>
         </el-form-item>
         <el-form-item label="直接依赖">
-          <el-input v-model="requirements" aria-label="直接依赖" type="textarea" :rows="6" :disabled="profilesLoading"
+          <code-input v-model="requirements" label="直接依赖" language="plaintext" :height="140" :disabled="profilesLoading"
             placeholder="可选，每行一个额外依赖及版本约束。" />
           <span v-if="duplicateHscredit" class="build-hint">全量环境已包含 hscredit[all]。如需指定版本，请选轻量环境。</span>
         </el-form-item>
@@ -151,6 +151,7 @@ import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
 import PythonEnvironmentModels from '@/components/model/PythonEnvironmentModels.vue'

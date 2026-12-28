@@ -1,6 +1,7 @@
 import request from './request'
 import { createResourceDraft } from './governance'
 import { metadataResponse } from '@/utils/metadataResponse'
+import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 
 export function listDatasources(params) {
   return request({ ...metadataResponse, url: '/rule/datasource/list', method: 'get', params })
@@ -78,12 +79,19 @@ export function invokeApiConfig(id, data) {
   return request({ url: `/rule/datasource/api-config/${id}/invoke`, method: 'post', data, timeout: 0, acceptExecutionFailure: true })
 }
 
+function testPayload(data, exactResponse = false) {
+  return {
+    method: 'post', headers: { 'Content-Type': 'application/json' }, data: stringifyExactJson(data),
+    ...(exactResponse && { transformResponse: [text => typeof text === 'string' && text ? parseExactJson(text) : text] }),
+  }
+}
+
 export function invokeApiConfigPreview(id, data) {
-  return request({ url: `/rule/datasource/api-config/${id}/invoke-preview`, method: 'post', data, timeout: 0, acceptExecutionFailure: true })
+  return request({ url: `/rule/datasource/api-config/${id}/invoke-preview`, ...testPayload(data, true), timeout: 0, acceptExecutionFailure: true })
 }
 
 export function createApiConfigTrial(data) {
-  return request({ url: '/rule/datasource/api-config/trials', method: 'post', data })
+  return request({ url: '/rule/datasource/api-config/trials', ...testPayload(data) })
 }
 
 export function listApiConfigTrials() {
@@ -102,8 +110,8 @@ export function cancelApiConfigTrial(trialId) {
   return request({ url: `/rule/datasource/api-config/trials/${trialId}/cancel`, method: 'post', data: {} })
 }
 
-export function previewApiConfigRequest(id, data) {
-  return request({ url: `/rule/datasource/api-config/${id}/request-preview`, method: 'post', data })
+export function previewApiConfigRequest(id, data, exactResponse = false) {
+  return request({ url: `/rule/datasource/api-config/${id}/request-preview`, ...testPayload(data, exactResponse) })
 }
 
 export function testDatasourceAuth(id, data) {

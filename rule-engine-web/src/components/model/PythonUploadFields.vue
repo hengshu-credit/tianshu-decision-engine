@@ -37,7 +37,7 @@
     </el-radio-group>
   </el-form-item>
   <el-form-item label="验分用例">
-    <el-input :model-value="form.warmupJson" type="textarea" :rows="3" aria-label="验分用例 JSON"
+    <code-input :model-value="form.warmupJson" :height="128" label="验分用例 JSON"
       placeholder='[{"input":{"age":30},"expected":{"score":60}}]' @update:model-value="update('warmupJson', $event)" />
     <span class="python-form-hint">可选。留空时只加载模型并检查契约，填写后会在目标环境核对输入和预期结果。</span>
   </el-form-item>
@@ -49,6 +49,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import { inspectPythonPackage, listPythonEnvironments } from '@/api/pythonModel'
 
 const props = defineProps({ form: { type: Object, required: true }, projectId: { type: [String, Number], default: null },

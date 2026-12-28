@@ -2,6 +2,7 @@ import request from './request'
 import { createResourceDraft } from './governance'
 import { hasPermission } from '@/security/permissionState'
 import { metadataResponse } from '@/utils/metadataResponse'
+import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 
 /** 健康检查，验证变量管理接口可用性 */
 export function checkVariableHealth() {
@@ -55,7 +56,12 @@ export function deleteVariable(id) {
 }
 
 export function testVariable(id, params, rootDefinitionId) {
-  return request({ url: `/rule/variable/${id}/test`, method: 'post', data: params || {}, ...(rootDefinitionId ? { params: { rootDefinitionId } } : {}), timeout: 0 })
+  return request({
+    url: `/rule/variable/${id}/test`, method: 'post', data: stringifyExactJson(params || {}),
+    headers: { 'Content-Type': 'application/json' },
+    transformResponse: [body => typeof body === 'string' && body ? parseExactJson(body) : body],
+    ...(rootDefinitionId ? { params: { rootDefinitionId } } : {}), timeout: 0,
+  })
 }
 
 export function getVariableSourceOptions(params) {

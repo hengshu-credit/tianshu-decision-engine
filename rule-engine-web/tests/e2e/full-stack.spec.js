@@ -117,7 +117,7 @@ test('真实模型可确认参数来源并通过表单执行在线测试', async
   )).toBeVisible()
   await dialog.getByRole('button', { name: '执行测试', exact: true }).click()
   await expect(dialog.getByText('执行成功', { exact: true })).toBeVisible()
-  await expect(dialog.locator('pre')).not.toBeEmpty()
+  await expect(dialog.locator('.model-test-output')).toHaveText(/\S/)
 
   const dialogBox = await dialog.boundingBox()
   const viewport = page.viewportSize()

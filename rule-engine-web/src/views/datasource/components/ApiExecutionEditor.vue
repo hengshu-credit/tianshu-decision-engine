@@ -131,15 +131,46 @@
       </template></el-tab-pane>
       <el-tab-pane label="多份测试样例" name="samples"><template v-if="tab === 'samples'">
         <el-button @click="addSample">添加样例</el-button>
-        <el-card v-for="(sample, index) in config.samples" :key="sample.id" shadow="never"><div class="panel-toolbar"><el-input v-model="sample.name" placeholder="样例名称" /><el-button @click="$emit('select-sample', sample.params)">用于调用测试</el-button><el-button link type="danger" @click="config.samples.splice(index, 1)">删除</el-button></div><MonacoEditor :value="JSON.stringify(sample.params, null, 2)" language="json" height="150px" :options="{ minimap: { enabled: false }, wordWrap: 'on' }" @change="setSample(sample, $event)" /></el-card>
+        <el-card v-for="(sample, index) in config.samples" :key="sample.id" shadow="never">
+          <div class="panel-toolbar">
+            <el-input v-model="sample.name" placeholder="样例名称" />
+            <el-button :disabled="invalidSamples.has(sample)" @click="$emit('select-sample', sample.params, sample.id)">用于调用测试</el-button>
+            <el-button link type="danger" @click="config.samples.splice(index, 1)">删除</el-button>
+          </div>
+          <code-input :model-value="invalidSamples.get(sample) ?? stringifyExactJson(sample.params ?? {}, 2)"
+            :label="'测试样例 ' + (index + 1) + ' 参数'" :height="150" @update:model-value="setSample(sample, $event)" />
+          <span v-if="invalidSamples.has(sample)" class="sample-error" role="alert">测试参数必须是合法的 JSON 对象</span>
+        </el-card>
       </template></el-tab-pane>
     </el-tabs>
-    <el-dialog v-model="sampleVisible" title="导入响应样例" append-to-body width="760px"><p>粘贴供应商响应 JSON，字段名称与类型保持原样。超过 200 个叶子字段时，默认整体保留响应，避免逐字段重复映射。</p><el-radio-group v-model="sampleStrategy"><el-radio-button value="AUTO">自动选择</el-radio-button><el-radio-button value="VALUE">整体取值</el-radio-button><el-radio-button value="FIELDS">逐字段生成</el-radio-button></el-radio-group><textarea v-model="sampleText" class="el-textarea__inner" rows="12" aria-label="供应商响应 JSON 样例" spellcheck="false" wrap="off" /><template #footer><el-button @click="sampleVisible = false">取消</el-button><el-button type="primary" @click="importSample">生成结构</el-button></template></el-dialog>
-    <el-dialog v-model="configImportVisible" title="导入链路配置" append-to-body width="760px"><p>粘贴 version=2 的链路 JSON。导入会替换当前链路配置，并根据步骤切换同步或异步模式，不会发起外数请求。</p><textarea v-model="configImportText" class="el-textarea__inner" rows="15" aria-label="链路配置 JSON" spellcheck="false" wrap="off" /><template #footer><el-button @click="configImportVisible = false">取消</el-button><el-button type="primary" @click="importConfig">导入并检查</el-button></template></el-dialog>
+    <el-dialog v-model="sampleVisible" title="导入响应样例" append-to-body width="760px" destroy-on-close>
+      <p>粘贴供应商响应 JSON，字段名称与类型保持原样。超过 200 个叶子字段时，默认整体保留响应，避免逐字段重复映射。</p>
+      <el-radio-group v-model="sampleStrategy">
+        <el-radio-button value="AUTO">自动选择</el-radio-button>
+        <el-radio-button value="VALUE">整体取值</el-radio-button>
+        <el-radio-button value="FIELDS">逐字段生成</el-radio-button>
+      </el-radio-group>
+      <code-input v-model="sampleText" label="供应商响应 JSON 样例" :height="240" />
+      <template #footer>
+        <el-button @click="sampleVisible = false">取消</el-button>
+        <el-button type="primary" @click="importSample">生成结构</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="configImportVisible" title="导入链路配置" append-to-body width="760px" destroy-on-close>
+      <p>粘贴 version=2 的链路 JSON。导入会替换当前链路配置，并根据步骤切换同步或异步模式，不会发起外数请求。</p>
+      <code-input v-model="configImportText" label="链路配置 JSON" :height="300" />
+      <template #footer>
+        <el-button @click="configImportVisible = false">取消</el-button>
+        <el-button type="primary" @click="importConfig">导入并检查</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 <script>
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
+import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
+import { parseCaseInput } from '@/utils/resourceTestCases'
 import { computed, markRaw } from 'vue'
 import ApiParameterFields from '@/components/common/ApiParameterFields.vue'
 import ExternalResponse from '@/components/external/ExternalResponse.vue'
@@ -160,12 +191,20 @@ import { apiStagePaths } from '@/utils/apiContext'
 import { getVariableSourceOptions, listAvailableFieldValidations } from '@/api/variable'
 import { loadApiReferenceCatalog } from '@/utils/apiReferenceCatalog'
 import request from '@/api/request'
+
+function editableExecution(text) {
+  const config = parseExecution(text)
+  // 链路编辑控件需要普通数值。具名测试样例单独从原文读取，避免修改其他配置时重写样例精度。
+  if (config.samples?.length) config.samples = parseExactJson(text).samples
+  return config
+}
+
 export default {
-  components: { DismissibleGuidance, ApiParameterFields, ApiValueEditor, ApiAuthEditor, ApiRequestSampleEditor, ApiSampleStructure, ResponseConditionTreeEditor, ResourcePicker, ProtocolPathPicker, MonacoEditor, ExternalResponse, ExternalBackoff, PreviewCodeEditor },
+  components: { CodeInput, DismissibleGuidance, ApiParameterFields, ApiValueEditor, ApiAuthEditor, ApiRequestSampleEditor, ApiSampleStructure, ResponseConditionTreeEditor, ResourcePicker, ProtocolPathPicker, MonacoEditor, ExternalResponse, ExternalBackoff, PreviewCodeEditor },
   props: { value: { type: String, default: '' }, projectId: { type: [Number, String], default: 0 }, asyncMode: Boolean, apiConfig: { type: Object, default: () => ({}) }, embeddedTabs: Boolean, activeTab: { type: String, default: '' }, activePolicy: { type: String, default: '' } },
   emits: ['update:value', 'select-sample', 'select-mode', 'update:activeTab'],
-  data() { return { config: parseExecution(this.value), emittedConfig: '', emitTimer: null, pathCatalogs: markRaw(new Map()), draggingBranch: null, tab: this.activeTab || 'request', policyTab: this.activePolicy || 'exceptionBranches', vars: [], functions: [], apis: [], validationOptions: [], loadNumber: 0, sampleVisible: false, sampleText: '{}', sampleBranch: null, sampleStrategy: 'AUTO', configImportVisible: false, configImportText: '', responsePreview: '',
-    responseSequence: 0, responseStepId: null,
+  data() { return { config: editableExecution(this.value), emittedConfig: '', emitTimer: null, pathCatalogs: markRaw(new Map()), draggingBranch: null, tab: this.activeTab || 'request', policyTab: this.activePolicy || 'exceptionBranches', vars: [], functions: [], apis: [], validationOptions: [], loadNumber: 0, sampleVisible: false, sampleText: '{}', sampleBranch: null, sampleStrategy: 'AUTO', configImportVisible: false, configImportText: '', responsePreview: '',
+    responseSequence: 0, responseStepId: null, invalidSamples: new WeakMap(),
     callbackPlaceholder: 'https://公网地址/api/external-callback/${invocationId}', contentTypes: ['application/json', 'application/x-www-form-urlencoded', 'multipart/form-data'],
     policies: [{ key: 'exceptionBranches', label: '异常判断' }, { key: 'retryBranches', label: '重试条件' }] } },
   computed: {
@@ -176,7 +215,7 @@ export default {
     activeTab(value) { if (value && value !== this.tab) this.tab = value },
     tab(value) { if (this.embeddedTabs && value !== this.activeTab) this.$emit('update:activeTab', value) },
     activePolicy(value) { if (value && value !== this.policyTab) this.policyTab = value },
-    value(text) { if (text !== this.emittedConfig) { this.config = parseExecution(text); this.pathCatalogs.clear() } },
+    value(text) { if (text !== this.emittedConfig) { this.config = editableExecution(text); this.pathCatalogs.clear() } },
     config: { deep: true, handler(value) {
       this.responseSequence++
       this.responsePreview = ''
@@ -186,6 +225,7 @@ export default {
   },
   beforeUnmount() { this.loadNumber++; this.responseSequence++; if (this.emitTimer) clearTimeout(this.emitTimer) },
   methods: {
+    stringifyExactJson,
     hasCondition,
     apiTargetPaths,
     requestPathsFor(config) { return apiTargetPaths(config.requestSample).map(path => ({ ...path, location: 'JSON' })) },
@@ -195,11 +235,14 @@ export default {
       if (value.scriptVariables) config.scriptVariables = value.scriptVariables
       step.authApiConfig = JSON.stringify(config)
     },
-    validate() { return (this.$refs.stepAuthEditors || []).every(editor => editor.validate()) },
+    validate() {
+      if (this.config.samples?.some(sample => this.invalidSamples.has(sample))) return false
+      return (this.$refs.stepAuthEditors || []).every(editor => editor.validate())
+    },
     queueConfigEmit(value) {
       if (this.emitTimer) clearTimeout(this.emitTimer)
       this.emitTimer = setTimeout(() => {
-        const text = JSON.stringify(value)
+        const text = stringifyExactJson(value)
         if (text !== this.emittedConfig) { this.emittedConfig = text; this.$emit('update:value', text) }
         this.emitTimer = null
       }, 0)
@@ -207,7 +250,7 @@ export default {
     flushConfig() {
       if (this.emitTimer) clearTimeout(this.emitTimer)
       this.emitTimer = null
-      const text = JSON.stringify(this.config)
+      const text = stringifyExactJson(this.config)
       if (text !== this.emittedConfig) { this.emittedConfig = text; this.$emit('update:value', text) }
     },
     async loadOptions() {
@@ -266,7 +309,7 @@ export default {
         const mode = incoming.steps?.length ? 'ASYNC' : 'SYNC'
         const error = validateExecution(incoming, mode)
         if (error) throw new Error(error)
-        this.config = parseExecution(JSON.stringify(incoming)); this.$emit('select-mode', mode); this.configImportVisible = false
+        this.config = editableExecution(this.configImportText); this.$emit('select-mode', mode); this.configImportVisible = false
       } catch (error) { this.$message.error(error.message || '链路配置格式不正确') }
     },
     async previewResponse(branch, step) {
@@ -277,7 +320,7 @@ export default {
         const body = branch && Object.hasOwn(branch, 'sample') ? branch.sample : (step || this.config).responseSample
         if (step && (!step.id || body === undefined)) throw new Error('请先提供本步骤的响应样例')
         const response = await request.post(`/rule/datasource/api-config/${this.apiConfig.id || 0}/response-preview`, {
-          config: { ...this.apiConfig, executionConfig: JSON.stringify(this.config) },
+          config: { ...this.apiConfig, executionConfig: stringifyExactJson(this.config) },
           ...(step ? { stepId: step.id } : {}),
           sample: { httpStatus: 200, body: body === undefined ? {} : body },
         })
@@ -289,7 +332,15 @@ export default {
       }
     },
     addSample() { this.config.samples.push({ id: newApiId(), name: `样例 ${this.config.samples.length + 1}`, params: {} }) },
-    setSample(sample, text) { try { sample.params = JSON.parse(text) } catch { /* Monaco 输入过程中允许暂时存在不完整 JSON。 */ } },
+    setSample(sample, text) {
+      // 不完整的输入只属于正在编辑的样例，不能把上一次合法值用于测试或保存。
+      try {
+        sample.params = parseCaseInput(text)
+        this.invalidSamples.delete(sample)
+        return
+      } catch { /* 保留输入，直到用户修正。 */ }
+      this.invalidSamples.set(sample, text)
+    },
     authLabel(mode) { return ({ INHERIT: '继承鉴权', NONE: '无鉴权', API: '关联 API 鉴权' })[mode] || mode },
   },
 }
@@ -317,6 +368,7 @@ export default {
 .field-help { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; margin: 12px 0; }
 .policy-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .response-preview { margin-top: 8px; }
+.sample-error { color: var(--el-color-danger); font-size: 12px; }
 @media (max-width: 900px) { .panel-toolbar { flex-wrap: wrap; } }
 @media (max-width: 720px) { .response-value-mapping { grid-template-columns: 1fr; } }
 </style>

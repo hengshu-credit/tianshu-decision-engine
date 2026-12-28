@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
+const { fillCodeInput } = require('./support/codeInput.cjs')
 const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
 const base = '/api/rule/test-runs'
@@ -49,7 +50,7 @@ test('批量明细合并输入输出，筛选后编辑只执行原行并刷新�
   await panel.getByRole('button', { name: '编辑', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '编辑第 2 笔' })
   const input = { ...inputs[1], age: 18, create_time: inputs[0].create_time }
-  await dialog.locator('textarea').fill(JSON.stringify(input))
+  await fillCodeInput(page, dialog, '本笔输入 JSON', JSON.stringify(input))
   await dialog.getByRole('button', { name: '确认并执行本笔' }).click()
   const updated = panel.getByRole('row').filter({ hasText: 'B-2' })
   await expect(updated).toContainText('true')

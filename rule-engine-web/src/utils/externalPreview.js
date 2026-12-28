@@ -1,4 +1,5 @@
 import { parseMetadataResponse } from './metadataResponse'
+import { isExactNumber } from './exactJson'
 import { hasCondition } from './apiExecution'
 import { attachBackoff } from './externalBackoff'
 import { buildResourcePreview, previewText, resourceFieldLabel } from './resourceVersionPreview'
@@ -154,6 +155,7 @@ export function decodeObject(value) {
 const sensitive = key => typeof key === 'string' && (protectedKeys.has(key) || key === '__apiAuthIdentity' ||
   /(?:^|[.\s/_-])(?:authorization|cookies?|set-cookie|access[_-]?token|refresh[_-]?token|token|password|passphrase|api[_-]?key|secret|client[_-]?secret|signature|private[_-]?key)$/i.test(key))
 export function maskExternal(value) {
+  if (isExactNumber(value)) return value
   if (Array.isArray(value)) return value.map(maskExternal)
   if (!plain(value)) return value
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key,

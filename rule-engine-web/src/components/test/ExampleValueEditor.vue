@@ -7,9 +7,12 @@
       <el-option label="绑定测试用例" value="CASE" />
       <el-option label="绑定 MOCK 规则" value="RULE" />
     </el-select>
-    <el-input v-if="selected === 'AUTO' || selected === 'FIXED'" :model-value="selected === 'FIXED' ? value : ''"
-      :type="structured ? 'textarea' : 'text'" :placeholder="structured ? '输入固定 JSON 示例' : '输入固定示例值'"
-      aria-label="固定示例值" @update:model-value="setFixedValue" />
+    <template v-if="selected === 'AUTO' || selected === 'FIXED'">
+      <code-input v-if="structured" :model-value="selected === 'FIXED' ? value : ''" label="固定示例值" :height="140"
+        placeholder="输入固定 JSON 示例" @update:model-value="setFixedValue" />
+      <el-input v-else :model-value="selected === 'FIXED' ? value : ''" placeholder="输入固定示例值"
+        aria-label="固定示例值" @update:model-value="setFixedValue" />
+    </template>
     <case-example-picker v-if="selected === 'CASE'" :binding="caseBinding" :project-id="projectId" :field-type="fieldType"
       @change="$emit('update:caseBinding', $event)" />
     <mock-rule-select v-if="['AUTO', 'FIXED', 'RULE'].includes(selected)" :key="selected === 'RULE' ? 'bind' : 'generate'"
@@ -20,6 +23,7 @@
 </template>
 <script setup>
 import { computed } from 'vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import CaseExamplePicker from './CaseExamplePicker.vue'
 import { mockType } from '@/utils/mockTypes'
 import MockRuleSelect from './MockRuleSelect.vue'
@@ -44,6 +48,8 @@ function setFixedValue(value) {
 <style scoped>
 .example-editor { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .example-editor > :first-child { flex: 0 1 168px; }
-.example-editor > .el-input, .example-editor > .el-textarea, .example-editor > .case-example-picker { flex: 1 1 180px; min-width: 0; }
+.example-editor > .el-input, .example-editor > .case-example-picker { flex: 1 1 180px; min-width: 0; }
+.example-editor > .code-input { flex-basis: 100%; order: 1; }
+.example-editor > .code-input ~ .example-help { order: 2; }
 .example-help { flex-basis: 100%; color: var(--tianshu-text-secondary); font-size: 12px; line-height: 1.5; }
 </style>

@@ -11,6 +11,7 @@ import com.hengshucredit.rule.server.mapper.RuleApiDocScenarioMapper;
 import com.hengshucredit.rule.server.mapper.RuleRevisionMapper;
 import com.hengshucredit.rule.server.mapper.DecisionArtifactMapper;
 import com.hengshucredit.rule.server.mapper.RuleDefinitionMapper;
+import com.hengshucredit.rule.server.testdata.TestDataCatalog;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -43,6 +44,8 @@ public class RuleApiDocScenarioService {
     private DecisionArtifactMapper artifactMapper;
     @Resource
     private RuleTestExpectationService expectationService;
+    @Resource
+    private TestDataCatalog testDataCatalog;
 
     /**
      * 确认规则可访问后按排序值与主键查询场景。
@@ -121,7 +124,11 @@ public class RuleApiDocScenarioService {
     public RuleApiDocScenario update(Long definitionId, Long scenarioId, ApiDocScenarioSaveRequest request) {
         RuleDefinition definition = lockDefinition(definitionId);
         RuleApiDocScenario scenario = requireScenario(definitionId, scenarioId);
+        String original = scenario.getRequestJson();
+        boolean enabled = Integer.valueOf(1).equals(scenario.getStatus());
         applyRequest(scenario, request, definition);
+        if (enabled && (scenario.getStatus() == 0 || !scenario.getRequestJson().equals(original)))
+            testDataCatalog.checkScenarioBindings(scenarioId,scenario.getStatus() == 0 ? null : scenario.getRequestJson());
         ensureUniqueName(definitionId, scenario.getScenarioName(), scenarioId);
         scenarioMapper.updateById(scenario);
         return scenario;
@@ -194,6 +201,7 @@ public class RuleApiDocScenarioService {
     public void delete(Long definitionId, Long scenarioId) {
         lockDefinition(definitionId);
         requireScenario(definitionId, scenarioId);
+        testDataCatalog.checkScenarioBindings(scenarioId,null);
         scenarioMapper.deleteById(scenarioId);
     }
 

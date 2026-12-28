@@ -6,6 +6,7 @@ const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
 const { withTestExecutionIdentity } = require('./support/testExecutionFixtures.cjs')
+const { fillCodeInput, readCodeInput } = require('./support/codeInput.cjs')
 const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
 async function expectNoRootOverflow(page) {
@@ -1543,7 +1544,7 @@ for (const source of ['手动填写', 'MOCK 自动生成', '从 MOCK 填入']) {
     const edit = page.getByRole('row').filter({ hasText: node.object.objectLabel }).getByRole('button', { name: '编辑', exact: true })
     await edit.click()
     const dialog = page.getByRole('dialog', { name: '编辑数据对象' })
-    const input = dialog.getByRole('textbox', { name: '固定示例值' })
+    const input = () => readCodeInput(dialog, '固定示例值')
     await expect(dialog.getByText('MOCK 自动生成', { exact: true })).toBeVisible()
     if (source === '从 MOCK 填入') {
       await dialog.getByRole('button', { name: '从 MOCK 生成' }).click()
@@ -1551,21 +1552,21 @@ for (const source of ['手动填写', 'MOCK 自动生成', '从 MOCK 填入']) {
       await picker.getByRole('row').filter({ hasText: objectRule.name }).press('Enter')
       await picker.getByRole('button', { name: '生成并填入' }).click()
     } else {
-      await input.fill(json)
+      await fillCodeInput(page, dialog, '固定示例值', json)
     }
-    await expect(input).toHaveValue(json)
+    await expect.poll(input).toBe(json)
     const auto = source === 'MOCK 自动生成'
     if (auto) {
       await dialog.getByText('固定值', { exact: true }).click()
       await page.getByRole('option', { name: 'MOCK 自动生成' }).click()
-      await expect(input).toHaveValue('')
+      await expect.poll(input).toBe('')
     }
     await dialog.getByRole('button', { name: '保存草稿', exact: true }).click()
     await expect(dialog).toBeHidden()
     expect(savedObject).toMatchObject({ exampleMode: auto ? 'AUTO' : 'FIXED', exampleValue: auto ? '' : json, mockRuleId: null })
     await edit.click()
     await expect(dialog.getByText(auto ? 'MOCK 自动生成' : '固定值', { exact: true })).toBeVisible()
-    await expect(input).toHaveValue(auto ? '' : json)
+    await expect.poll(input).toBe(auto ? '' : json)
     assertClean()
   })
 }

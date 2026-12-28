@@ -74,7 +74,10 @@
       <el-table-column label="规则版本" width="90" align="center">
         <template v-slot="{ row }">v{{ row.ruleVersion }}</template>
       </el-table-column>
-      <el-table-column v-if="!readOnly" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '复制', '上移', '下移', '删除'])" fixed="right">
+      <el-table-column v-if="readOnly" label="操作" width="84" fixed="right">
+        <template #default="{ row }"><el-button link type="primary" @click="viewScenario(row)">详情</el-button></template>
+      </el-table-column>
+      <el-table-column v-else class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '复制', '上移', '下移', '删除'])" fixed="right">
         <template v-slot="{ row, $index }">
           <el-button
             link
@@ -118,8 +121,15 @@
       </el-table-column>
     </el-table>
 
+    <el-dialog v-if="readOnly" v-model="draftVisible" title="查看 API 测试用例" width="min(1100px, 95vw)" append-to-body destroy-on-close>
+      <p>{{ draft.scenarioName }} · 规则版本 v{{ draft.ruleVersion }}</p>
+      <div class="editor-grid">
+        <section class="editor-card"><div class="editor-heading">请求报文</div><code-input label="请求报文" :model-value="draft.requestJson" :height="320" read-only /></section>
+        <section class="editor-card"><div class="editor-heading">响应报文</div><code-input label="响应报文" :model-value="draft.responseJson" :height="320" read-only /></section>
+      </div>
+    </el-dialog>
     <el-dialog
-      v-if="!readOnly"
+      v-else
       :title="draft.id ? '编辑 API 测试用例' : '新增 API 测试用例'"
       v-model="draftVisible"
       width="1100px"
@@ -220,13 +230,17 @@
                     >
                       <el-option v-for="item in field.validValues" :key="String(item)" :label="String(item)" :value="item" />
                     </el-select>
+                    <code-input
+                      v-else-if="isStructuredType(field.fieldType)"
+                      :model-value="formParams[field.fieldName]" :label="field.fieldName + ' 输入 JSON'"
+                      :height="128" :disabled="Boolean(formBlocked[field.fieldName])"
+                      @update:model-value="value => { formParams[field.fieldName] = value; syncFormRequest() }"
+                    />
                     <el-input
                       v-else
                       v-model="formParams[field.fieldName]"
-                      :type="isStructuredType(field.fieldType) ? 'textarea' : 'text'"
                       :inputmode="isNumberType(field.fieldType) ? 'decimal' : undefined"
                       :disabled="Boolean(formBlocked[field.fieldName])"
-                      :placeholder="isStructuredType(field.fieldType) ? '填写 JSON 数组或对象' : undefined"
                       @update:model-value="syncFormRequest"
                     />
                   </template>
@@ -235,12 +249,10 @@
               </el-form-item>
             </el-form>
           </div>
-          <monaco-editor
+          <code-input
             v-else
-            :value="draft.requestJson"
-            language="json"
-            height="360px"
-            @input="onRequestEdited"
+            :model-value="draft.requestJson" label="请求报文" :height="316"
+            @update:model-value="onRequestEdited"
           />
         </section>
 
@@ -256,11 +268,9 @@
               }}
             </el-tag>
           </div>
-          <monaco-editor
-            :value="draft.responseJson"
-            language="json"
-            height="360px"
-            @input="onResponseEdited"
+          <code-input
+            :model-value="draft.responseJson" label="响应报文" :height="316"
+            @update:model-value="onResponseEdited"
           />
         </section>
       </div>
@@ -298,7 +308,7 @@ import {
   VideoPlay as ElIconVideoPlay,
 } from '@element-plus/icons-vue'
 import { $emit } from '../../utils/gogocodeTransfer'
-import MonacoEditor from '@/components/MonacoEditor'
+import CodeInput from '@/components/common/CodeInput.vue'
 import ProtocolPathPicker from '@/components/common/ProtocolPathPicker.vue'
 import { samplePathOptions } from '@/utils/apiExecution'
 import {
@@ -350,6 +360,7 @@ export default {
       draftVisible: false,
       requestMode: 'FORM',
       scenarios: [],
+      openedInitialScenario: false,
       scenariosSuspended: false,
       scenariosRequestId: 0,
       draftSessionId: 0,
@@ -374,9 +385,10 @@ export default {
     }
   },
   name: 'ApiScenarioPanel',
-  components: { MonacoEditor, ProtocolPathPicker },
+  components: { CodeInput, ProtocolPathPicker },
   props: {
     readOnly: Boolean,
+    initialScenarioId: { type: [String, Number], default: null },
     executionSource: { type: Object, default: null },
     executionSourceName: { type: String, default: '' },
     rule: {
@@ -480,6 +492,12 @@ export default {
         if (requestId !== this.scenariosRequestId || String(ruleId) !== String(this.rule.id)) return
         const data = this.unwrapResponse(response)
         this.scenarios = Array.isArray(data) ? data : []
+        if (this.initialScenarioId && !this.openedInitialScenario) {
+          this.openedInitialScenario = true
+          const row = this.scenarios.find(item => String(item.id) === String(this.initialScenarioId))
+          if (row) this.viewScenario(row)
+          else this.$message.warning('该用例已移除，请刷新目录')
+        }
       } catch (error) {
         if (requestId !== this.scenariosRequestId || String(ruleId) !== String(this.rule.id)) return
         this.$message.error(error.message || '加载 API 测试用例失败')
@@ -554,6 +572,11 @@ export default {
       } finally {
         if (this.isCurrentDraft(session, ruleId) && requestId === this.schemaRequestId) this.schemaLoading = false
       }
+    },
+    viewScenario(row) {
+      if (!this.readOnly) return this.openEdit(row)
+      this.draft = { ...row }
+      this.draftVisible = true
     },
     async openEdit(row) {
       this.beginDraft({
@@ -799,7 +822,10 @@ export default {
         )
         if (String(ruleId) !== String(this.rule.id)) return
         await copyApiScenario(ruleId, row.id, result.value.trim())
-        if (String(ruleId) === String(this.rule.id)) await this.loadScenarios()
+        if (String(ruleId) === String(this.rule.id)) {
+          await this.loadScenarios()
+          $emit(this, 'saved')
+        }
       } catch (error) {
         if (error !== 'cancel' && error !== 'close')
           this.$message.error(error.message || '复制失败')

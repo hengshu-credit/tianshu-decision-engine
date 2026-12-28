@@ -1,5 +1,6 @@
 import ApiDetail from '@/views/datasource/ApiDetail.vue'
 import { emptyExecution } from '@/utils/apiExecution'
+import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 import { mount, flushPromises } from '@test-utils'
 import * as dataObjectApi from '@/api/dataObject'
 import * as datasourceApi from '@/api/datasource'
@@ -84,6 +85,44 @@ describe('ApiDetail helpers', () => {
     expect(JSON.parse(ctx.form.executionConfig).samples[0].params).toEqual({ Customer: { Id: 'A' } })
     expect(datasourceApi.updateApiConfig).not.toHaveBeenCalled()
     expect(datasourceApi.createApiConfig).not.toHaveBeenCalled()
+  })
+  test('固定用例的长整数和精确小数经过预览、调用、另存并重新载入均保留', async () => {
+    const text = '{"orderId":9007199254740993,"rate":0.12345678901234567890}'
+    const ctx = createContext({ $message: { success: vi.fn(), error: vi.fn() } })
+    ctx.form.id = 8
+    ctx.applyTestInput(text, '', true)
+    datasourceApi.previewApiConfigRequest.mockResolvedValueOnce({ data: { body: parseExactJson(text), password: 'private' } })
+    datasourceApi.invokeApiConfigPreview.mockResolvedValueOnce({ data: { body: parseExactJson(text) } })
+    await ctx.runRequestPreview()
+    await ctx.runInvokeApi()
+    for (const api of [datasourceApi.previewApiConfigRequest, datasourceApi.invokeApiConfigPreview]) {
+      expect(stringifyExactJson(api.mock.calls[0][1].params)).toBe(text)
+    }
+    expect(ctx.requestPreviewText).not.toContain('private')
+    for (const value of [ctx.requestPreviewText, ctx.invokeResultText]) expect(stringifyExactJson(parseExactJson(value).body)).toBe(text)
+    await ctx.saveCurrentSample()
+    ctx.invokeParamsText = ''
+    ctx.executionSamples = ApiDetail.computed.executionSamples.call(ctx)
+    ctx.selectExecutionSample()
+    expect(ctx.invokeParamsText.replaceAll(/\s/g, '')).toBe(text)
+  })
+  test('从样例卡片切换到调用测试时绑定所选 ID，保存不会覆盖之前选中的样例', async () => {
+    const clearSelection = vi.fn()
+    const ctx = createContext({ selectedSampleId: 'a', $refs: { resourceCases: { clearSelection } },
+      $message: { success: vi.fn(), error: vi.fn() }, goToConfigTab: vi.fn().mockReturnValue(true) })
+    const samples = [{ id: 'a', name: '同名', params: { value: 'a' } }, { id: 'b', name: '同名', params: { value: 'b' } }]
+    ctx.form.executionConfig = JSON.stringify({ ...emptyExecution(), samples })
+    ctx.openExecutionSample(samples[1].params, 'b')
+    expect(ctx.goToConfigTab).toHaveBeenCalledWith('test')
+    expect(ctx.selectedSampleId).toBe('b')
+    expect(clearSelection).toHaveBeenCalledOnce()
+    expect(JSON.parse(ctx.invokeParamsText)).toEqual({ value: 'b' })
+    ctx.invokeParamsText = '{"value":"updated"}'
+    await ctx.saveCurrentSample()
+    expect(JSON.parse(ctx.form.executionConfig).samples).toEqual([samples[0], { ...samples[1], params: { value: 'updated' } }])
+    ctx.applyTestInput('{"case":true}', '', true)
+    expect(ctx.selectedSampleId).toBe('')
+    expect(clearSelection).toHaveBeenCalledTimes(2)
   })
   test('缓存接口详情不将其他页面的 ID 当作 API ID 加载', async () => {
     datasourceApi.listDatasources.mockResolvedValue({ data: { records: [] } })
@@ -938,7 +977,7 @@ describe('ApiDetail helpers', () => {
       config: draft,
       params: { mobile_no: '13800138000' },
       previewToken: 'token-placeholder'
-    })
+    }, true)
     expect(ctx.requestPreviewText).toContain('"networkCalled": false')
   })
 })

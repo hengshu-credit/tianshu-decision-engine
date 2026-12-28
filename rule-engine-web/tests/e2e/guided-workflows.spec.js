@@ -957,7 +957,7 @@ test('模型测试明确参数来源、降级原因并只发送当前表单参�
   await dialog.getByRole('button', { name: '执行测试', exact: true }).click()
 
   await expect(dialog.getByText('执行成功', { exact: true })).toBeVisible()
-  await expect(dialog.locator('pre')).toContainText('70')
+  await expect(dialog.locator('.model-test-output')).toContainText('70')
   expect(executePayload).toEqual({ age: 35 })
   const dialogBox = await dialog.boundingBox()
   const viewport = page.viewportSize()

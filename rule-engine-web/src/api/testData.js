@@ -14,7 +14,8 @@ const casesPath = (type, owner) => base + '/' + type + '/' + owner + '/cases'
 export const getResourceCase = (type, owner, id) => request.get(casesPath(type, owner) + '/' + id, metadataResponse)
 export const saveResourceCase = (type, owner, id, data) => id
   ? request.put(casesPath(type, owner) + '/' + id, data) : request.post(casesPath(type, owner), data)
-export const deleteResourceCase = (type, owner, id) => request.delete(casesPath(type, owner) + '/' + id)
+export const deleteResourceCase = (type, owner, id, versionToken) =>
+  request.delete(casesPath(type, owner) + '/' + id, { params: { versionToken } })
 
 export const previewMockRule = rule => request.post(base + '/rules/preview',rule)
 export const listMockFields = id => request.get(base + '/rules/' + id + '/fields',metadataResponse)

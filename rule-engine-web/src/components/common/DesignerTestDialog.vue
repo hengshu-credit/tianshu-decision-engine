@@ -60,8 +60,11 @@
           <select v-if="row.mode === 'VALUE' && row.type === 'BOOLEAN'" :id="'designer-input-' + row.field.scriptName" :value="row.text" @change="editField(row, 'VALUE', $event.target.value)">
             <option>true</option><option>false</option>
           </select>
+          <code-input v-else-if="row.mode === 'VALUE' && ['LIST','MAP','OBJECT'].includes(row.type)"
+            :label="row.field.scriptName + ' 样例值'" :height="120" :model-value="row.text"
+            @update:model-value="editField(row, 'VALUE', $event)" />
           <el-input v-else-if="row.mode === 'VALUE'" :id="'designer-input-' + row.field.scriptName" :aria-label="row.field.scriptName + ' 样例值'"
-            :type="['LIST','MAP','OBJECT'].includes(row.type) ? 'textarea' : 'text'" :model-value="row.text"
+            :model-value="row.text"
             @update:model-value="editField(row, 'VALUE', $event)" />
           <span v-if="fieldErrors[row.field.scriptName]" class="json-error">{{ fieldErrors[row.field.scriptName] }}</span>
         </div>
@@ -150,6 +153,7 @@ import { executeRule, getRuleTestSchema } from '@/api/definition'
 import { getExperimentPreviewSchema, executeExperimentPreview } from '@/api/testRuns'
 import { offlineDefaults } from '@/views/test/testRunTools'
 import MonacoEditor from '@/components/MonacoEditor'
+import CodeInput from './CodeInput.vue'
 import TraceTree from '@/components/common/TraceTree.vue'
 import DialogResizeHandle from '@/components/common/DialogResizeHandle.vue'
 import RuleValidationReport from '@/components/rule/RuleValidationReport.vue'
@@ -192,7 +196,7 @@ export default {
     }
   },
   name: 'DesignerTestDialog',
-  components: { SaveRuleTestInput, DismissibleGuidance, MonacoEditor, TraceTree, DialogResizeHandle, RuleValidationReport },
+  components: { CodeInput, SaveRuleTestInput, DismissibleGuidance, MonacoEditor, TraceTree, DialogResizeHandle, RuleValidationReport },
   props: {
     visible: {
       type: Boolean,

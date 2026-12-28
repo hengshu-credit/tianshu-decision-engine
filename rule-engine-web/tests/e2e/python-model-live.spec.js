@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test')
+const { fillCodeInput } = require('./support/codeInput.cjs')
 const { login, submitRow, approve } = require('./support/optimizationLive.cjs')
 
 const base = process.env.E2E_BASE_URL
@@ -164,7 +165,7 @@ test('Python 项目环境、草稿、单文件替换与两次生产发布在真�
     await page.getByRole('option', { name: /arithmetic_model:calculate/ }).click()
     await expect(form.getByRole('textbox', { name: 'Python 执行入口' })).toHaveValue('arithmetic_model:calculate')
     await form.getByText('按参数绑定', { exact: true }).click()
-    await form.getByRole('textbox', { name: '验分用例 JSON' }).fill('[{"input":{"points":8},"expected":{"score":16}}]')
+    await fillCodeInput(page, form, '验分用例 JSON', '[{"input":{"points":8},"expected":{"score":16}}]')
     await post(page, /\/model\/upload$/, () => byButton(form, '上传').click())
     await expect(page).toHaveURL(/#\/model\/\d+/)
     detailRoute = page.url().split('?')[0]
@@ -228,7 +229,7 @@ test('Python 项目环境、草稿、单文件替换与两次生产发布在真�
     await byButton(snippets, '新建片段').click()
     await snippets.getByRole('textbox', { name: '片段名称' }).fill('合成计算备注')
     await snippets.getByRole('textbox', { name: '片段快捷指令' }).fill('qa-comment-' + suffix)
-    await snippets.getByRole('textbox', { name: '片段正文' }).fill('# Synthetic arithmetic check\n')
+    await fillCodeInput(page, snippets, '片段正文', '# Synthetic arithmetic check\n')
     await post(page, /\/python-snippets$/, () => byButton(snippets, '保存片段').click())
     const created = snippets.getByRole('article', { name: '合成计算备注' }).filter({ hasText: 'qa-comment-' + suffix })
     await expect(created.locator('pre')).toContainText('# Synthetic arithmetic check')

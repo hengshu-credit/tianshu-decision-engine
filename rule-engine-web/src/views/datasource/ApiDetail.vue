@@ -259,7 +259,7 @@
           <el-tab-pane v-for="item in executionTabs" :key="item.name" :label="item.label" :name="`execution.${item.name}`">
             <api-execution-editor v-if="activeConfigTab === `execution.${item.name}`" ref="executionEditors" v-model:value="form.executionConfig" :active-tab="item.editorTab || item.name" :active-policy="item.policy || ''" embedded-tabs
               :api-config="form" :project-id="resolveDatasourceProjectId(form.datasourceId) || contextProjectId || 0" :async-mode="form.requestMode === 'ASYNC'"
-              @select-mode="form.requestMode = $event" @select-sample="invokeParamsText = JSON.stringify($event, null, 2); goToConfigTab('test')" />
+              @select-mode="form.requestMode = $event" @select-sample="openExecutionSample" />
           </el-tab-pane>
         </template>
 
@@ -1153,7 +1153,10 @@
                 <div class="field-help">取消仅停止后续步骤，已经发出的供应商请求及已产生的费用不会撤销。</div>
               </div>
             </section>
-            <resource-test-cases kind="API" :owner="{ id: form.id, projectId: resolveDatasourceProjectId(form.datasourceId) }" v-if="form.id" :endpoint="'/rule/datasource/api-config/'+form.id+'/test-cases'" :params="invokeParamsText" :outcome="invokeSnapshotChanged ? null : invokeResultText" @apply="value => { invokeParamsText = value; invokeResultText = ''; selectedSampleId = '' }" />
+            <resource-test-cases v-if="form.id" ref="resourceCases" kind="API"
+              :owner="{ id: form.id, apiName: form.apiName, apiCode: form.apiCode, projectId: resolveDatasourceProjectId(form.datasourceId) }"
+              :endpoint="'/rule/datasource/api-config/'+form.id+'/test-cases'" :params="invokeParamsText"
+              :outcome="invokeSnapshotChanged ? null : invokeResultText" @apply="value => applyTestInput(value, '', true)" />
             <el-form-item v-if="form.executionConfig" label="选择测试样例">
               <el-select v-model="selectedSampleId" clearable filterable placeholder="选择已保存样例" @change="selectExecutionSample">
                 <el-option v-for="sample in executionSamples" :key="sample.id" :value="sample.id" :label="sample.name" />
@@ -1184,33 +1187,19 @@
             <el-row :gutter="12">
               <el-col :lg="12" :md="24">
                 <el-form-item label="测试参数">
-                  <monaco-editor
-                    v-model:value="invokeParamsText"
-                    language="json"
-                    height="240px"
-                  />
+                  <code-input v-model="invokeParamsText" label="接口测试参数" :height="240" />
                 </el-form-item>
               </el-col>
               <el-col :lg="12" :md="24">
                 <el-form-item label="请求预览">
-                  <monaco-editor
-                    v-model:value="requestPreviewText"
-                    language="json"
-                    height="240px"
-                    read-only
-                  />
+                  <code-input :model-value="requestPreviewText" label="请求预览" :height="240" read-only />
                 </el-form-item>
               </el-col>
             </el-row>
             <external-exchange v-if="requestPreviewText" mode="preview" :data="requestPreviewText" />
             <external-exchange v-if="invokeResultText" mode="invoke" :data="invokeResultText" />
             <el-form-item label="执行结果">
-              <monaco-editor
-                v-model:value="invokeResultText"
-                language="json"
-                height="220px"
-                read-only
-              />
+              <code-input :model-value="invokeResultText" label="接口执行结果" :height="220" read-only />
             </el-form-item>
             <external-call-trace v-if="invokeResultText" :steps="invokeTraceSteps" title="完整外数调用链" />
             <div v-if="!form.id" class="empty-state">
@@ -1226,6 +1215,8 @@
 <script>
 import { pageTabState } from '@/mixins/pageTabState'
 import ResourceTestCases from '@/components/common/ResourceTestCases.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
+import { isExactNumber, parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import SourceVersionFields from '@/components/common/SourceVersionFields.vue'
@@ -1418,7 +1409,7 @@ export default {
   },
   name: 'ApiDetail',
   mixins: [pageTabState('activeConfigTab', vm => [...vm.configTabs.map(t => t.name), ...vm.executionTabs.concat(vm.executionPolicyTabs).map(t => 'execution.' + t.name), 'execution.steps']), configurationDraftMixin(vm => ({ form: vm.form, apiAuthConfig: vm.apiAuthConfig, scriptVariableRows: vm.scriptVariableRows, cacheKeyRows: vm.cacheKeyRows, successConditionRoot: vm.successConditionRoot, exceptionConditionRoot: vm.exceptionConditionRoot, retryConditionRoot: vm.retryConditionRoot, tokenFailureMode: vm.tokenFailureMode, tokenFailureConditionRoot: vm.tokenFailureConditionRoot, billingConfig: vm.billingConfig, payloadCapture: vm.payloadCapture })), workspaceTabTitleMixin(vm => vm.form.apiName)],
-  components: { ResourceTestCases, DismissibleGuidance, RemoteFilterSelect, SourceVersionFields,
+  components: { CodeInput, ResourceTestCases, DismissibleGuidance, RemoteFilterSelect, SourceVersionFields,
     ProtocolPathPicker,
     ApiRequestSampleEditor,
     ConfigLayerGuide,
@@ -1473,13 +1464,16 @@ export default {
     datasourceVersions: {
       get() { return parseExecution(this.form.executionConfig).sourceVersions || [] },
       set(rows) {
-        const spec = JSON.parse(this.form.executionConfig)
+        const spec = parseExactJson(this.form.executionConfig)
         if (rows.length) spec.sourceVersions = rows
         else delete spec.sourceVersions
-        this.form.executionConfig = JSON.stringify(spec)
+        this.form.executionConfig = stringifyExactJson(spec)
       },
     },
-    executionSamples() { return this.form.executionConfig ? JSON.parse(this.form.executionConfig).samples || [] : [] },
+    executionSamples() {
+      const samples = this.form.executionConfig && parseExactJson(this.form.executionConfig).samples
+      return (samples || []).map(sample => ({ ...sample, id: String(sample.id) }))
+    },
     isCreateMode() {
       return !this.$route.params.id || this.$route.params.id === 'new'
     },
@@ -1696,6 +1690,7 @@ export default {
         await this.loadDatasourceOptions()
         if (!this.isCurrentInitialization(requestId)) return
         this.form = this.emptyForm()
+        this.selectedSampleId = ''
         const requested = this.$route.query?.tab
         this.activeConfigTab = this.rememberedPageTab?.() || (['billing','test','execution.samples'].includes(requested) ? requested : 'auth')
         this.syncConfigGroupForTab(this.activeConfigTab)
@@ -2230,7 +2225,7 @@ export default {
         this.scriptVariableRows.push(this.emptyScriptVariableRow())
     },
     normalizeForm(form) {
-      if (!this.validateActiveEditors()) throw new Error('请修正当前配置中的字段名')
+      if (!this.validateActiveEditors()) throw new Error('请修正当前配置中的字段名或测试样例')
       this.syncStructuredConfigToForm()
       const data = { ...form }
       if (!data.executionConfig) throw new Error('请配置接口的请求与响应')
@@ -2345,12 +2340,12 @@ export default {
     },
     regenerateTestParams() {
       this.syncStructuredConfigToForm()
-      this.invokeParamsText = this.buildApiInvokeParamTemplate(this.form)
+      this.applyTestInput(this.buildApiInvokeParamTemplate(this.form))
     },
     loadSavedSample() {
-      if (this.selectedSampleId) this.selectExecutionSample()
-      else if (this.form.testSampleParams) this.invokeParamsText = typeof this.form.testSampleParams === 'string'
-        ? this.form.testSampleParams : this.stringifyJson(this.form.testSampleParams)
+      if (this.selectedSampleId && this.selectExecutionSample()) return
+      if (this.form.testSampleParams) this.applyTestInput(typeof this.form.testSampleParams === 'string'
+        ? this.form.testSampleParams : this.stringifyJson(this.form.testSampleParams))
       else this.regenerateTestParams()
     },
     setDefaultSample() {
@@ -2361,19 +2356,31 @@ export default {
         this.$message.success('默认输入已更新，请保存接口草稿')
       } catch (error) { this.$message.error(error.message) }
     },
+    applyTestInput(text, sampleId = '', fromCase = false) {
+      if (!fromCase) this.$refs?.resourceCases?.clearSelection()
+      this.selectedSampleId = sampleId
+      this.invokeParamsText = text
+      this.invokeResultText = ''
+    },
+    openExecutionSample(params, id) {
+      if (this.goToConfigTab('test')) this.applyTestInput(stringifyExactJson(params, 2), String(id))
+    },
     selectExecutionSample() {
       const sample = this.executionSamples.find(item => item.id === this.selectedSampleId)
-      if (sample) this.invokeParamsText = JSON.stringify(sample.params, null, 2)
+      if (!sample) { this.selectedSampleId = ''; return false }
+      this.applyTestInput(stringifyExactJson(sample.params, 2), sample.id)
+      return true
     },
     async saveCurrentSample() {
       try {
         const parsed = this.parseTestParams()
-        const spec = JSON.parse(this.form.executionConfig)
+        const spec = parseExactJson(this.form.executionConfig)
         if (!spec.samples) spec.samples = []
-        const existing = spec.samples.find(sample => sample.id === this.selectedSampleId)
+        const existing = spec.samples.find(sample => String(sample.id) === this.selectedSampleId)
         if (existing) existing.params = parsed
         else { const sample = { id: newApiId(), name: '样例 ' + (spec.samples.length + 1), params: parsed }; spec.samples.push(sample); this.selectedSampleId = sample.id }
-        this.form.executionConfig = JSON.stringify(spec)
+        this.$refs?.resourceCases?.clearSelection()
+        this.form.executionConfig = stringifyExactJson(spec)
         this.$message.success('样例已加入当前配置，请保存审批草稿后生效')
       } catch (error) { this.$message.error(error.message || '测试参数不是合法 JSON') }
     },
@@ -2388,9 +2395,9 @@ export default {
     capturePreviewSignature() { return JSON.stringify([this.captureTestSignature(), this.previewToken || '']) },
     parseTestParams() {
       let params
-      try { params = this.invokeParamsText?.trim() ? JSON.parse(this.invokeParamsText) : {} }
+      try { params = this.invokeParamsText?.trim() ? parseExactJson(this.invokeParamsText) : {} }
       catch { throw new Error('测试参数不是合法 JSON') }
-      if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('测试参数必须是 JSON 对象')
+      if (!params || typeof params !== 'object' || Array.isArray(params) || isExactNumber(params)) throw new Error('测试参数必须是 JSON 对象')
       return params
     },
     stopTrialPolling() {
@@ -2516,10 +2523,10 @@ export default {
           config,
           params,
           previewToken: this.previewToken || '',
-        })
+        }, true)
         if (context !== this.initializationId || requestId !== this.previewRequestId) return
         if (signature !== this.capturePreviewSignature()) { this.testFeedback = '配置或参数已变化，已忽略此前的预览，请重新生成'; return }
-        this.requestPreviewText = JSON.stringify(maskExternal(res.data || {}), null, 2)
+        this.requestPreviewText = stringifyExactJson(maskExternal(res.data || {}), 2)
         this.previewSourceSignature = signature
         this.$message.success('请求预览已生成，未访问外部地址')
       } catch (error) {
@@ -2569,7 +2576,7 @@ export default {
         })
         if (context !== this.initializationId || requestId !== this.invokeRequestId) return
         if (signature !== this.captureTestSignature()) { this.testFeedback = '配置或参数已变化，已忽略此前的调用结果，请重新测试'; return }
-        this.invokeResultText = JSON.stringify(res.data || {}, null, 2)
+        this.invokeResultText = stringifyExactJson(res.data || {}, 2)
         this.invokeSourceSignature = signature
         this.$message.success('调用完成')
       } catch (error) {

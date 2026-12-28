@@ -39,6 +39,12 @@ function compareDecimals(left, right) {
   return (l === r ? 0 : l < r ? -1 : 1) * left.sign
 }
 
+export function compareDecimalText(left, right) {
+  const a = decimal(String(left)), b = decimal(String(right))
+  if (!a || !b) throw new ConditionRangeError('请输入有效的数字')
+  return compareDecimals(a, b)
+}
+
 function dateValue(value) {
   // 与运行时一致：10 位及以上整数文本优先按 Long 毫秒解释，不猜成紧凑日期。
   if (/^-?\d{10,}$/.test(value)) {

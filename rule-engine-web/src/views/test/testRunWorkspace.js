@@ -43,6 +43,7 @@ export default {
     runReady() {
       return this.workspaceActive && this.activeTestTab !== 'cases' && !this.runBusy && !this.executing &&
         !this.restoringRun && !this.testCaseLoading && !this.generatingMock && !this.uploadingRows && this.testContextReady &&
+        (!this.loadedTestCase || (!this.testCasesLoading && !this.testCasesError && this.belongsToRule(this.loadedTestCase, this.selectedRuleId))) &&
         allowsRunAction(this.runTarget, 'edit') &&
         this.runRecord?.status !== 'RUNNING' && (!this.isBatchRun || !this.failedReplacement && !!this.runRows.length)
     },
@@ -136,7 +137,7 @@ export default {
       await this.onScopeChange()
     },
     async changeRunMode(mode) {
-      if (mode === this.runMode) return
+      if (mode === this.runMode || this.testCaseLoading) return
       let previous
       if (!this.isBatchRun && this.testContextReady) {
         try { previous = this.buildParamMap() } catch { /* 无效 JSON 不带入新模式。 */ }
@@ -199,6 +200,7 @@ export default {
       }
     },
     fillSample(values, exact = false) {
+      this.releaseTestCase(true)
       let input = values
       if (!exact && this.isProduction) {
         input = Object.create(null)

@@ -87,6 +87,22 @@
                 <el-option v-for="item in visibleTestSources" :key="item.value" :label="item.label" :value="item.value" :disabled="item.replayOnly" />
               </el-select>
             </el-form-item>
+            <el-form-item v-if="!isExperiment && !isBatchRun && (testCases.length || loadedTestCase || testCasesError)" label="固定用例">
+              <el-select :model-value="loadedTestCase?.id" filterable clearable aria-label="固定用例"
+                placeholder="选择用例，载入输入和预期" :loading="testCasesLoading"
+                :disabled="!testContextReady || testCaseLoading || testCaseSaving || executing || generatingMock"
+                @change="selectFixedCase">
+                <el-option v-for="item in testCases" :key="item.id" :value="item.id"
+                  :label="item.scenarioName + (String(item.status) === '0' ? '（停用）' : '')" />
+              </el-select>
+              <div class="case-binding-note">
+                <template v-if="testCasesError">{{ testCasesError }} <el-button link type="primary" @click="loadTestCases">重试</el-button></template>
+                <template v-else-if="loadedTestCase">
+                  {{ caseBindingLabel }}。清除选择会保留输入和预期。
+                </template>
+                <template v-else>载入后使用离线测试，按所选版本执行。</template>
+              </div>
+            </el-form-item>
           </el-form>
           <div v-if="isExperiment && selectedRule" class="execution-identity">
             <strong>分流上下文 · {{ selectedRule.experimentName }}</strong>
@@ -210,7 +226,7 @@
             <el-icon-loading size="48px" />
           </div>
           <div v-else-if="inputMode === 'json'" class="input-json-editor" data-testid="rule-test-input-json">
-            <monaco-editor :key="inputEditorKey" v-model:value="paramsJson" language="json" height="300px" />
+            <code-input :key="inputEditorKey" v-model="paramsJson" label="单笔输入 JSON" :height="300" />
             <div v-if="inputJsonError" class="input-json-error" role="alert">{{ inputJsonError }}</div>
           </div>
           <div
@@ -224,7 +240,7 @@
             }}
           </div>
           <el-form v-else size="small" label-width="0">
-            <div v-for="(p, idx) in params" :key="idx" class="param-row">
+            <div v-for="(p, idx) in params" :key="idx" class="param-row" :class="{ 'complex-row': complexType(p.type) && !p.options?.length }">
               <el-input
                 v-model="p.key"
                 placeholder="参数名"
@@ -251,7 +267,8 @@
               <el-date-picker v-else-if="p.type === 'DATE'" type="date" value-format="YYYY-MM-DD"
                 v-model="p.value" class="param-value" />
               <div v-else-if="complexType(p.type)" class="param-value">
-                <el-input v-model="p.value" type="textarea" :rows="3" placeholder="填写 JSON 数组或对象" />
+                <code-input :key="inputEditorKey + '/' + p.key" v-model="p.value" :height="116" :label="(p.key || '参数 ' + (idx + 1)) + ' JSON'"
+                  :placeholder="['MAP', 'OBJECT'].includes(p.type) ? '填写 JSON 对象' : '填写 JSON 数组'" />
                 <span v-if="complexFieldError(p)" class="input-json-error" role="alert">{{ complexFieldError(p) }}</span>
               </div>
               <template v-else>
@@ -449,7 +466,7 @@
                       :key="idx"
                       :title="'步骤 ' + (idx + 1)"
                     >
-                      <pre class="result-pre">{{ formatJson(trace) }}</pre>
+                      <preview-code-editor :value="formatJson(trace)" :label="'步骤 ' + (idx + 1) + ' 追踪 JSON'" />
                     </el-collapse-item>
                   </el-collapse>
                 </el-tab-pane>
@@ -492,12 +509,14 @@
         <el-dialog v-if="selectedRule && !isExperiment && activeTestTab === 'cases'" v-model="caseToolsVisible" :title="selectedRule.ruleName + ' · ' + selectedTestSourceLabel" width="min(760px, 94vw)" append-to-body>
           <el-alert v-if="!isProduction" type="warning" :closable="false" show-icon class="case-offline-warning"
             title="离线输入包含进件时间、追踪号或来源替代值，仅适用于离线校验。如需记录生产回归结果，可切换到生产调用，单独保存业务输入和预期，再提交审批并执行。" />
+          <p v-if="loadedTestCase" class="case-binding-note">当前用例 · {{ loadedTestCase.scenarioName }} · {{ caseBindingLabel }}</p>
+          <p class="case-binding-note">保存时关联规则的当前设计版本。单笔和批量测试使用上方所选版本。</p>
           <div class="case-actions">
-              <el-button v-permission="'rule:edit'" link size="small" :disabled="testCaseLoading || savingCaseMode === 'UPDATE'" :loading="savingCaseMode === 'NEW'" @click="saveCurrentTestCase()"
+              <el-button v-permission="'rule:edit'" link size="small" :disabled="!testContextReady || testCaseLoading || savingCaseMode === 'UPDATE'" :loading="savingCaseMode === 'NEW'" @click="saveCurrentTestCase()"
                 ><el-icon><el-icon-star-off /></el-icon>
                 保存为新用例</el-button
               >
-              <el-button v-if="loadedTestCase" v-permission="'rule:edit'" link size="small" :disabled="testCaseLoading || savingCaseMode === 'NEW'" :loading="savingCaseMode === 'UPDATE'" @click="saveCurrentTestCase('UPDATE')">保存当前用例</el-button>
+              <el-button v-if="loadedTestCase" v-permission="'rule:edit'" link size="small" :disabled="!testContextReady || testCasesLoading || !!testCasesError || testCaseLoading || savingCaseMode === 'NEW'" :loading="savingCaseMode === 'UPDATE'" @click="saveCurrentTestCase('UPDATE')">保存当前用例</el-button>
           </div>
           <p v-if="batchTotal" role="status">
             已完成 {{ batchResults.length }} / {{ batchTotal }} 个用例。
@@ -537,6 +556,7 @@
                 <el-button
                   link
                   size="small"
+                  :disabled="testCaseLoading || testCaseSaving || batchExecuting || !testContextReady"
                   @click="applyTestCase(testCase)"
                   >载入</el-button
                 >
@@ -607,8 +627,8 @@
       <el-select v-model="exampleIndex" aria-label="选择验收场景">
         <el-option v-for="(item, index) in acceptanceExamples[2]" :key="item[0]" :label="item[0]" :value="index" />
       </el-select>
-      <h4>输入</h4><pre>{{ JSON.stringify(acceptanceExamples[2][exampleIndex][1], null, 2) }}</pre>
-      <h4>预期结果</h4><pre>{{ JSON.stringify(acceptanceExamples[2][exampleIndex][2], null, 2) }}</pre>
+      <h4>输入</h4><preview-code-editor :value="JSON.stringify(acceptanceExamples[2][exampleIndex][1], null, 2)" label="验收样例输入" />
+      <h4>预期结果</h4><preview-code-editor :value="JSON.stringify(acceptanceExamples[2][exampleIndex][2], null, 2)" label="验收样例预期" />
       <p>结果不符时，{{ acceptanceExamples[1] }}。</p>
       <template #footer><el-button @click="examplesVisible = false">取消</el-button><el-button type="primary" @click="loadAcceptanceExample">替换当前输入与预期</el-button></template>
     </el-dialog>
@@ -628,6 +648,7 @@ import testRunWorkspace from './testRunWorkspace'
 import { offlineDefaults } from './testRunTools'
 import { pageTabState } from '@/mixins/pageTabState'
 import TestCasesPanel from '@/components/test/TestCasesPanel.vue'
+import { readCatalogSample } from '@/components/test/catalogSample'
 import { generateTestInput } from '@/api/testData'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ElIconLoading from '@/components/common/AppLoadingIcon.vue'
@@ -664,7 +685,8 @@ import AsyncState from '@/components/common/AsyncState.vue'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import PageHelp from '@/components/common/PageHelp.vue'
 import ExpectedOutputEditor from '@/components/test/ExpectedOutputEditor.vue'
-import MonacoEditor from '@/components/MonacoEditor'
+import CodeInput from '@/components/common/CodeInput.vue'
+import PreviewCodeEditor from '@/components/common/PreviewCodeEditor.vue'
 import { cloneExactJson, createExactNumber, exactNumberText, isExactNumber, parseExactJson, parseExecutionSnapshotJson, stringifyExactJson } from '@/utils/exactJson'
 import { sampleValueForVarType } from '@/utils/testParamTemplate'
 import designerExamples from '@/constants/designerAcceptanceExamples'
@@ -693,7 +715,8 @@ export default {
     GuidanceGroup,
     PageHelp,
     ExpectedOutputEditor,
-    MonacoEditor,
+    CodeInput,
+    PreviewCodeEditor,
     ElIconStarOff,
     ElIconVideoPlay,
     ElIconPlus,
@@ -805,6 +828,13 @@ export default {
     this.ruleListRequestId++
   },
   computed: {
+    caseBindingLabel() {
+      const saved = this.loadedTestCase
+      if (saved?.revisionId && String(saved.revisionId) !== String(this.inputExecutionIdentity?.revisionId)) {
+        return this.inputExecutionIdentity?.revisionId ? '测试版本与用例保存时的修订不同，请核对输入和预期' : '暂时无法核对用例保存时的修订'
+      }
+      return saved?.ruleVersion ? '用例保存于设计版本 v' + saved.ruleVersion : '已关联固定用例'
+    },
     enabledCaseIds() {
       return this.testCases.filter(item => Number(item.status) === 1).map(item => item.id)
     },
@@ -1187,7 +1217,7 @@ export default {
       }
       await this.loadProjectRules(this.selectedProjectId)
     },
-    async onRuleChange(version) {
+    async onRuleChange(version, catalog) {
       const contextRequestId = ++this.ruleContextRequestId
       this.selectedRule =
         this.rules.find((r) => String(r.id) === String(this.selectedRuleId)) || null
@@ -1205,11 +1235,14 @@ export default {
         return
       }
       if (!await this.loadExecutionSources() || !this.isActiveRuleContext(contextRequestId, this.selectedRuleId)) return
+      if (catalog?.preferredSource && this.testSourceOptions.some(item => item.value === catalog.preferredSource)) {
+        this.selectedTestSourceValue = catalog.preferredSource
+      }
       await Promise.all([
         this.loadFunctionNameMap(contextRequestId),
         this.loadVarMap(contextRequestId),
         this.loadVariables(),
-        this.loadTestCases(),
+        this.loadTestCases({ cases: catalog?.cases }),
       ])
     },
     async loadProjectRules(projectId) {
@@ -1284,7 +1317,7 @@ export default {
       this.testCasesError = ''
       this.testCasesLoading = false
     },
-    async loadTestCases({ preserveSelection = false } = {}) {
+    async loadTestCases({ preserveSelection = false, cases } = {}) {
       const selected = new Set(preserveSelection ? this.selectedTestCaseIds.map(String) : [])
       this.resetTestCases()
       if (!this.selectedRuleId || this.isExperiment) return
@@ -1292,11 +1325,21 @@ export default {
       const requestId = ++this.testCasesRequestId
       this.testCasesLoading = true
       try {
-        const res = await listApiScenarios(ruleId)
+        const data = cases ?? this.unwrapResponse(await listApiScenarios(ruleId))
         if (!this.isActiveTestCaseRequest(requestId, ruleId)) return
-        const data = this.unwrapResponse(res)
-        this.testCases = Array.isArray(data) ? data : []
+        if (!Array.isArray(data) || data.some(item => !this.belongsToRule(item, ruleId))) {
+          throw new Error('固定用例与所选规则不符，请重新加载')
+        }
+        this.testCases = data
         this.selectedTestCaseIds = this.testCases.filter(item => selected.has(String(item.id))).map(item => item.id)
+        const bound = this.loadedTestCase
+        if (bound?.id && !this.testCaseLoading) {
+          const current = this.testCases.find(item => String(item.id) === String(bound.id))
+          if (!current || ['requestJson', 'responseJson', 'expectationJson'].some(key => current[key] !== bound[key])) {
+            this.releaseTestCase()
+            this.notifyWarning('原用例已修改或删除，已解除关联并保留当前输入和预期。可重新选择用例载入最新内容。')
+          } else this.loadedTestCase = { ...current }
+        }
       } catch (e) {
         if (!this.isActiveTestCaseRequest(requestId, ruleId)) return
         this.testCasesError = this.requestErrorMessage(
@@ -1312,9 +1355,6 @@ export default {
     loadAcceptanceExample() {
       if (!this.testContextReady || !this.acceptanceExamples) return
       const [, input, expected] = this.acceptanceExamples[2][this.exampleIndex]
-      this.loadedTestCase = null
-      this.loadedRequestJson = ''
-      this.loadedInputParamsJson = ''
       this.fillSample(input)
       this.expectationJson = '{"version":1,"mode":"SNAPSHOT"}'
       this.expectedSnapshotJson = stringifyExactJson({ success: true, result: expected }, 2)
@@ -1322,7 +1362,9 @@ export default {
       this.examplesVisible = false
     },
     async saveCurrentTestCase(mode = 'NEW') {
-      if (!this.selectedRuleId || this.testCaseSaving || this.testCaseLoading) return
+      if (!this.testContextReady || this.isExperiment || this.testCaseSaving || this.testCaseLoading) return
+      if (mode === 'UPDATE' && (!this.loadedTestCase?.id || !this.belongsToRule(this.loadedTestCase, this.selectedRuleId)
+        || this.testCasesLoading || this.testCasesError)) return
       const ruleId = this.selectedRuleId
       const contextRequestId = this.ruleContextRequestId
       const session = this.testCaseEditSession
@@ -1363,7 +1405,10 @@ export default {
         const response = existing ? await updateApiScenario(ruleId, existing.id, saveRequest) : await createApiScenario(ruleId, saveRequest)
         if (!this.isActiveRuleContext(contextRequestId, ruleId) || session !== this.testCaseEditSession) return
         const saved = this.unwrapResponse(response)
-        if (saved?.id) this.loadedTestCase = { ...saveRequest, ...saved }
+        if (!saved?.id || !this.belongsToRule(saved, ruleId) || (existing && String(saved.id) !== String(existing.id))) {
+          throw new Error('无法确认保存的用例，请刷新后核对')
+        }
+        this.loadedTestCase = { ...saveRequest, ...saved }
         this.loadedRequestJson = requestJson
         this.loadedInputParamsJson = paramsJson
         await this.loadTestCases({ preserveSelection: true })
@@ -1375,26 +1420,67 @@ export default {
         if (session === this.testCaseEditSession) this.savingCaseMode = null
       }
     },
-    async applyTestCase(testCase) {
-      if (this.isExperiment) return
+    belongsToRule(testCase, ruleId) {
+      return testCase && (testCase.definitionId == null || String(testCase.definitionId) === String(ruleId))
+    },
+    readCaseInput(testCase, ruleId) {
+      if (!this.belongsToRule(testCase, ruleId)) throw new Error('用例不属于所选规则，请重新选择')
+      const request = parseExactJson(testCase.requestJson ?? '{}')
+      const object = value => value && typeof value === 'object' && !Array.isArray(value) && !isExactNumber(value)
+      if (!object(request) || Object.hasOwn(request, 'params') && !object(request.params)) throw new Error('用例请求和 params 必须是 JSON 对象')
+      return scenarioParams(request)
+    },
+    selectFixedCase(id) {
+      if (id == null || id === '') return this.releaseTestCase()
+      const saved = this.testCases.find(item => String(item.id) === String(id))
+      if (saved) return this.applyTestCase(saved)
+    },
+    releaseTestCase(clearExpected = false) {
+      if (!this.loadedTestCase && !this.exampleHint) return
+      this.testCaseEditSession++
+      this.savingCaseMode = null
+      this.loadedTestCase = null
+      this.loadedRequestJson = ''
+      this.loadedInputParamsJson = ''
+      this.exampleHint = ''
+      if (clearExpected) {
+        this.expectationJson = '{"version":1,"mode":"NONE","checks":[]}'
+        this.expectedSnapshotJson = ''
+      }
+      this.invalidateRun()
+      this.resetExecutionState()
+    },
+    async applyTestCase(testCase, reload = true) {
+      if (this.isExperiment || !this.selectedRuleId) return
+      const ruleId = this.selectedRuleId
+      let values
+      try { values = this.readCaseInput(testCase, ruleId) }
+      catch (error) { this.notifyWarning(error.message); return }
       if (this.isProduction) {
         this.runMode = 'OFFLINE'
         this.resetRunInputs()
       }
-      const ruleId = this.selectedRuleId
+      this.releaseTestCase()
       const session = ++this.testCaseEditSession
       this.savingCaseMode = null
-      this.exampleHint = ''
-      const values = scenarioParams(testCase && testCase.requestJson)
       this.testCaseLoading = true
       this.expectationJson = testCase.expectationJson ?? null
       this.expectedSnapshotJson = testCase.responseJson || ''
       this.resetExecutionState()
       try {
-        const loading = this.loadVariables()
-        const inputRequestId = this.inputLoadRequestId
-        await loading
-        if (!this.isActiveInputRequest(inputRequestId, ruleId) || session !== this.testCaseEditSession) return
+        if (reload) {
+          this.params = []
+          this.updateInputJson('{}')
+          const loading = this.loadVariables()
+          const inputRequestId = this.inputLoadRequestId
+          await loading
+          if (!this.isActiveInputRequest(inputRequestId, ruleId) || session !== this.testCaseEditSession) return
+        }
+        if (!this.testContextReady) {
+          this.resetExpectationContext()
+          this.notifyWarning('测试字段加载失败，请重新加载字段后再选择用例')
+          return
+        }
         this.fillSample(values)
         this.loadedTestCase = { ...testCase }
         this.loadedRequestJson = testCase.requestJson
@@ -1422,7 +1508,7 @@ export default {
           if (this.batchStopRequested || !this.isActiveBatchExecution(requestId, ruleId)) break
           try {
             const actual = await executeTestRun({
-              request: { ...target, rows: [{ ...offlineDefaults(), ...scenarioParams(testCase.requestJson) }] },
+              request: { ...target, rows: [{ ...offlineDefaults(), ...this.readCaseInput(testCase, ruleId) }] },
               scenarioId: testCase.id,
               expectationJson: testCase.expectationJson ?? '{"version":1,"mode":"SNAPSHOT"}',
               expectedResponseJson: testCase.responseJson || '{}',
@@ -1479,11 +1565,13 @@ export default {
       if (isExactNumber(value)) return exactNumberText(value)
       return value && typeof value === 'object' ? stringifyExactJson(value) : value
     },
-    flattenCaseParamEntries(value, path = [], entries = []) {
+    flattenCaseParamEntries(value, fields, path = [], entries = []) {
       for (const key of Object.keys(value || {})) {
         const item = value[key], segments = [...path, key]
-        if (item && typeof item === 'object' && !isExactNumber(item) && !Array.isArray(item) && Object.keys(item).length) this.flattenCaseParamEntries(item, segments, entries)
-        else entries.push({ key: segments.join('.'), value: item, path: segments })
+        const fieldName = segments.join('.')
+        if (item && typeof item === 'object' && !isExactNumber(item) && !Array.isArray(item) && Object.keys(item).length
+          && !this.complexType(fields[fieldName]?.type)) this.flattenCaseParamEntries(item, fields, segments, entries)
+        else entries.push({ key: fieldName, value: item, path: segments })
       }
       return entries
     },
@@ -1828,7 +1916,7 @@ export default {
     replaceParamsFromValues(values) {
       const existing = Object.create(null)
       this.params.forEach((param) => { existing[param.key] = param })
-      this.params = this.flattenCaseParamEntries(values).map(({ key, value, path }) => {
+      this.params = this.flattenCaseParamEntries(values, existing).map(({ key, value, path }) => {
         const display = this.caseDisplayValue(value)
         return { key, label: '', type: this.valueType(value), example: '', fromVar: false, options: [],
           ...existing[key], value: display, caseValue: value, caseDisplay: display, caseKey: key, casePath: path, fromCase: true }
@@ -1883,33 +1971,74 @@ export default {
     },
     async onWorkspaceTabChange(tab) {
       this.caseToolsVisible = false
-      if (tab !== 'test' || !this.selectedRuleId || this.batchExecuting) return
+      if (tab !== 'test' || !this.selectedRuleId || this.batchExecuting || this.restoringRun || this.testCaseLoading) return
       await this.loadTestCases({ preserveSelection: true })
     },
-    syncCatalogDefault(row,json) {
+    syncCatalogDefault(row, json, originalJson) {
       if (row.type !== 'RULE' || String(this.selectedRuleId) !== String(row.ownerId)) return
-      if (this.isExperiment || this.isProduction) return
-      this.fillSample(parseExactJson(json))
+      if (this.isExperiment || this.isProduction || this.loadedTestCase || this.testCaseLoading || this.exampleHint) return
+      const next = parseExactJson(json)
+      if (originalJson != null) {
+        try {
+          const original = parseExactJson(originalJson)
+          const current = this.buildParamMap()
+          for (const key of ['create_time', 'trace_id']) {
+            if (!Object.hasOwn(next, key) && Object.hasOwn(current, key)) next[key] = current[key]
+            if (!Object.hasOwn(original, key)) delete current[key]
+          }
+          if (stringifyExactJson(current) !== stringifyExactJson(original)) return
+        } catch { return }
+      }
+      this.fillSample(next)
     },
     async openCatalogCase(row) {
-      const session = ++this.testCaseEditSession
-      const { data: rule } = await getDefinition(row.ownerId)
-      if (session !== this.testCaseEditSession || this.activeTestTab !== 'cases') return
-      this.targetType = 'RULE'
-      this.runMode = 'OFFLINE'
-      const ownerProject = rule.scope === 'PROJECT' ? rule.projectId : null
-      this.ruleScope = ownerProject && String(ownerProject) === String(this.contextProjectId) ? 'PROJECT' : 'ALL'
-      this.selectedProjectId = this.ruleScope === 'PROJECT' ? ownerProject : null
-      this.selectedRuleId = rule.id
-      this.rules = [rule]
-      this.activeTestTab = 'test'
-      await this.onRuleChange()
-      if (String(this.selectedRuleId) !== String(rule.id) || row.source === 'DEFAULT') return
-      const saved = this.testCases.find(item => String(item.id) === String(row.id))
-      if (saved) await this.applyTestCase(saved)
-      else this.notifyWarning('用例加载失败，请刷新用例列表')
+      if (row.type !== 'RULE' || !['CASE', 'DEFAULT'].includes(row.source) || !row.ownerId) return
+      const sequence = ++this.restoreSequence
+      this.restoringRun = true
+      try {
+        const [{ data: rule }, sample] = await Promise.all([
+          getDefinition(row.ownerId),
+          row.source === 'DEFAULT' ? readCatalogSample(row, false) : listApiScenarios(row.ownerId),
+        ])
+        if (sequence !== this.restoreSequence || this.activeTestTab !== 'cases') return
+        if (String(rule?.id) !== String(row.ownerId)) throw new Error('用例所属规则已变更，请刷新用例列表')
+        const cases = row.source === 'CASE' ? sample.data : undefined
+        const saved = cases?.find(item => String(item.id) === String(row.id))
+        // 目录只存所属资源与样例 ID。先取原配置核对，不能把工作区自动生成的样例当作已保存的输入。
+        if (row.source === 'CASE') {
+          if (!saved) throw new Error('用例已不存在，请刷新用例列表')
+          this.readCaseInput(saved, rule.id)
+        }
+        const defaults = row.source === 'DEFAULT' ? parseExactJson(sample.text) : null
+        const sameRule = !this.isExperiment && String(this.selectedRuleId) === String(rule.id)
+        const preferredSource = (sameRule && this.selectedTestSourceValue) || (saved?.revisionId ? 'REVISION:' + saved.revisionId : '')
+        this.restoringTab = true
+        this.activeTestTab = 'test'
+        this.restoringTab = false
+        this.targetType = 'RULE'
+        this.runMode = 'OFFLINE'
+        if (!sameRule) {
+          const currentProject = rule.projectId && String(rule.projectId) === String(this.contextProjectId)
+          this.ruleScope = rule.scope === 'GLOBAL' ? 'GLOBAL' : currentProject ? 'PROJECT' : 'ALL'
+          this.selectedProjectId = this.ruleScope === 'ALL' ? null : this.contextProjectId
+        }
+        this.ruleListRequestId++
+        this.ruleListLoading = false
+        this.ruleListError = ''
+        this.selectedRuleId = rule.id
+        this.rules = [rule]
+        await this.onRuleChange(null, { preferredSource, cases })
+        if (sequence !== this.restoreSequence || !this.testContextReady || this.isExperiment || String(this.selectedRuleId) !== String(rule.id)) return
+        if (saved) await this.applyTestCase(saved, false)
+        else this.fillSample(defaults)
+      } catch (error) {
+        if (sequence === this.restoreSequence) this.notifyError(this.requestErrorMessage(error, '用例加载失败，请刷新列表'))
+      } finally {
+        if (sequence === this.restoreSequence) this.restoringRun = false
+      }
     },
     handleClear() {
+      this.releaseTestCase(true)
       if (this.runFields.some(field => field.scriptName === 'trace_id')) {
         const values = offlineDefaults()
         this.params = this.params.filter(p => p.fromVar).map(p => ({
@@ -2267,6 +2396,13 @@ export default {
   line-height: 20px;
 }
 .case-offline-warning { margin-bottom: 12px; }
+.case-binding-note {
+  color: var(--tianshu-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  margin-block-start: 4px;
+  overflow-wrap: anywhere;
+}
 .case-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2420,6 +2556,12 @@ export default {
   display: flex;
   align-items: center;
   margin-bottom: 8px;
+}
+.complex-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  .param-key { flex: 1; }
+  .param-value { flex: 0 0 100%; order: 1; }
 }
 .param-key {
   flex: 0 1 140px;

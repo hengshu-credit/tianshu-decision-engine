@@ -1,10 +1,44 @@
 import { shallowMount, flushPromises } from '@test-utils'
 import ApiExecutionEditor from '@/views/datasource/components/ApiExecutionEditor.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
+import { stringifyExactJson } from '@/utils/exactJson'
 import ApiParameterFields from '@/components/common/ApiParameterFields.vue'
 import { ElInputNumber } from 'element-plus/es/components/input-number/index.mjs'
 import { ElInput } from 'element-plus/es/components/input/index.mjs'
 
 describe('API response sample import', () => {
+  test('无效样例只保留在所属编辑器中，不能使用之前的合法参数进行调用或保存', async () => {
+    const samples = [{ id: 'a', name: '同名', params: { count: 1 } }, { id: 'b', name: '同名', params: { count: 2 } }]
+    const wrapper = shallowMount(ApiExecutionEditor, { props: { activeTab: 'samples', value: JSON.stringify({ version: 2, samples }) } })
+    try {
+      const editor = wrapper.findAllComponents(CodeInput).find(item => item.props('label') === '测试样例 2 参数')
+      for (const text of ['[', '[]', 'null', 'false']) {
+        editor.vm.$emit('update:modelValue', text)
+        await wrapper.vm.$nextTick()
+        expect(wrapper.vm.validate()).toBe(false)
+        expect(editor.props('modelValue')).toBe(text)
+        expect(stringifyExactJson(wrapper.vm.config.samples)).toBe(JSON.stringify(samples))
+      }
+      editor.vm.$emit('update:modelValue', '{"count":3}')
+      expect(wrapper.vm.validate()).toBe(true)
+      expect(stringifyExactJson(wrapper.vm.config.samples.map(sample => sample.params.count))).toBe('[1,3]')
+    } finally { wrapper.unmount() }
+  })
+  test('载入链路、修改名称和重新编辑样例时不舍入长整数或高精度小数', async () => {
+    const input = '{"key":9007199254740993,"n":0.1234567890123456789}'
+    const value = '{"version":2,"samples":[{"id":"a","name":"原样例","params":' + input + '}]}'
+    const wrapper = shallowMount(ApiExecutionEditor, { props: { activeTab: 'samples', value } })
+    try {
+      const sample = wrapper.vm.config.samples[0]
+      sample.name = '新样例'
+      wrapper.vm.flushConfig()
+      expect(wrapper.emitted('update:value').at(-1)[0]).toContain('"params":' + input)
+      const updated = input.replace('993', '995')
+      wrapper.vm.setSample(sample, updated)
+      wrapper.vm.flushConfig()
+      expect(wrapper.emitted('update:value').at(-1)[0]).toContain('"params":' + updated)
+    } finally { wrapper.unmount() }
+  })
   test('各步骤读取自身的请求路径目录，并保留原始特殊键名', () => {
     const wrapper = shallowMount(ApiExecutionEditor, { props: { asyncMode: true, activeTab: 'steps', value: JSON.stringify({
       version: 2, requestFields: [], requestSample: { RootOnly: '' }, steps: [

@@ -31,16 +31,16 @@ class SavedTestDirectory {
      */
     Map<String,Object> list(TestResource filter, String keyword, int page, int pageSize, String scope, Long projectId) {
         String union = query(filter,false);
-        String where = " WHERE (name LIKE ? OR resourceName LIKE ? OR code LIKE ?)";
+        String where = " WHERE (name LIKE ? OR resourceName LIKE ? OR code LIKE ? OR caseCode LIKE ?)";
         String search = "%"+keyword.trim()+"%";
-        List<Object> args = new ArrayList<>(List.of(search,search,search));
+        List<Object> args = new ArrayList<>(List.of(search,search,search,search));
         if (scope != null && !scope.isBlank()) { where += " AND scope=?"; args.add(scope); }
         if (projectId != null) { where += " AND projectId=?"; args.add(projectId); }
         Long total = jdbc.queryForObject("SELECT COUNT(*)"+union+where, Long.class,args.toArray());
         int size = Math.max(1, Math.min(500, pageSize));
         args.add(size);
         args.add((long)size * (Math.max(1,page)-1));
-        var rows = jdbc.queryForList("SELECT *"+union+where+" ORDER BY source='DEFAULT',type,ownerId DESC,source,id LIMIT ? OFFSET ?",args.toArray());
+        var rows = jdbc.queryForList("SELECT *"+union+where+" ORDER BY source='CASE' DESC,source='DEFAULT',type,ownerId DESC,source,id LIMIT ? OFFSET ?",args.toArray());
         return Map.of("records",rows,"total",total == null ? 0 : total);
     }
 
@@ -76,7 +76,7 @@ class SavedTestDirectory {
             String defaults = switch (type) {
                 case FUNCTION -> "JSON_CONTAINS_PATH(IF(JSON_VALID(r.params_json),r.params_json,NULL),'one','$[*].example')";
                 case RULE -> "1=1";
-                case VARIABLE -> "r.var_source IN ('API','DB','SFTP','LIST','DERIVED')";
+                case VARIABLE -> TestResource.TESTABLE_VARIABLE;
                 case MODEL -> "NOT COALESCE(("+hasSample("r.model_config","testParams")+"),FALSE)";
                 case API -> "r.test_sample_params IS NULL OR JSON_TYPE(r.test_sample_params)<>'OBJECT'";
             };
@@ -133,7 +133,8 @@ class SavedTestDirectory {
         };
         if (permission == null) return false;
         var scope = projects.current();
-        return scope != null && scope.userId() != null && scope.can(permission);
+        return scope != null && scope.userId() != null && (scope.can(permission)
+                || type == TestResource.FUNCTION && scope.can("builtin-function:edit"));
     }
 
     // 与模块编辑入口一致：只合并当前账户有权编辑的活动草稿，已提交/历史版本按生效记录展示。
@@ -196,7 +197,8 @@ class SavedTestDirectory {
         String parent = type == TestResource.API ? " JOIN rule_external_datasource ds ON ds.id=r.datasource_id AND ds.status>=0" : "";
         return "SELECT '"+type+"' AS type,'"+source+"' AS source, CAST("+id+" AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AS id,"
                 +name+" COLLATE utf8mb4_unicode_ci AS name,r.id AS ownerId,r."+type.label+" AS resourceName,r."+type.code+" AS code,"
-                +owner+".scope AS scope,"+owner+".project_id AS projectId,p.project_name AS projectName"+payload
+                +owner+".scope AS scope,"+owner+".project_id AS projectId,p.project_name AS projectName"
+                +type.catalogColumns("CASE".equals(source))+payload
                 +" FROM "+(useWorkspace(type) ? "workspace_"+type : type.table)+" r "+parent+" LEFT JOIN rule_project p ON p.id="+owner+".project_id "+join+" WHERE r.status>=0 AND ("+permissions.predicate(type.table,"r")+") AND ("+filter+")";
     }
     /**

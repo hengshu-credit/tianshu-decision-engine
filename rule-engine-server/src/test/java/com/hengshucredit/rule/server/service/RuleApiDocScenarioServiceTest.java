@@ -1,5 +1,7 @@
 package com.hengshucredit.rule.server.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.hengshucredit.rule.model.dto.ApiDocScenarioSaveRequest;
 import com.hengshucredit.rule.model.entity.RuleApiDocScenario;
 import com.hengshucredit.rule.model.entity.RuleRevision;
@@ -9,8 +11,13 @@ import com.hengshucredit.rule.server.mapper.RuleApiDocScenarioMapper;
 import com.hengshucredit.rule.server.mapper.RuleRevisionMapper;
 import com.hengshucredit.rule.server.mapper.DecisionArtifactMapper;
 import com.hengshucredit.rule.server.mapper.RuleDefinitionMapper;
+import com.hengshucredit.rule.server.testdata.TestDataCatalog;
+import com.hengshucredit.rule.server.sql.TestSchemaTables;
 import org.junit.Before;
 import org.junit.Test;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.InvocationHandler;
@@ -22,6 +29,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -128,6 +136,66 @@ public class RuleApiDocScenarioServiceTest {
         metadataOnly.setExpectationJson("{\"version\":1,\"mode\":\"NONE\"}");
         assertEquals(metadataOnly.getExpectationJson(), service.update(7L, saved.getId(), metadataOnly).getExpectationJson());
         assertNull(service.create(7L, request("历史JSON模式", "{}", "{\"data\":{\"result\":1}}")).getExpectationJson());
+    }
+
+    @Test
+    public void editingWithoutMatchingRevisionClearsOldBindingsAndCodesOnReload() throws Exception {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:scenario_"+UUID.randomUUID()
+                +";MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+        var db = new JdbcTemplate(source);
+        try {
+            TestSchemaTables.create(db,List.of("rule_api_doc_scenario"));
+            db.update("INSERT INTO rule_definition(id,project_id,scope,rule_code,rule_name,model_type) VALUES(7,0,'GLOBAL','R','规则','SCRIPT')");
+            var configuration = new MybatisConfiguration();
+            configuration.setMapUnderscoreToCamelCase(true);
+            var factory = new MybatisSqlSessionFactoryBean();
+            factory.setDataSource(source);
+            factory.setConfiguration(configuration);
+            factory.setGlobalConfig(new com.baomidou.mybatisplus.core.config.GlobalConfig().setBanner(false)
+                    .setMetaObjectHandler(new com.hengshucredit.rule.server.config.MybatisPlusConfig().metaObjectHandler()));
+            var sessions = new SqlSessionTemplate(factory.getObject());
+            configuration.addMapper(RuleApiDocScenarioMapper.class);
+            ReflectionTestUtils.setField(service,"scenarioMapper",sessions.getMapper(RuleApiDocScenarioMapper.class));
+            var initial = request("测试","{}","{\"code\":200,\"decision\":\"PASS\"}");
+            initial.setDescription("初始说明");
+            initial.setBusinessCodePath("decision");
+            Long id = service.create(7L,initial).getId();
+            var saved = service.getForExecution(7L,id);
+            assertEquals(Long.valueOf(44L),saved.getRevisionId());
+            assertEquals("a".repeat(64),saved.getArtifactDigest());
+            assertEquals("PASS",saved.getBusinessCode());
+            ReflectionTestUtils.setField(service,"revisionMapper",mapper(RuleRevisionMapper.class,
+                    (proxy,method,args)->Collections.emptyList()));
+            service.update(7L,id,request("清空说明及业务码","{}","{}"));
+            var updated = service.getForExecution(7L,id);
+            assertNull(updated.getDescription());
+            assertNull(updated.getOuterCode());
+            assertNull(updated.getBusinessCodePath());
+            assertNull(updated.getBusinessCode());
+            assertNull(updated.getRevisionId());
+            assertNull(updated.getArtifactDigest());
+        } finally { db.execute("SHUTDOWN"); }
+    }
+
+    @Test
+    public void boundScenarioChecksOnlyItsChangedInputOrRemovalBeforePersisting() {
+        RuleApiDocScenario saved = service.create(7L, request("字段示例","{\"params\":{\"age\":17}}","{}"));
+        var checks = new ArrayList<String>();
+        ReflectionTestUtils.setField(service,"testDataCatalog",new TestDataCatalog(null,null,null,null) {
+            @Override public void checkScenarioBindings(long id,String json) {
+                assertEquals(saved.getId().longValue(),id);
+                checks.add(json);
+                throw new IllegalArgumentException("仍有字段绑定");
+            }
+        });
+        var changed = request("字段示例","{\"params\":{}}","{}");
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,()->service.update(7L,saved.getId(),changed));
+        changed.setStatus(0);
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,()->service.update(7L,saved.getId(),changed));
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,()->service.delete(7L,saved.getId()));
+        assertEquals(Arrays.asList(changed.getRequestJson(),null,null),checks);
+        assertEquals(0,scenarioHandler.updated.size());
+        assertEquals(1,scenarioHandler.byId.size());
     }
 
     @Test

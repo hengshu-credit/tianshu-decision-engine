@@ -1,6 +1,7 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import PythonTestInput from '@/components/model/PythonTestInput.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import PythonUploadFields from '@/components/model/PythonUploadFields.vue'
 import PythonEnvironmentList from '@/views/model/PythonEnvironmentList.vue'
 import { getPythonEnvironment, listPythonEnvironments, inspectPythonPackage } from '@/api/pythonModel'
@@ -12,6 +13,23 @@ vi.mock('@/api/pythonModel', () => ({
 }))
 const global = { renderStubDefaultSlot: false }
 afterEach(() => vi.clearAllMocks())
+
+test('结构化测试字段只用代码编辑器接收 JSON，错误草稿不覆盖最近的合法输入', async () => {
+  const view = shallowMount(PythonTestInput, { global, props: { schema: {
+    properties: { name: { type: 'string' }, data: { type: 'array' }, info: { type: 'object' } },
+  }, value: '{"name":"A","data":[],"info":{}}' } })
+  try {
+    const editors = view.findAllComponents(CodeInput)
+    expect(editors.map(editor => editor.props('label'))).toEqual(['data 测试值', 'info 测试值'])
+    editors[0].vm.$emit('update:modelValue', '[9007199254740993]')
+    editors[1].vm.$emit('update:modelValue', '{')
+    expect(view.emitted('invalid').at(-1)[0]).toMatch(/info/)
+    expect(view.emitted('update:value')).toHaveLength(1)
+    editors[1].vm.$emit('update:modelValue', '{"Raw_Name":false}')
+    expect(view.emitted('update:value').at(-1)[0].replaceAll(/\s/g, ''))
+      .toBe('{"name":"A","data":[9007199254740993],"info":{"Raw_Name":false}}')
+  } finally { view.unmount() }
+})
 
 test('表单从原始请求保留未登记字段，显式 null、遗漏及长整数互不混淆', async () => {
   const view = shallowMount(PythonTestInput, { global, props: { schema: { type: 'object',

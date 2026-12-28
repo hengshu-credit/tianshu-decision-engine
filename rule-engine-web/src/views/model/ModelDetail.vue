@@ -618,7 +618,6 @@
       :close-on-click-modal="false"
       @closed="closeTestDialog"
     >
-      <resource-test-cases kind="MODEL" :owner="model" v-if="testVisible && model.id" :key="'cases-' + testVersion" :endpoint="'/rule/model/'+model.id+'/test-cases'" :params="testJsonStr" :outcome="testResultOutdated ? null : testResult" @apply="value => { testMode = 'json'; testJsonStr = value; syncJsonToParams(); testResult = null }" />
       <div class="version-compare-toolbar model-test-version-toolbar" data-testid="model-test-version-toolbar">
         <span>测试目标</span>
         <el-select :model-value="testVersion" :disabled="testSaving" data-testid="model-test-version" @change="openTestDialog">
@@ -647,6 +646,9 @@
         >
       </div>
       <template v-else-if="testReady">
+        <resource-test-cases v-if="testVisible && model.id" ref="resourceCases" kind="MODEL" :owner="model"
+          :key="'cases-' + testVersion" :endpoint="'/rule/model/'+model.id+'/test-cases'"
+          :params="modelCaseInput" :outcome="testResultOutdated ? null : testResult" @apply="applyModelCase" />
         <div
           class="test-readiness"
           :class="{ 'is-degraded': testLoadStatus === 'DEGRADED' }"
@@ -811,12 +813,12 @@
                 format="YYYY-MM-DD"
                 value-format="YYYY-MM-DD"
               />
-              <el-input
+              <code-input
                 v-else-if="['ARRAY', 'LIST', 'VECTOR', 'OBJECT', 'MAP'].includes(field.fieldType)"
                 :model-value="testStructuredText(testParams[field.fieldName])"
                 @update:model-value="testParams[field.fieldName] = $event"
-                type="textarea"
-                :rows="3"
+                :label="field.fieldName + ' 测试值'"
+                :height="128"
                 :placeholder="['OBJECT', 'MAP'].includes(field.fieldType) ? 'JSON 对象，例如 {&quot;value&quot;: 1}' : 'JSON 数组，例如 [[1, 2]]'"
               />
               <el-input
@@ -836,12 +838,12 @@
         </div>
 
         <div v-else class="test-form-wrapper">
-          <monaco-editor
-            v-model:value="testJsonStr"
-            language="json"
-            height="300px"
+          <code-input
+            v-model="testJsonStr"
+            label="模型测试参数"
+            :height="300"
             :key="testDialogKey"
-            @change="onJsonInput"
+            @update:model-value="onJsonInput"
           />
           <div
             v-if="jsonError"
@@ -890,18 +892,8 @@
           >
             {{ testResult.note }}
           </div>
-          <pre
-            v-if="testResult.hasOutput"
-            style="
-              background: var(--tianshu-bg-muted);
-              padding: 12px;
-              border-radius: 4px;
-              font-size: 13px;
-              max-height: 200px;
-              overflow: auto;
-            "
-            >{{ formatResult(testResult.output) }}</pre
-          >
+          <preview-code-editor v-if="testResult.hasOutput" class="model-test-output" label="模型测试输出"
+            :language="typeof testResult.output === 'string' ? 'plaintext' : 'json'" :value="formatResult(testResult.output)" />
         </div>
       </template>
 
@@ -929,6 +921,8 @@ import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import ResourceTestCases from '@/components/common/ResourceTestCases.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
+import PreviewCodeEditor from '@/components/common/PreviewCodeEditor.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { loadPagedCatalog } from '@/utils/pagedCatalog'
 import { hasPermission } from '@/security/permissionState'
@@ -1089,7 +1083,7 @@ export default {
       ElIconDelete: markRaw(ElIconDelete),
     }
   },
-  components: { SftpDialog, ResourceTestCases, DismissibleGuidance,
+  components: { SftpDialog, ResourceTestCases, CodeInput, PreviewCodeEditor, DismissibleGuidance,
     DetailVersionSelect, FieldVersionSelect,
     ResourcePicker,
     OperandPicker,
@@ -1160,6 +1154,12 @@ export default {
       } catch (e) {
         return {}
       }
+    },
+    modelCaseInput() {
+      // 表单尚未切换到 JSON 时，也要与执行测试读取同一份最新输入。校验失败时不能沿用旧快照。
+      if (this.testMode === 'json') return this.testJsonStr
+      try { return stringifyExactJson(this.readModelTestParams(), 2) }
+      catch { return '' }
     },
     testResultOutdated() {
       if (!this.testResult || !this.testedParamsJson) return false
@@ -1241,6 +1241,7 @@ export default {
     },
     testParamSourceLabel() {
       const labels = {
+        FIXED_CASE: '固定测试用例',
         SAVED: '已保存测试参数',
         UPLOAD_SAMPLE: '模型上传样例',
         CONFIG_SAMPLE: '模型配置样例（来源未标记）',
@@ -2438,6 +2439,16 @@ export default {
       const message = responseMessage || (error && error.message)
       return message && String(message).trim() ? String(message) : fallback
     },
+    applyModelCase(value) {
+      this.testExecutionRequestId++
+      this.testExecuting = false
+      this.testResult = null
+      this.testMode = 'json'
+      this.testJsonStr = value
+      this.pythonInputError = ''
+      this.testParamSource = 'FIXED_CASE'
+      this.syncJsonToParams()
+    },
     /**
      * 切换到 JSON 编辑模式：同步 testParams → testJsonStr
      */
@@ -2447,13 +2458,13 @@ export default {
         if (this.pythonInputError) { this.$message.warning(this.pythonInputError); return }
         this.testMode = 'json'; return
       }
-      this.testMode = 'json'
       this.syncParamsToJson()
+      if (this.jsonError) { this.$message.warning(this.jsonError); return }
+      this.testMode = 'json'
     },
     /**
      * 切换到表单填写模式：同步 testJsonStr → testParams
-     * 仅更新 testParams 中原本为 undefined 或已为默认值（非用户填写）的字段，
-     * 保留用户已手动填写的值不被覆盖。
+     * JSON 校验失败时保留编辑内容，避免切换后使用上一次的表单值。
      */
     switchToManualMode() {
       if (this.testMode === 'manual') return
@@ -2461,8 +2472,9 @@ export default {
         try { this.readModelTestParams(); this.testMode = 'manual' } catch (error) { this.$message.warning(error.message) }
         return
       }
-      this.testMode = 'manual'
       this.syncJsonToParams()
+      if (this.jsonError) { this.$message.warning(this.jsonError); return }
+      this.testMode = 'manual'
     },
     testNumericText(value) {
       return isExactNumber(value) ? exactNumberText(value) : value == null ? '' : String(value)
@@ -2525,8 +2537,7 @@ export default {
       }
     },
     /**
-     * 从 JSON 同步到表单：只更新 testParams 中原本为 undefined 的字段，
-     * 保留用户已在表单中填写的值不被覆盖。
+     * 按新输入覆盖表单，保留未登记字段作为后续编辑的基础。
      */
     syncJsonToParams() {
       try {
@@ -2651,6 +2662,8 @@ export default {
      * 清空参数：数字字段重置为 0，布尔重置为 false，字符串重置为空
      */
     handleClearParams() {
+      this.$refs.resourceCases?.clearSelection()
+      this.testParamSource = 'DEFAULTS'
       this.testInputBaseJson = '{}'
       if (this.testModel.modelFormat === PYTHON_PACKAGE) {
         this.testJsonStr = '{}'; this.pythonInputError = ''; this.jsonError = ''; this.jsonEdited = true; this.testResult = null; this.testDialogKey++; return
@@ -2658,6 +2671,7 @@ export default {
       this.testParams = {}
       this.testFields.forEach((f) => {
         if (f.fieldType === 'BOOLEAN') this.testParams[f.fieldName] = false
+        else if (['ARRAY', 'LIST', 'VECTOR', 'OBJECT', 'MAP'].includes(f.fieldType)) this.testParams[f.fieldName] = null
         else if (
           ['NUMBER', 'DOUBLE', 'INTEGER', 'LONG', 'DECIMAL', 'FLOAT', 'PROBABILITY'].includes(f.fieldType)
         )
@@ -2916,6 +2930,7 @@ export default {
 .test-field-cell:hover {
   background-color: var(--tianshu-bg-muted);
 }
+.test-field-cell:has(.code-input) { grid-column: 1 / -1; }
 .test-field-label {
   font-size: 13px;
   color: var(--tianshu-text-primary);

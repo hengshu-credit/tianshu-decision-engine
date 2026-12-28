@@ -1,6 +1,7 @@
 vi.unmock('@/api/datasource')
 import request from '@/api/request'
-import { createApiConfigTrial, listApiConfigTrials, getApiConfigTrial, resumeApiConfigTrial, cancelApiConfigTrial } from '@/api/datasource'
+import { createApiConfigTrial, listApiConfigTrials, getApiConfigTrial, resumeApiConfigTrial, cancelApiConfigTrial, invokeApiConfigPreview, previewApiConfigRequest } from '@/api/datasource'
+import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 
 test('草稿试运行通过独立会话ID继续/取消，查询保持GET，创建保留幂等键和原配置', async () => {
   vi.clearAllMocks()
@@ -11,10 +12,27 @@ test('草稿试运行通过独立会话ID继续/取消，查询保持GET，创�
   await resumeApiConfigTrial('trial-a')
   await cancelApiConfigTrial('trial-a')
   expect(request.mock.calls.map(([config]) => config)).toEqual([
-    { url: '/rule/datasource/api-config/trials', method: 'post', data: body },
+    { url: '/rule/datasource/api-config/trials', method: 'post', data: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } },
     { url: '/rule/datasource/api-config/trials', method: 'get' },
     { url: '/rule/datasource/api-config/trials/trial-a', method: 'get' },
     { url: '/rule/datasource/api-config/trials/trial-a/resume', method: 'post', data: {} },
     { url: '/rule/datasource/api-config/trials/trial-a/cancel', method: 'post', data: {} },
   ])
+})
+
+test('接口预览、试调用和草稿试运行发送原始数字，固定用例执行回包不舍入', async () => {
+  request.mockClear()
+  const source = '{"customer":{"id":9007199254740993},"score":0.12345678901234567890}'
+  const body = { config: { id: 8 }, params: parseExactJson(source) }
+  await previewApiConfigRequest(8, body, true)
+  await invokeApiConfigPreview(8, body)
+  await createApiConfigTrial(body)
+  expect(request).toHaveBeenCalledTimes(3)
+  for (const [config] of request.mock.calls) {
+    expect(config.headers['Content-Type']).toBe('application/json')
+    expect(config.data).toBe('{"config":{"id":8},"params":' + source + '}')
+  }
+  for (const [config] of request.mock.calls.slice(0, 2)) {
+    expect(stringifyExactJson(config.transformResponse[0]('{"data":' + source + '}').data)).toBe(source)
+  }
 })

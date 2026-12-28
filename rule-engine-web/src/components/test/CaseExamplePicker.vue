@@ -1,12 +1,15 @@
 <template>
   <div class="case-example-picker">
     <remote-filter-select :key="projectId" :value="caseKey" :fetch-options="options" :selected-option="selectedOption"
-      aria-label="固定测试用例" placeholder="选择固定测试用例" @update:value="chooseCase" />
-    <el-select v-if="caseKey" :model-value="pointerKey" :loading="loading" filterable aria-label="用例输入字段"
+      aria-label="固定测试用例" placeholder="按用例或资源名称、编码搜索" @update:value="chooseCase" />
+    <el-select v-if="caseKey" :model-value="pointerKey" :loading="loading" :disabled="loading || !paths.length" filterable aria-label="用例输入字段"
       placeholder="选择用例输入字段" @change="choosePath">
+      <el-option v-if="stale" :value="pointerKey" :label="'原路径已失效 ' + binding.pointer" disabled />
       <el-option v-for="item in paths" :key="item.value" :value="item.value" :label="item.label" />
     </el-select>
     <span v-if="error" role="alert">{{ error }}</span>
+    <span v-else-if="stale" role="alert">原字段已移除或类型不匹配，请重新选择用例输入字段。</span>
+    <span v-else-if="!loading && caseKey && !pointerKey" class="hint">请选择与字段类型匹配的输入路径。</span>
   </div>
 </template>
 <script setup>
@@ -32,8 +35,12 @@ const binding = computed(() => {
 const caseKey = computed(() => binding.value.id ? binding.value.type + ':' + binding.value.id : '')
 const pointerKey = computed(() => typeof binding.value.pointer === 'string' ? '#' + binding.value.pointer : null)
 const scope = computed(() => props.projectId || 0)
+const stale = computed(() => !loading.value && pointerKey.value && !paths.value.some(item => item.value === pointerKey.value))
 const kinds = { RULE: '规则', VARIABLE: '变量', MODEL: '模型', API: '外数' }
-const label = (type, row) => kinds[type] + ' · ' + row.resourceName + ' / ' + row.name
+const label = (type, row) => [
+  kinds[type], row.resourceName + (row.code ? ' (' + row.code + ')' : ''),
+  row.name + (row.caseCode ? ' (' + row.caseCode + ')' : ''), row.scope === 'GLOBAL' ? '全局' : row.projectId ? '本项目' : '',
+].filter(Boolean).join(' · ')
 async function options({ query, pageNum }) {
   const { data } = await listExampleCases({ projectId: scope.value, keyword: query, page: pageNum })
   return { records: data.records.map(row => ({ value: row.type + ':' + row.id, label: label(row.type, row) })), total: data.total }
@@ -44,6 +51,7 @@ function chooseCase(value) {
   emit('change', JSON.stringify({ type, id }))
 }
 function choosePath(value) {
+  if (!paths.value.some(item => item.value === value)) return
   emit('change', JSON.stringify({ ...binding.value, pointer: value.slice(1) }))
 }
 function inputPaths(root, type) {
@@ -87,7 +95,10 @@ watch([caseKey, scope, () => props.fieldType], async ([key, project, type], prev
 }, { immediate: true })
 </script>
 <style scoped>
-.case-example-picker { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.case-example-picker { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; min-width: 0; }
 .case-example-picker > * { flex: 1 1 150px; min-width: 0; }
+.case-example-picker > :first-child { flex-grow: 2; }
+.case-example-picker > span { flex-basis: 100%; line-height: 1.5; }
 .case-example-picker [role="alert"] { color: var(--el-color-danger); }
+.case-example-picker .hint { color: var(--tianshu-text-secondary); font-size: 12px; }
 </style>

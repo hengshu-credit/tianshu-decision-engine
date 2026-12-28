@@ -127,11 +127,13 @@
               :controls="false"
               class="expression-test-number"
             />
+            <code-input
+              v-else-if="fieldInputKind(field) === 'JSON'"
+              v-model="testValues[fieldPath(field)]" :label="fieldPath(field) + ' 输入 JSON'" :height="128"
+            />
             <el-input
               v-else
               v-model="testValues[fieldPath(field)]"
-              :type="fieldInputKind(field) === 'JSON' ? 'textarea' : 'text'"
-              :rows="fieldInputKind(field) === 'JSON' ? 3 : 1"
               :placeholder="field.valueType || 'STRING'"
             />
           </el-form-item>
@@ -175,6 +177,7 @@ import {
   Cpu as ElIconCpu,
 } from '@element-plus/icons-vue'
 import ExpressionEditorDialog from '@/components/expression/ExpressionEditorDialog.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import { cloneOperand } from '@/utils/operand'
 import { describeLocalTrial, evaluateLocalTrial } from '@/utils/localExpressionTrial'
 import {
@@ -205,7 +208,7 @@ export default {
     }
   },
   name: 'ExpressionEditorPage',
-  components: { ExpressionEditorDialog },
+  components: { ExpressionEditorDialog, CodeInput },
   deactivated() {
     this.expressionPageActive = false
     this.persistDraft()

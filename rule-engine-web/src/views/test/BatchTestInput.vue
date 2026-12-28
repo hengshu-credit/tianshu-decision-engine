@@ -42,7 +42,7 @@
     <el-dialog v-model="visible" append-to-body width="min(680px, 94vw)" :title="index < 0 ? '新增一笔' : '编辑第 ' + (index + 1) + ' 笔'"
       :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <p>按原字段和对象层级填写 JSON。{{ target.mode === 'PRODUCTION' ? '修改后须重新提交生产审批。' : revise ? '确认后仅执行本笔，其他样本沿用原结果。' : '' }}</p>
-      <el-input type="textarea" v-model="draft" :disabled="saving" :rows="14" aria-label="本笔输入 JSON" />
+      <code-input v-if="visible" v-model="draft" :disabled="saving" :height="280" label="本笔输入 JSON" />
       <el-alert v-if="draftError" :title="draftError" type="error" :closable="false" />
       <template #footer>
         <el-button :disabled="saving" @click="visible = false">取消</el-button>
@@ -57,10 +57,11 @@ import { parseTestRunFile, testRunTemplate } from '@/api/testRuns'
 import { parseExactJson, stringifyExactJson, isExactNumber } from '@/utils/exactJson'
 import { readParamPath } from '@/utils/testSchema'
 import TestRunSummary from './TestRunSummary.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import { saveWorkbook, showCell, validateRunRows } from './testRunTools'
 
 export default {
-  components: { TestRunSummary },
+  components: { TestRunSummary, CodeInput },
   props: {
     target: { type: Object, required: true }, fields: { type: Array, required: true },
     blankRow: { type: Function, required: true }, fileDigest: { type: String, default: '' },

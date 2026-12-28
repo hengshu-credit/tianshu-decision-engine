@@ -149,7 +149,7 @@ async function mountAndWait(modelData = mockModel(), query = {}) {
     mocks: {
       $route: { params: { id: 1 }, query },
       $router: { push: vi.fn(), replace: vi.fn() },
-      $message: { success: vi.fn(), error: vi.fn() },
+      $message: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
       $confirm: vi.fn().mockResolvedValue(true)
     },
     stubs: {
@@ -989,6 +989,33 @@ describe('ModelDetail — 模型测试弹窗', () => {
     expect(() => wrapper.vm.buildModelTestParams()).toThrow('必须是 JSON 对象')
     wrapper.vm.testParams.features = '[invalid'
     expect(() => wrapper.vm.buildModelTestParams()).toThrow()
+  })
+
+  test('固定用例按实际表单输入保存，切换模式不能用旧值覆盖未完成的 JSON', () => {
+    wrapper.vm.testFields = [{ fieldName: 'features', fieldType: 'LIST' }]
+    wrapper.vm.testResult = { success: true }
+    const previous = wrapper.vm.testExecutionRequestId
+    wrapper.vm.applyModelCase('{"features":[1],"other":9007199254740993}')
+    expect(wrapper.vm.testResult).toBeNull()
+    expect(wrapper.vm.testExecutionRequestId).toBeGreaterThan(previous)
+    expect(wrapper.vm.testParamSourceLabel).toBe('固定测试用例')
+    wrapper.vm.switchToManualMode()
+    wrapper.vm.testParams.features = '[[2,3]]'
+    expect(wrapper.vm.modelCaseInput.replaceAll(/\s/g, '')).toBe('{"features":[[2,3]],"other":9007199254740993}')
+    wrapper.vm.testParams.features = '{'
+    expect(wrapper.vm.modelCaseInput).toBe('')
+    wrapper.vm.switchToJsonMode()
+    expect(wrapper.vm.testMode).toBe('manual')
+    expect(wrapper.vm.testParams.features).toBe('{')
+    expect(wrapper.vm.$message.warning).toHaveBeenCalledWith(wrapper.vm.jsonError)
+    wrapper.vm.testParams.features = '[4]'
+    wrapper.vm.switchToJsonMode()
+    expect(wrapper.vm.testMode).toBe('json')
+    expect(wrapper.vm.modelCaseInput).toContain('9007199254740993')
+    wrapper.vm.testJsonStr = '{"features":['
+    wrapper.vm.switchToManualMode()
+    expect(wrapper.vm.testMode).toBe('json')
+    expect(wrapper.vm.testJsonStr).toBe('{"features":[')
   })
 
   test('通用 ONNX 测试显示所选版本的真实节点类型与维度', async () => {

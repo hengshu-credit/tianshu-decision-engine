@@ -40,7 +40,9 @@
           <el-descriptions-item label="实际规则">{{ selectedMethod || generatorNames[draft.generator] }}</el-descriptions-item>
         </el-descriptions>
         <faker-arguments-editor v-if="selectedInfo?.parameters?.length" v-model="argsText" :method="selectedInfo" />
-        <el-form-item v-if="configLabel" :label="configLabel"><el-input v-model="draft.configJson" type="textarea" :rows="4" /></el-form-item>
+        <el-form-item v-if="configLabel" :label="configLabel">
+          <code-input v-model="draft.configJson" :key="draft.generator" :label="configLabel" :height="140" />
+        </el-form-item>
         <el-form-item v-if="!testMode" label="自动匹配字段"><el-input v-model="draft.matchNames" placeholder="如 applicant.mobile 或手机号，逗号分隔；留空仅显式引用" maxlength="512" /></el-form-item>
       </el-form>
       <el-alert v-if="previewError" :closable="false" :title="previewError" type="error" show-icon />
@@ -54,6 +56,7 @@ import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { computed, ref, watch, onMounted, onActivated, onDeactivated } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import TestDirectoryTable from './TestDirectoryTable.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import ScopeProjectFields from '@/components/common/ScopeProjectFields.vue'
 import FakerArgumentsEditor from './FakerArgumentsEditor.vue'
 import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'

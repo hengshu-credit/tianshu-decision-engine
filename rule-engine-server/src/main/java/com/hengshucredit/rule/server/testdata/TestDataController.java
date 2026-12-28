@@ -132,7 +132,7 @@ public class TestDataController {
      * @return 包含 paramsJson 的响应
      */
     @GetMapping("/samples/{type}/{owner}")
-    @RequirePermission("rule:view")
+    @RequirePermission(value="rule:view",anyOf={"variable:view","builtin-variable:view","model:view","datasource:view","function:view","builtin-function:view"})
     public ApiResponse<Map<String,String>> sample(@PathVariable TestResource type,@PathVariable long owner,
             @RequestParam String source,@RequestParam String id) {
         return ApiResponse.ok(Map.of("paramsJson",directory.sample(type,source,owner,id)));
@@ -193,7 +193,7 @@ public class TestDataController {
      * @return 可见样例的当前页与总数
      */
     @GetMapping("/cases")
-    @RequirePermission("rule:view")
+    @RequirePermission(value="rule:view",anyOf={"variable:view","builtin-variable:view","model:view","datasource:view","function:view","builtin-function:view"})
     public ApiResponse<Map<String,Object>> cases(@RequestParam(required=false) TestResource type,
             @RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="1") int page,
             @RequestParam(required=false) String scope,@RequestParam(required=false) Long projectId,
@@ -207,13 +207,16 @@ public class TestDataController {
      * @param cases 是否按独立用例分页
      * @param keyword 资源或用例检索词
      * @param page 从1开始的页码
+     * @param scope 可选的全局或项目范围
+     * @param projectId 可选的所属项目主键
      * @return 当前页记录及总数
      */
     @GetMapping("/{type}/catalog")
-    @RequirePermission("rule:view")
+    @RequirePermission(value="rule:view",anyOf={"variable:view","builtin-variable:view","model:view","datasource:view","function:view","builtin-function:view"})
     public ApiResponse<Map<String,Object>> page(@PathVariable TestResource type,@RequestParam(defaultValue="true") boolean cases,
-            @RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="1") int page) {
-        return ApiResponse.ok(catalog.page(type,cases,keyword,page));
+            @RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="1") int page,
+            @RequestParam(required=false) String scope,@RequestParam(required=false) Long projectId) {
+        return ApiResponse.ok(catalog.page(type,cases,keyword,page,scope,projectId));
     }
     /**
      * 打开所属资源下的固定测试用例。
@@ -224,7 +227,7 @@ public class TestDataController {
      * @return 用例配置及预期断言
      */
     @GetMapping("/{type}/{owner}/cases/{id}")
-    @RequirePermission("rule:view")
+    @RequirePermission(value="variable:view",anyOf={"builtin-variable:view","model:view","datasource:view"})
     public ApiResponse<TestDataCatalog.ResourceCase> detail(@PathVariable TestResource type,@PathVariable long owner,@PathVariable long id) {
         return ApiResponse.ok(catalog.detail(type,owner,id));
     }
@@ -234,12 +237,12 @@ public class TestDataController {
      * @param type 测试目录中的资源类型
      * @param owner 测试用例所属资源主键
      * @param row 用例名称编码输入及预期断言
-     * @return 创建成功的空响应
+     * @return 新建用例的主键，以字符串保留精度
      */
     @PostMapping("/{type}/{owner}/cases")
-    @RequirePermission("rule:view")
-    public ApiResponse<Void> create(@PathVariable TestResource type,@PathVariable long owner,@RequestBody TestDataCatalog.ResourceCase row) {
-        catalog.saveCase(type,owner,null,row); return ApiResponse.ok();
+    @RequirePermission(value="variable:edit",anyOf={"builtin-variable:edit","model:edit","datasource:edit"})
+    public ApiResponse<Map<String,String>> create(@PathVariable TestResource type,@PathVariable long owner,@RequestBody TestDataCatalog.ResourceCase row) {
+        return ApiResponse.ok(Map.of("id",Long.toString(catalog.saveCase(type,owner,null,row))));
     }
     /**
      * 按所属资源覆盖现有用例的输入与断言。
@@ -277,11 +280,13 @@ public class TestDataController {
      * @param type 测试目录中的资源类型
      * @param owner 测试用例所属资源主键
      * @param id 固定测试用例主键
+     * @param versionToken 编辑时取得的内容版本，旧客户端可不传
      * @return 删除成功的空响应
      */
     @DeleteMapping("/{type}/{owner}/cases/{id}")
-    @RequirePermission("rule:view")
-    public ApiResponse<Void> remove(@PathVariable TestResource type,@PathVariable long owner,@PathVariable long id) {
-        catalog.removeCase(type,owner,id); return ApiResponse.ok();
+    @RequirePermission(value="variable:edit",anyOf={"builtin-variable:edit","model:edit","datasource:edit"})
+    public ApiResponse<Void> remove(@PathVariable TestResource type,@PathVariable long owner,@PathVariable long id,
+            @RequestParam(required=false) String versionToken) {
+        catalog.removeCase(type,owner,id,versionToken); return ApiResponse.ok();
     }
 }

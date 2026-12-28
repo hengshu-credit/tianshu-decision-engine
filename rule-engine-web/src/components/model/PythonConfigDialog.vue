@@ -33,15 +33,16 @@
             </div>
             <span class="hint">必填要求提供该字段。null 和空字符串分别校验，修改须符合 Python 类型注解。如有验分用例，还会核对预期结果。</span>
           </el-form-item>
-          <el-form-item label="字段 Schema"><el-input :model-value="propertyText" type="textarea" :rows="7" :readonly="!writable"
-            aria-label="字段 Schema" @update:model-value="editProperty" />
+          <el-form-item label="字段 Schema">
+            <code-input :key="selected" :model-value="propertyText" :height="180" :read-only="!writable"
+              label="字段 Schema" @update:model-value="editProperty" />
             <span class="hint">{{ mode === 'input' ? '默认值、约束、数组元素及对象子字段可在此编辑。' : '可编辑字段约束、数组元素及对象子字段。' }}</span>
           </el-form-item>
         </template>
         <el-empty v-else-if="!names.length" description="开放对象支持通过完整 Schema 声明字段" :image-size="48" />
       </el-form>
       <monaco-diff-editor v-else-if="tab === 'diff'" :original="initial" :modified="schemaText" language="json" :show-reference-decorations="false" />
-      <el-input v-else v-model="schemaText" type="textarea" :rows="16" aria-label="完整 Schema" :readonly="!writable" />
+      <code-input v-else v-model="schemaText" :height="340" label="完整 Schema" :read-only="!writable || busy" />
     </template>
     <template #footer><el-button :disabled="busy" @click="beforeClose(() => {})">{{ writable ? '取消' : '关闭' }}</el-button>
       <el-button v-if="canStart" type="primary" @click="$emit('create-draft')">创建编辑草稿</el-button>
@@ -50,6 +51,7 @@
 </template>
 
 <script>
+import CodeInput from '@/components/common/CodeInput.vue'
 import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue'
 import PythonUploadFields from './PythonUploadFields.vue'
 import { readPythonModelControls, savePythonModelFiles } from '@/api/pythonModel'
@@ -57,7 +59,7 @@ import { createPythonConfigForm, pythonConfigJson, schemaAllowsNull, schemaTypes
 import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 
 export default {
-  name: 'PythonConfigDialog', components: { MonacoDiffEditor, PythonUploadFields },
+  name: 'PythonConfigDialog', components: { CodeInput, MonacoDiffEditor, PythonUploadFields },
   props: { visible: Boolean, mode: { type: String, required: true }, model: { type: Object, required: true }, draft: { type: Object, default: null },
     fieldName: { type: String, default: '' }, writable: Boolean, canStart: Boolean },
   emits: ['saved','close','dirty','busy','create-draft'],

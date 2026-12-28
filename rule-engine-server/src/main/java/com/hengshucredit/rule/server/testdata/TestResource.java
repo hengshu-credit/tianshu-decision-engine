@@ -8,6 +8,23 @@ public enum TestResource {
     FUNCTION("rule_function","func_name","func_code",null,null,"FUNCTION"),
     API("rule_external_api_config","api_name","api_code","rule_api_test_case","api_id","EXTERNAL_API");
     final String table, label, code, cases, owner, accessType;
+    static final String TESTABLE_VARIABLE = "r.system_constant=0 AND r.var_source IN ('INPUT','API','DB','SFTP','LIST','DERIVED')";
+
+    /**
+     * 资源选择与用例目录共用权限标志、用例编码及规则版本列，避免将资源编码误作场景编码。
+     *
+     * @param expanded 是否已关联固定用例表
+     * @return 以 r 为资源、c 为用例的查询列
+     */
+    String catalogColumns(boolean expanded) {
+        return "," + (this == VARIABLE || this == FUNCTION ? "r.built_in" : "NULL") + " AS builtIn,"
+                + (this == VARIABLE ? "r.var_source" : "NULL") + " AS varSource,"
+                + (this == VARIABLE ? "r.system_constant" : "NULL") + " AS systemConstant,"
+                + (this == RULE ? "r.published_version" : "NULL") + " AS publishedVersion,"
+                + (this == RULE ? "r.current_version" : "NULL") + " AS currentVersion,"
+                + (expanded && this != RULE ? "c.case_code" : "NULL") + " AS caseCode";
+    }
+
     /**
      * 声明业务资源与独立测试用例的表及授权关系。
      *

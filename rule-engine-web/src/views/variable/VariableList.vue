@@ -1780,6 +1780,7 @@
       <monaco-editor
         data-testid="variable-online-input"
         v-model:value="variableTestParamsText"
+        @input="onVariableTestEdit"
         language="json"
         height="220px"
       />
@@ -1788,14 +1789,14 @@
         <source-summary-card :title="sourceLabel(testTarget.varSource)" :rows="sourceSummaryRows(testTarget)" />
         <p role="status">{{ explainVariableValue(variableTestResult) }}</p>
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="本次请求"><pre>{{ formatJson(variableTestResult.inputParams) || '{}' }}</pre></el-descriptions-item>
+          <el-descriptions-item label="本次请求"><preview-code-editor label="本次请求" :value="stringifyExactJson(variableTestResult.inputParams || {}, 2)" /></el-descriptions-item>
           <el-descriptions-item v-if="testInputMappings.length" label="输入映射">
             <div v-for="(item, index) in testInputMappings" :key="index">{{ item.field }} → {{ item.usage }}</div>
           </el-descriptions-item>
-          <el-descriptions-item label="最终值"><pre>{{ variableTestResult.hasOutput ? JSON.stringify(variableTestResult.output, null, 2) : '未取得' }}</pre></el-descriptions-item>
+          <el-descriptions-item label="最终值"><preview-code-editor v-if="variableTestResult.hasOutput" label="最终值" :value="stringifyExactJson(variableTestResult.output, 2)" /><span v-else>未取得</span></el-descriptions-item>
           <el-descriptions-item v-for="item in sourceEvidenceRows(variableTestResult.sourceEvidence)" :key="item.label" :label="item.label">{{ item.value }}</el-descriptions-item>
         </el-descriptions>
-        <details><summary>完整测试结果</summary><pre class="test-result-pre">{{ formatJson(variableTestResult) }}</pre></details>
+        <details><summary>完整测试结果</summary><preview-code-editor :value="stringifyExactJson(variableTestResult, 2)" label="完整测试结果" /></details>
         <external-call-trace v-for="call in variableTestResult?.externalCalls || []" :key="call.callId" :steps="call.traceSteps || call.externalCall?.traceSteps || []" />
       </div>
       <template v-slot:footer>
@@ -2265,6 +2266,7 @@ import ExampleValueEditor from '@/components/test/ExampleValueEditor.vue'
 import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import MockRulesPanel from '@/components/test/MockRulesPanel.vue'
 import ResourceTestCases from '@/components/common/ResourceTestCases.vue'
+import PreviewCodeEditor from '@/components/common/PreviewCodeEditor.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import PageHelp from '@/components/common/PageHelp.vue'
@@ -2316,6 +2318,8 @@ import {
 } from '@/api/variable'
 import { listProjectOptions as listProjects } from '@/api/project'
 import { saveDefaultInput } from '@/api/testData'
+import { stringifyExactJson } from '@/utils/exactJson'
+import { parseCaseInput } from '@/utils/resourceTestCases'
 import { getRuleTestSchema } from '@/api/definition'
 import request from '@/api/request'
 import {
@@ -2748,7 +2752,7 @@ export default {
       fieldTabs,
     }
   },
-  components: { SftpDialog, ExampleValueEditor, MockRulesPanel, ResourceTestCases, DismissibleGuidance,
+  components: { SftpDialog, ExampleValueEditor, MockRulesPanel, ResourceTestCases, PreviewCodeEditor, DismissibleGuidance,
     SourceSummaryCard, ProjectResourceSelect, GovernancePublishAction,
     GovernanceResourceStatus,
     ApiSourceBinding,
@@ -5490,11 +5494,15 @@ export default {
     listTypeLabel(value) {
       return { BLACK: '黑名单', GREY: '灰名单', WHITE: '白名单', OTHER: '其他' }[value] || value || ''
     },
+    stringifyExactJson,
     setVariableTestRoot(root) {
       this.variableTestRoot = root
       this.variableTestRequestId++
       this.variableTesting = false
       this.variableTestResult = null
+    },
+    onVariableTestEdit(value) {
+      if (value !== this.variableTestParamsText) this.setVariableTestRoot(this.variableTestRoot)
     },
     applyVariableTestInput(value) {
       this.setVariableTestRoot(this.variableTestRoot)
@@ -5521,9 +5529,7 @@ export default {
       if (!this.testTarget) return
       let params
       try {
-        params = this.variableTestParamsText
-          ? JSON.parse(this.variableTestParamsText)
-          : {}
+        params = parseCaseInput(this.variableTestParamsText || '{}')
       } catch (e) {
         this.$message.error('测试入参不是合法 JSON')
         return
@@ -6195,17 +6201,6 @@ export default {
   font-weight: 700;
   color: var(--tianshu-text-secondary);
   margin-bottom: 6px;
-}
-.test-result-pre {
-  margin: 0;
-  padding: 10px;
-  border: 1px solid var(--tianshu-border-subtle);
-  border-radius: 4px;
-  background: var(--tianshu-bg-soft);
-  max-height: 260px;
-  overflow: auto;
-  font-size: 12px;
-  line-height: 1.5;
 }
 .source-detail-section {
   margin-top: 14px;

@@ -1,6 +1,7 @@
 package com.hengshucredit.rule.model.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -21,6 +22,7 @@ public class RuleApiDocScenario {
     /** 场景名称。 */
     private String scenarioName;
     /** 场景说明。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
     /** 完整请求报文。 */
     private String requestJson;
@@ -31,16 +33,21 @@ public class RuleApiDocScenario {
     /** 响应来源，MANUAL=手工填写，EXECUTED=实际执行采集。 */
     private String responseSource;
     /** 平台外层响应码。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer outerCode;
     /** 内层业务码路径。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String businessCodePath;
     /** 内层业务码展示值。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String businessCode;
     /** 保存时规则版本。 */
     private Integer ruleVersion;
     /** 测试场景绑定的规则修订 ID。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long revisionId;
     /** 测试场景绑定的不可变制品摘要。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String artifactDigest;
     /** 是否纳入接口文档，0=否，1=是。 */
     private Integer includeInDoc;

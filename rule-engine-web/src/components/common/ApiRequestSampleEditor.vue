@@ -1,8 +1,8 @@
 <template>
-  <el-collapse class="api-request-sample-editor">
-    <el-collapse-item :title="title">
+  <el-collapse v-model="opened" class="api-request-sample-editor">
+    <el-collapse-item :title="title" name="sample">
       <p class="field-help">粘贴{{ kind }} JSON 以生成可选字段目录。</p>
-      <textarea v-model="text" class="el-textarea__inner" rows="8" :aria-label="kind + ' JSON 样例'" spellcheck="false" wrap="off" />
+      <code-input v-if="opened.includes('sample')" v-model="text" :label="kind + ' JSON 样例'" :height="180" />
       <el-button @click="apply">导入{{ kind }}字段目录</el-button>
       <p v-if="error" role="alert">{{ error }}</p>
     </el-collapse-item>
@@ -10,11 +10,14 @@
 </template>
 
 <script>
+import CodeInput from './CodeInput.vue'
+
 export default {
   name: 'ApiRequestSampleEditor',
+  components: { CodeInput },
   props: { value: { default: undefined }, kind: { type: String, default: '请求' }, title: { type: String, default: '请求样例与字段目录' } },
   emits: ['update:value'],
-  data: () => ({ text: '{}', error: '', sourceText: '' }),
+  data: () => ({ opened: [], text: '{}', error: '', sourceText: '' }),
   watch: {
     value: { immediate: true, handler(value) {
       const source = JSON.stringify(value === undefined ? {} : value, null, 2)

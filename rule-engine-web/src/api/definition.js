@@ -369,15 +369,15 @@ export function updateOutputField(fieldId, data) {
 }
 
 export function listApiScenarios(definitionId) {
-  return request({ url: `/rule/definition/${definitionId}/api-scenarios`, method: 'get' })
+  return request({ ...metadataResponse, url: `/rule/definition/${definitionId}/api-scenarios`, method: 'get' })
 }
 
 export function createApiScenario(definitionId, data) {
-  return request({ url: `/rule/definition/${definitionId}/api-scenarios`, method: 'post', data })
+  return request({ ...metadataResponse, url: `/rule/definition/${definitionId}/api-scenarios`, method: 'post', data })
 }
 
 export function updateApiScenario(definitionId, scenarioId, data) {
-  return request({ url: `/rule/definition/${definitionId}/api-scenarios/${scenarioId}`, method: 'put', data })
+  return request({ ...metadataResponse, url: `/rule/definition/${definitionId}/api-scenarios/${scenarioId}`, method: 'put', data })
 }
 
 export function deleteApiScenario(definitionId, scenarioId) {

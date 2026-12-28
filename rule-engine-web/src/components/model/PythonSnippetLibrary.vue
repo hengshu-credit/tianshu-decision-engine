@@ -54,7 +54,17 @@
       </el-radio-group></el-form-item>
       <el-form-item label="名称" required><el-input v-model="form.name" aria-label="片段名称" /></el-form-item>
       <el-form-item label="快捷指令" required><el-input v-model="form.trigger" aria-label="片段快捷指令" /></el-form-item>
-      <el-form-item label="正文" required><el-input v-model="form.body" type="textarea" :rows="10" aria-label="片段正文" /></el-form-item>
+      <el-form-item label="正文" required>
+        <code-input v-model="form.body" label="片段正文" language="python" :height="240"
+          :options="{ tabSize: 4, detectIndentation: false, autoIndent: 'full', wordBasedSuggestions: false }"
+          :completion-provider="completions" :hover-provider="pythonHover" :signature-help-provider="pythonSignatureHelp"
+          @editor-ready="bindEditor">
+          <template #actions>
+            <el-button link type="primary" size="small" :disabled="!editor" aria-label="格式化片段正文"
+              @click="editor.trigger('snippet', 'editor.action.formatDocument')">格式化</el-button>
+          </template>
+        </code-input>
+      </el-form-item>
     </el-form>
     <template v-if="editing" #footer>
       <el-button :disabled="busy" @click="cancelEdit">取消编辑</el-button>
@@ -64,11 +74,14 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppIcon from '@/components/common/AppIcon.vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import { deletePythonSnippet, listPythonSnippets, writePythonSnippet } from '@/api/pythonModel'
 import { plainPythonSnippet, pythonSnippets } from '@/utils/pythonEditor'
+import { pythonCompletions, pythonHover, pythonSignatureHelp } from '@/utils/pythonIntelligence'
+import { formatPackageFile } from '@/utils/packageFileFormatter'
 import { copyPackageText } from '@/utils/copyPackageText'
 const props = defineProps({ visible: Boolean, projectId: { type: [Number,String], default: null }, selectedText: { type: String, default: '' } })
 const emit = defineEmits(['close','insert','completions'])
@@ -85,6 +98,30 @@ const busy = ref(false)
 const editing = ref(false)
 const initial = ref('')
 const form = ref({})
+const editor = shallowRef(null)
+function completions(context) {
+  return pythonCompletions(context, [...pythonSnippets, ...remote.value])
+}
+function bindEditor(view) {
+  editor.value = view
+  const model = view.getModel()
+  const selector = { language: 'python', scheme: model.uri.scheme, pattern: model.uri.path }
+  const formatter = window.monaco.languages.registerDocumentFormattingEditProvider(selector, {
+    async provideDocumentFormattingEdits(target, _options, token) {
+      if (target !== model || busy.value) return []
+      const version = target.getVersionId()
+      const current = () => !token.isCancellationRequested && editor.value === view && !busy.value && target.getVersionId() === version
+      try {
+        const text = await formatPackageFile('python', 'snippet.py', target.getValue(), target.getEOL())
+        return current() ? [{ range: target.getFullModelRange(), text }] : []
+      } catch (error) {
+        if (current()) ElMessage.error(error.message || '片段格式化失败')
+        return []
+      }
+    },
+  })
+  view.onDidDispose(() => { formatter.dispose(); if (editor.value === view) editor.value = null })
+}
 const system = pythonSnippets.map(item => ({ ...item, key: 'sys:' + item.label, scope: 'SYSTEM', plain: plainPythonSnippet(item.code) }))
 const filtered = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -163,6 +200,7 @@ onBeforeUnmount(() => { sequence++; clearTimeout(copyTimer) })
   > .el-drawer__header { margin: 0; padding: 16px; gap: 12px; border-bottom: 1px solid var(--tianshu-border-subtle); }
   > .el-drawer__body { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
   > .el-drawer__footer { padding: 16px; border-top: 1px solid var(--tianshu-border-subtle); }
+  .el-form-item__content { min-width: 0; }
   h3 { margin: 0 auto 0 0; font-size: 16px; color: var(--tianshu-text-primary); }
   .snippet-close, .snippet-copy { border: 0; color: inherit; background: none; cursor: pointer; font: inherit; }
   .snippet-close { flex: none; display: grid; place-items: center; height: 28px; width: 28px; border-radius: 4px; }

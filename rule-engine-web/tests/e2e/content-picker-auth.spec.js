@@ -1,4 +1,5 @@
 const { expect, test } = require('@playwright/test')
+const { fillCodeInput, readCodeInput } = require('./support/codeInput.cjs')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
@@ -158,7 +159,7 @@ test('步骤请求导入自己的样例并选择特殊路径，保存刷新后�
   await page.getByRole('tab', { name: '多步链路', exact: true }).click()
   const step = page.locator('.api-workflow-step[data-step-id="submit"]')
   await step.getByText('本步骤请求样例与字段目录', { exact: true }).click()
-  await step.getByRole('textbox', { name: '请求 JSON 样例', exact: true }).fill('{"Mobile.Number":"sample-only","Customer":{"Age":18}}')
+  await fillCodeInput(page, step, '请求 JSON 样例', '{"Mobile.Number":"sample-only","Customer":{"Age":18}}')
   await step.getByRole('button', { name: '导入请求字段目录', exact: true }).click()
   await chooseReference(page, step.locator('.api-parameter-fields .protocol-path-picker input').first(), '["Mobile.Number"]')
   await page.getByRole('button', { name: '保存草稿', exact: true }).click()
@@ -170,6 +171,54 @@ test('步骤请求导入自己的样例并选择特殊路径，保存刷新后�
   await page.reload()
   await page.getByRole('tab', { name: '多步链路', exact: true }).click()
   await expect(step.locator('.api-parameter-fields .protocol-path-picker input').first()).toHaveValue('["Mobile.Number"]')
+  assertClean()
+})
+
+test('切换外数具名样例和固定用例时只更新对应 ID 的输入', async ({ page }) => {
+  const data = createDetailApiData()
+  const route = '/api/rule/datasource/api-config/22'
+  const api = data.get(route)
+  const samples = [{ id: 'first', name: '样例甲', params: { score: 1 } }, { id: 'second', name: '样例乙', params: { score: 2 } }]
+  api.executionConfig = JSON.stringify({ ...JSON.parse(api.executionConfig), samples })
+  data.set('GET ' + route + '/test-cases', [{ id: 92, code: 'fixed', name: '固定评估', paramsJson: '{"score":4}',
+    expectedJson: '[{"path":["success"],"op":"eq","value":true}]' }])
+  let saved
+  data.set('POST /api/rule/governance/drafts', ({ request }) => {
+    saved = JSON.parse(request.postDataJSON().snapshotJson)
+    return { resourceId: 22, resourceType: 'EXTERNAL_API', state: 'DRAFT' }
+  })
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const { assertClean } = await installDistRoutes(page, { apiData: data, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+  await page.goto(origin + '/index.html#/datasource/api/22?projectId=1&tab=test&sampleId=first')
+  const panel = page.getByRole('tabpanel', { name: '接口测试', exact: true })
+  const named = panel.locator('.el-form-item').filter({ hasText: '选择测试样例' }).locator('.el-select')
+  const fixed = panel.locator('.resource-test-cases .el-select')
+  const score = async () => JSON.parse(await readCodeInput(panel, '接口测试参数')).score
+  await expect(named).toContainText('样例甲')
+  await expect.poll(score).toBe(1)
+  await page.getByRole('tab', { name: '多份测试样例', exact: true }).click()
+  const editor = page.getByRole('tabpanel', { name: '多份测试样例', exact: true }).first()
+  const useSecond = editor.getByRole('button', { name: '用于调用测试' }).nth(1)
+  await fillCodeInput(page, editor, '测试样例 2 参数', '[]')
+  await expect(useSecond).toBeDisabled()
+  await expect(editor.getByRole('alert')).toContainText('测试参数必须是合法的 JSON 对象')
+  await fillCodeInput(page, editor, '测试样例 2 参数', '{"score":23,"order":9007199254740993}')
+  await useSecond.click()
+  await expect(named).toContainText('样例乙')
+  await expect.poll(score).toBe(23)
+  await expect.poll(() => readCodeInput(panel, '接口测试参数')).toContain('9007199254740993')
+  await fillCodeInput(page, panel, '接口测试参数', '{"score":32}')
+  await panel.getByRole('button', { name: '保存样例', exact: true }).click()
+  await fixed.click()
+  await page.getByRole('option', { name: /固定评估/ }).click()
+  await expect.poll(score).toBe(4)
+  await expect(named).toContainText('选择已保存样例')
+  await named.click()
+  await page.getByRole('option', { name: '样例甲', exact: true }).click()
+  await expect.poll(score).toBe(1)
+  await expect(fixed).toContainText('选择固定测试用例')
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect.poll(() => saved && JSON.parse(saved.executionConfig).samples).toEqual([samples[0], { ...samples[1], params: { score: 32 } }])
   assertClean()
 })
 
@@ -191,7 +240,7 @@ test('八千字段步骤样例可整体导入，轮询从目录选择末尾字�
   const responseSample = Object.fromEntries(Array.from({ length: 8000 }, (_, i) => ['field_' + i, i]))
   const specification = { version: 2, steps: [{ id: 'poll', type: 'HTTP', endpointUrl: '/poll', responseSample,
     poll: { intervalMs: 50, maxAttempts: 0, until: { path: 'body.field_0', operator: 'exists' } } }] }
-  await dialog.getByRole('textbox', { name: '链路配置 JSON' }).fill(JSON.stringify(specification))
+  await fillCodeInput(page, dialog, '链路配置 JSON', JSON.stringify(specification))
   await dialog.getByRole('button', { name: '导入并检查' }).click()
   await page.getByRole('tab', { name: '多步链路', exact: true }).click()
   const row = page.locator('[data-step-id="poll"] .el-form-item').filter({ has: page.getByText('完成条件', { exact: true }) })

@@ -13,8 +13,8 @@
       </template>
     </div>
     <el-form-item label="方法参数">
-      <el-input type="textarea" :rows="3" :model-value="modelValue" :placeholder="example"
-        aria-label="Faker 方法参数 JSON" @update:model-value="$emit('update:modelValue', $event)" />
+      <code-input :model-value="modelValue" :placeholder="example" :height="120"
+        label="Faker 方法参数 JSON" @update:model-value="$emit('update:modelValue', $event)" />
       <el-button link type="primary" @click="$emit('update:modelValue', JSON.stringify(method.exampleArgs, null, 2))">填入示例参数</el-button>
       <div class="argument-help">
         <code>{{ method.key }}({{ method.parameters.join(', ') }})</code>。按顺序填写 JSON 数组，留空使用内置示例。
@@ -28,6 +28,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import CodeInput from '@/components/common/CodeInput.vue'
 import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 
 const props = defineProps({ method: { type: Object, required: true }, modelValue: { type: String, required: true } })

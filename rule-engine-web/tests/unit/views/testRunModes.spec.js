@@ -215,6 +215,128 @@ test('生产模式下执行固定用例也只走离线预期校验，按用例�
   expect(body).not.toHaveProperty('approvalId')
 })
 
+const boundCase = {
+  definitionId: '9', id: '9007199254740993', scenarioName: '零值场景', status: 1,
+  requestJson: '{"params":{"customer":{"age":0},"trace_id":"fixed-1"},"metadata":{"keep":true}}',
+  expectationJson: '{"version":1,"mode":"SNAPSHOT"}', responseJson: '{"success":true,"result":false}',
+}
+
+test('目录按规则和用例 ID 载入输入与预期，保留当前修订并只执行所选用例', async () => {
+  vm.activeTestTab = 'cases'
+  definitions.getDefinition.mockResolvedValueOnce({ data: rule })
+  definitions.listApiScenarios.mockResolvedValueOnce({ data: [{ ...boundCase, id: '73', requestJson: '{}' }, boundCase] })
+  definitions.listRuleRevisions.mockResolvedValueOnce({ data: [
+    { id: 41, revisionNo: 4, state: 'DRAFT', lockVersion: 1 },
+    { id: 31, revisionNo: 3, state: 'DRAFT', lockVersion: 2 },
+  ] })
+  await vm.openCatalogCase({ type: 'RULE', source: 'CASE', ownerId: 9, id: boundCase.id })
+  expect(vm.activeTestTab).toBe('test')
+  expect(vm.loadedTestCase).toEqual(boundCase)
+  expect(vm.selectedExecutionSource).toEqual(source)
+  expect(vm.buildParamMap().trace_id).toBe('fixed-1')
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+  await vm.handleExecute()
+  expect(api.executeTestRun.mock.lastCall[0]).toMatchObject({
+    scenarioId: boundCase.id, expectationJson: boundCase.expectationJson, expectedResponseJson: boundCase.responseJson,
+    request: { targetType: 'RULE', targetId: rule.id, executionSource: source, mode: 'OFFLINE' },
+  })
+})
+
+test('载入目录默认输入读取保存原文，保存其他样例时不覆盖单笔编辑或选中用例', async () => {
+  vm.activeTestTab = 'cases'
+  definitions.getDefinition.mockResolvedValueOnce({ data: rule })
+  definitions.getRuleTestSchema.mockResolvedValueOnce({ data: { sampleParamsJson: '{"customer":{"age":9007199254740993}}' } })
+  const row = { type: 'RULE', source: 'DEFAULT', ownerId: 9 }
+  await vm.openCatalogCase(row)
+  expect(vm.loadedTestCase).toBeNull()
+  expect(stringifyExactJson(vm.buildParamMap())).toContain('"age":9007199254740993')
+  const trace = vm.buildParamMap().trace_id
+  vm.syncCatalogDefault(row, '{"customer":{"age":34}}', '{"customer":{"age":9007199254740993}}')
+  expect(vm.buildParamMap().trace_id).toBe(trace)
+  expect(stringifyExactJson(vm.buildParamMap())).toContain('"age":34')
+  vm.syncCatalogDefault(row, '{"customer":{"age":77}}', '{"customer":{"age":31}}')
+  expect(stringifyExactJson(vm.buildParamMap())).toContain('"age":34')
+  await vm.applyTestCase(boundCase)
+  vm.syncCatalogDefault(row, '{"customer":{"age":77}}')
+  expect(vm.buildParamMap().trace_id).toBe('fixed-1')
+})
+
+test('离开目录后再返回，旧载入请求不能打开单笔或覆盖现有输入', async () => {
+  vm.activeTestTab = 'cases'
+  let resolveRule
+  definitions.getDefinition.mockReturnValueOnce(new Promise(resolve => { resolveRule = resolve }))
+  definitions.listApiScenarios.mockResolvedValueOnce({ data: [boundCase] })
+  const loading = vm.openCatalogCase({ type: 'RULE', source: 'CASE', ownerId: 9, id: boundCase.id })
+  vm.activeTestTab = 'test'
+  vm.activeTestTab = 'cases'
+  resolveRule({ data: rule })
+  await loading
+  expect(vm.activeTestTab).toBe('cases')
+  expect(vm.loadedTestCase).toBeNull()
+  expect(vm.restoringRun).toBe(false)
+})
+
+test('解除选择保留试算内容，用历史替换输入则解除旧关联及预期，不沿用旧报文元数据', async () => {
+  vm.testCases = [boundCase]
+  await vm.selectFixedCase(boundCase.id)
+  expect(vm.buildRequestJson()).toContain('"keep":true')
+  vm.selectFixedCase(null)
+  expect(vm.loadedTestCase).toBeNull()
+  expect(vm.buildParamMap().trace_id).toBe('fixed-1')
+  expect(vm.expectedSnapshotJson).toBe(boundCase.responseJson)
+  expect(vm.buildRequestJson()).not.toContain('"keep":true')
+  await vm.selectFixedCase(boundCase.id)
+  vm.applyHistory([{ trace_id: 'history', create_time: '2026-12-01 12:00:00', customer: { age: 12 } }])
+  await vm.saveCurrentTestCase('UPDATE')
+  expect(definitions.updateApiScenario).not.toHaveBeenCalled()
+  await vm.handleExecute()
+  const body = api.executeTestRun.mock.lastCall[0]
+  expect(body).not.toHaveProperty('scenarioId')
+  expect(JSON.parse(body.expectationJson).mode).toBe('NONE')
+  expect(body.expectedResponseJson).toBe('')
+  expect(body.request.rows[0].trace_id).toBe('history')
+})
+
+test('无效或其他规则用例不覆盖输入，刷新后过期绑定不允许回写', async () => {
+  await vm.applyTestCase(boundCase)
+  await vm.applyTestCase({ ...boundCase, definitionId: 8, id: '8' })
+  await vm.applyTestCase({ ...boundCase, requestJson: '{"params":[]}', id: '7' })
+  expect(vm.loadedTestCase.id).toBe(boundCase.id)
+  expect(vm.buildParamMap().trace_id).toBe('fixed-1')
+  definitions.listApiScenarios.mockResolvedValueOnce({ data: [{ ...boundCase, responseJson: '{"result":true}' }] })
+  await vm.loadTestCases()
+  expect(vm.loadedTestCase).toBeNull()
+  expect(vm.expectedSnapshotJson).toBe(boundCase.responseJson)
+  await vm.saveCurrentTestCase('UPDATE')
+  expect(definitions.updateApiScenario).not.toHaveBeenCalled()
+  expect(definitions.createApiScenario).not.toHaveBeenCalled()
+})
+
+test('所选用例字段加载失败后不能将其预期应用到重试的默认输入', async () => {
+  api.getTestRunSchema.mockRejectedValueOnce(new Error('所选版本已变更'))
+  await vm.applyTestCase(boundCase)
+  expect(vm.loadedTestCase).toBeNull()
+  expect(vm.testCaseLoading).toBe(false)
+  expect(vm.canExecuteRun).toBe(false)
+  await vm.loadVariables()
+  expect(vm.canExecuteRun).toBe(true)
+  expect(vm.expectedSnapshotJson).toBe('')
+  expect(JSON.parse(vm.expectationJson).mode).toBe('NONE')
+})
+
+test('声明为 OBJECT 的字段保持整体可编辑，普通嵌套路径仍按字段载入', async () => {
+  api.getTestRunSchema.mockResolvedValueOnce({ data: {
+    executionIdentity: identity, inputs: [...fields, { scriptName: 'profile', valueType: 'OBJECT' }],
+  } })
+  await vm.applyTestCase({ ...boundCase, requestJson: '{"params":{"customer":{"age":18},"profile":{"tag":false,"amount":9007199254740993}}}' })
+  expect(vm.params.map(item => item.key)).toEqual(['create_time', 'trace_id', 'customer.age', 'profile'])
+  expect(vm.params.at(-1)).toMatchObject({ fromVar: true, type: 'OBJECT', value: '{"tag":false,"amount":9007199254740993}' })
+  vm.params.at(-1).value = '{"tag":true,"amount":9007199254740995}'
+  vm.switchInputMode('json')
+  vm.switchInputMode('form')
+  expect(stringifyExactJson(vm.buildParamMap())).toContain('"profile":{"tag":true,"amount":9007199254740995}')
+})
+
 test('历史回填和编辑保持原值，改成生产后只保留可执行的业务字段和用例预期', async () => {
   const expectationJson = '{"mode":"FIELDS","checks":[]}'
   await vm.applyTestCase({ id: 72, requestJson: '{"params":{"customer":{"age":18},"db":{"score":78},"trace_id":"T01"}}', expectationJson })
